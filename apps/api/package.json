@@ -4,12 +4,12 @@
   "private": true,
   "scripts": {
     "build": "nest build",
+    "typecheck": "tsc --noEmit -p tsconfig.typecheck.json",
     "dev": "NODE_ENV=development nest start --watch",
     "start": "node dist/main",
     "start:prod": "node dist/main",
     "test": "bun test src",
     "test:integration": "bun test test/integration",
-    "lint": "eslint src/ test/",
     "clean": "rm -rf dist tsconfig.tsbuildinfo",
     "script:disable-2fa": "node dist/scripts/disable-2fa.js"
   },

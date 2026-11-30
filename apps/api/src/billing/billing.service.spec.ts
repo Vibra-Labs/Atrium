@@ -141,9 +141,15 @@ function clearAllMocks() {
   }
 }
 
-function lastCheckoutArgs(): { mode?: string; allow_promotion_codes?: boolean } {
-  const calls = mockStripeService.stripe.checkout.sessions.create.mock.calls;
-  return calls.at(-1)![0] as { mode?: string; allow_promotion_codes?: boolean };
+type CheckoutArgs = { mode?: string; allow_promotion_codes?: boolean };
+
+function lastCheckoutArgs(): CheckoutArgs {
+  // The mock types `calls` as an empty tuple, so go through unknown.
+  const calls = mockStripeService.stripe.checkout.sessions.create.mock
+    .calls as unknown as Array<[CheckoutArgs]>;
+  const last = calls[calls.length - 1];
+  if (!last) throw new Error("checkout.sessions.create was never called");
+  return last[0];
 }
 
 describe("BillingService", () => {

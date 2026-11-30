@@ -297,6 +297,7 @@ export class BillingService {
       customer: customerId,
       mode: isRecurring ? "subscription" : "payment",
       line_items: [{ price: plan.stripePriceId, quantity: 1 }],
+      allow_promotion_codes: isRecurring,
       success_url: successUrl,
       cancel_url: cancelUrl,
       metadata: {

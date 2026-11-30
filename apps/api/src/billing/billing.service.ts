@@ -297,6 +297,10 @@ export class BillingService {
       customer: customerId,
       mode: isRecurring ? "subscription" : "payment",
       line_items: [{ price: plan.stripePriceId, quantity: 1 }],
+      // Campaign coupons repeat (50% off Pro for 3 months) and Stripe would not
+      // persist the coupon-level applies_to restriction on this account, so this
+      // gate is the only thing keeping a Pro code off the one-time Lifetime charge.
+      allow_promotion_codes: isRecurring,
       success_url: successUrl,
       cancel_url: cancelUrl,
       metadata: {

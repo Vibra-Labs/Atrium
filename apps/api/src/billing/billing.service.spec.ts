@@ -141,6 +141,11 @@ function clearAllMocks() {
   }
 }
 
+function lastCheckoutArgs(): { mode?: string; allow_promotion_codes?: boolean } {
+  const calls = mockStripeService.stripe.checkout.sessions.create.mock.calls;
+  return calls.at(-1)![0] as { mode?: string; allow_promotion_codes?: boolean };
+}
+
 describe("BillingService", () => {
   let service: BillingService;
 
@@ -259,6 +264,28 @@ describe("BillingService", () => {
       "http://cancel",
     );
     expect(result.url).toContain("stripe.com");
+  });
+
+  // A promo code is useless unless Checkout shows the field to enter it.
+  it("createCheckoutSession lets subscribers enter a promotion code", async () => {
+    mockPrisma.subscriptionPlan.findUnique.mockImplementation(() =>
+      Promise.resolve(PRO_PLAN),
+    );
+    await service.createCheckoutSession("org-1", "pro", "http://ok", "http://cancel");
+    const args = lastCheckoutArgs();
+    expect(args.mode).toBe("subscription");
+    expect(args.allow_promotion_codes).toBe(true);
+  });
+
+  // A Pro-targeted repeating coupon must never be spendable on the one-time plan.
+  it("createCheckoutSession withholds the promotion code field from one-time plans", async () => {
+    mockPrisma.subscriptionPlan.findUnique.mockImplementation(() =>
+      Promise.resolve(LIFETIME_PLAN),
+    );
+    await service.createCheckoutSession("org-1", "lifetime", "http://ok", "http://cancel");
+    const args = lastCheckoutArgs();
+    expect(args.mode).toBe("payment");
+    expect(args.allow_promotion_codes).toBe(false);
   });
 
   it("createPortalSession returns portal URL", async () => {

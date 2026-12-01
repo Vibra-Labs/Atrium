@@ -3,7 +3,8 @@ import { Cron, CronExpression } from "@nestjs/schedule";
 import { PrismaService } from "../prisma/prisma.service";
 import { NotificationsService } from "../notifications/notifications.service";
 import { localDate } from "../common/helpers/local-time";
-import { InvoicesService, NOT_REPEATING } from "./invoices.service";
+import { InvoicesService } from "./invoices.service";
+import { NOT_REPEATING } from "./repeat-changes";
 import { dueDateAfter, nextIssueDate, paymentTermDays, type Recurrence } from "./recurrence";
 
 interface RepeatingInvoice {

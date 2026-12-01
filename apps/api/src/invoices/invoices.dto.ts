@@ -12,6 +12,7 @@ import {
   ValidateIf,
   IsIn,
   IsDateString,
+  IsBoolean,
   MaxLength,
 } from "class-validator";
 import { PaginationQueryDto } from "../common";
@@ -53,10 +54,20 @@ export class CreateInvoiceDto {
   @MaxLength(2000)
   notes?: string;
 
-  // Issue a draft copy every period until cleared.
+  // Issue a copy every period until cleared.
   @IsIn(RECURRENCES)
   @IsOptional()
   recurrence?: Recurrence;
+
+  // Day the first copy is issued (YYYY-MM-DD); default one period from today.
+  @IsDateString()
+  @IsOptional()
+  firstIssueOn?: string;
+
+  // Send each copy to the client instead of leaving it as a draft.
+  @IsBoolean()
+  @IsOptional()
+  autoSend?: boolean;
 }
 
 export class UpdateInvoiceDto {
@@ -93,6 +104,16 @@ export class UpdateInvoiceDto {
   @IsIn(RECURRENCES)
   @IsOptional()
   recurrence?: Recurrence | null;
+
+  // Day the first copy is issued (YYYY-MM-DD); default one period from today.
+  @IsDateString()
+  @IsOptional()
+  firstIssueOn?: string;
+
+  // Send each copy to the client instead of leaving it as a draft.
+  @IsBoolean()
+  @IsOptional()
+  autoSend?: boolean;
 }
 
 export class CreateUploadedInvoiceDto {

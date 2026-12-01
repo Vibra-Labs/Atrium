@@ -13,7 +13,7 @@ import { ContactSyncService } from "../contact-sync/contact-sync.service";
 import { calculateInvoiceTotal } from "../payments/invoice-total";
 import { paginationArgs, paginatedResponse } from "../common";
 import { CreateInvoiceDto, CreateUploadedInvoiceDto, UpdateInvoiceDto, InvoiceListQueryDto } from "./invoices.dto";
-import { nextIssueDate } from "./recurrence";
+import { firstIssueDate, nextIssueDate, type Recurrence } from "./recurrence";
 
 interface InvoiceWhereInput {
   organizationId?: string;
@@ -25,6 +25,28 @@ interface InvoiceWhereInput {
 function parsePaidAt(value: string): Date {
   return new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T12:00:00.000Z` : value);
 }
+
+interface RepeatSchedule {
+  nextIssueAt: Date;
+  recurrenceDay: number;
+}
+
+/** A chosen first day may be up to a day and a half back, so "today" works in every timezone. */
+const FIRST_ISSUE_GRACE_MS: number = 36 * 60 * 60 * 1000;
+
+/** When the next copy is issued, and the day of the month later copies keep to. */
+function repeatSchedule(recurrence: Recurrence, firstIssueOn: string | undefined, now: Date): RepeatSchedule {
+  const nextIssueAt: Date = firstIssueOn ? firstIssueDate(firstIssueOn) : nextIssueDate(now, recurrence);
+  if (Number.isNaN(nextIssueAt.getTime()) || nextIssueAt.getTime() < now.getTime() - FIRST_ISSUE_GRACE_MS) {
+    throw new BadRequestException("The first copy can't be in the past");
+  }
+  return { nextIssueAt, recurrenceDay: nextIssueAt.getUTCDate() };
+}
+
+const NOT_REPEATING = { recurrence: null, nextIssueAt: null, recurrenceDay: null, autoSend: false } as const;
+
+const AUTO_SEND_NEEDS_PROJECT: string = "Only an invoice on a project can send itself";
+const AUTO_SEND_NEEDS_REPEAT: string = "Only a repeating invoice can send itself";
 
 // Statuses a portal client must never see (list, detail, PDF).
 export const CLIENT_HIDDEN_STATUSES: string[] = ["draft", "cancelled"];
@@ -57,6 +79,15 @@ export class InvoicesService {
         throw new BadRequestException("This is a potential contract. Mark it won before invoicing");
       }
     }
+    if (dto.autoSend && !dto.recurrence) throw new BadRequestException(AUTO_SEND_NEEDS_REPEAT);
+    if (dto.autoSend && !dto.projectId) throw new BadRequestException(AUTO_SEND_NEEDS_PROJECT);
+    const repeat = dto.recurrence
+      ? {
+          recurrence: dto.recurrence,
+          ...repeatSchedule(dto.recurrence, dto.firstIssueOn, new Date()),
+          autoSend: dto.autoSend ?? false,
+        }
+      : NOT_REPEATING;
 
     try {
       return await this.prisma.$transaction(async (tx) => {
@@ -81,8 +112,7 @@ export class InvoicesService {
             notes: dto.notes,
             projectId: dto.projectId,
             organizationId: orgId,
-            recurrence: dto.recurrence ?? null,
-            nextIssueAt: dto.recurrence ? nextIssueDate(new Date(), dto.recurrence) : null,
+            ...repeat,
             recurringFromId: origin.recurringFromId,
             lineItems: {
               create: dto.lineItems.map((item) => ({
@@ -310,18 +340,26 @@ export class InvoicesService {
       }
     }
 
-    if (dto.recurrence && invoice.type !== "itemized") {
+    if ((dto.recurrence || dto.firstIssueOn) && invoice.type !== "itemized") {
       throw new BadRequestException("Only itemized invoices can repeat");
     }
-    // Starting or changing a repeat schedules the next copy one period from now;
-    // cancelling the invoice stops it repeating.
+    if (dto.autoSend && !invoice.projectId) throw new BadRequestException(AUTO_SEND_NEEDS_PROJECT);
+    // Cancelling the invoice stops it repeating. Starting, changing or moving a repeat
+    // reschedules the next copy (one period from now unless a first day is given).
     const stopsRepeating: boolean = dto.recurrence === null || dto.status === "cancelled";
-    const recurrenceFields =
-      stopsRepeating
-        ? { recurrence: null, nextIssueAt: null }
-        : dto.recurrence
-          ? { recurrence: dto.recurrence, nextIssueAt: nextIssueDate(new Date(), dto.recurrence) }
-          : {};
+    const recurrence: Recurrence | null = dto.recurrence ?? (invoice.recurrence as Recurrence | null);
+    if (dto.firstIssueOn && !stopsRepeating && !recurrence) {
+      throw new BadRequestException("This invoice doesn't repeat");
+    }
+    if (dto.autoSend && (stopsRepeating || !recurrence)) throw new BadRequestException(AUTO_SEND_NEEDS_REPEAT);
+    const recurrenceFields = stopsRepeating
+      ? NOT_REPEATING
+      : {
+          ...(recurrence && (dto.recurrence || dto.firstIssueOn)
+            ? { recurrence, ...repeatSchedule(recurrence, dto.firstIssueOn, new Date()) }
+            : {}),
+          ...(dto.autoSend !== undefined ? { autoSend: dto.autoSend } : {}),
+        };
 
     const isTransitionToSent =
       dto.status === "sent" && invoice.status !== "sent";

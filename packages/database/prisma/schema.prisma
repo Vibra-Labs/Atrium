@@ -695,10 +695,12 @@ model Invoice {
   paidAt                  DateTime?
   paidAmount              Int? // Amount actually paid (cents)
 
-  // Repeating invoices: a draft copy is issued every period until recurrence is cleared.
+  // Repeating invoices: a copy is issued every period until recurrence is cleared.
   recurrence      String? // "weekly" | "monthly" | "quarterly" | "yearly"; null = one-off
   nextIssueAt     DateTime?
   recurringFromId String? // the repeating invoice this copy was issued from
+  recurrenceDay   Int? // day of the month copies land on, so a month-end schedule doesn't drift
+  autoSend        Boolean   @default(false) // copies are sent to the client instead of left as drafts
 
   project      Project?          @relation(fields: [projectId], references: [id], onDelete: SetNull)
   uploadedFile File?             @relation("UploadedInvoiceFile", fields: [uploadedFileId], references: [id])

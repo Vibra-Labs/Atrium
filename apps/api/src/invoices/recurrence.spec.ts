@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { nextIssueDate, RECURRENCES } from "./recurrence";
+import { firstIssueDate, nextIssueDate, RECURRENCES } from "./recurrence";
 
 describe("nextIssueDate", () => {
   it("offers weekly, monthly, quarterly and yearly", () => {
@@ -24,5 +24,15 @@ describe("nextIssueDate", () => {
 
   it("adds a year, clamping a leap day", () => {
     expect(nextIssueDate(new Date("2028-02-29T12:00:00Z"), "yearly")).toEqual(new Date("2029-02-28T12:00:00Z"));
+  });
+
+  it("goes back to the original day after a short month instead of drifting", () => {
+    expect(nextIssueDate(new Date("2027-02-28T12:00:00Z"), "monthly", 31)).toEqual(new Date("2027-03-31T12:00:00Z"));
+  });
+});
+
+describe("firstIssueDate", () => {
+  it("issues on the chosen day at noon UTC, so it's the same day in every timezone", () => {
+    expect(firstIssueDate("2027-01-01")).toEqual(new Date("2027-01-01T12:00:00Z"));
   });
 });

@@ -189,6 +189,82 @@ describe("InvoicesService", () => {
     expect(args.data).toMatchObject({ status: "cancelled", recurrence: null, nextIssueAt: null });
   });
 
+  test("create starts the schedule on the chosen day and remembers that day of the month", async () => {
+    const captured = captureCreate();
+    await service.create({ ...createDto, recurrence: "monthly", firstIssueOn: "2099-01-31" }, orgId);
+    expect(captured.data.nextIssueAt).toEqual(new Date("2099-01-31T12:00:00Z"));
+    expect(captured.data.recurrenceDay).toBe(31);
+  });
+
+  test("create remembers the day of the month of the default first copy", async () => {
+    const captured = captureCreate();
+    await service.create({ ...createDto, recurrence: "monthly" }, orgId);
+    expect(captured.data.recurrenceDay).toBe((captured.data.nextIssueAt as Date).getUTCDate());
+  });
+
+  test("create refuses a first copy in the past", async () => {
+    captureCreate();
+    await expect(
+      service.create({ ...createDto, recurrence: "monthly", firstIssueOn: "2020-01-01" }, orgId),
+    ).rejects.toThrow("The first copy can't be in the past");
+  });
+
+  test("create stores whether copies send themselves", async () => {
+    const captured = captureCreate();
+    await service.create({ ...createDto, recurrence: "monthly", autoSend: true }, orgId);
+    expect(captured.data.autoSend).toBe(true);
+  });
+
+  test("an invoice without a project can't send itself, since there's nobody to send it to", async () => {
+    captureCreate();
+    await expect(
+      service.create({ ...createDto, projectId: undefined, recurrence: "monthly", autoSend: true }, orgId),
+    ).rejects.toThrow("Only an invoice on a project can send itself");
+  });
+
+  test("update can move the next copy of a repeating invoice", async () => {
+    prisma.invoice.findFirst.mockImplementation(() =>
+      Promise.resolve({ id: "inv-1", status: "sent", type: "itemized", recurrence: "monthly", projectId: "proj-1", lineItems: [] } as never),
+    );
+    await service.update("inv-1", { firstIssueOn: "2099-03-01" }, orgId);
+    const [args] = prisma.invoice.update.mock.calls[0] as unknown as [PrismaArgs];
+    expect(args.data).toMatchObject({ nextIssueAt: new Date("2099-03-01T12:00:00Z"), recurrenceDay: 1 });
+  });
+
+  test("update can't set a first copy on an invoice that doesn't repeat", async () => {
+    prisma.invoice.findFirst.mockImplementation(() =>
+      Promise.resolve({ id: "inv-1", status: "sent", type: "itemized", recurrence: null, lineItems: [] } as never),
+    );
+    await expect(service.update("inv-1", { firstIssueOn: "2099-03-01" }, orgId)).rejects.toThrow(
+      "This invoice doesn't repeat",
+    );
+  });
+
+  test("stopping a repeat also stops it sending itself", async () => {
+    prisma.invoice.findFirst.mockImplementation(() =>
+      Promise.resolve({ id: "inv-1", status: "sent", type: "itemized", recurrence: "monthly", autoSend: true, lineItems: [] } as never),
+    );
+    await service.update("inv-1", { recurrence: null }, orgId);
+    const [args] = prisma.invoice.update.mock.calls[0] as unknown as [PrismaArgs];
+    expect(args.data).toMatchObject({ recurrence: null, nextIssueAt: null, recurrenceDay: null, autoSend: false });
+  });
+
+  test("create refuses automatic sending on an invoice that doesn't repeat", async () => {
+    captureCreate();
+    await expect(service.create({ ...createDto, autoSend: true }, orgId)).rejects.toThrow(
+      "Only a repeating invoice can send itself",
+    );
+  });
+
+  test("update refuses automatic sending on an invoice that doesn't repeat", async () => {
+    prisma.invoice.findFirst.mockImplementation(() =>
+      Promise.resolve({ id: "inv-1", status: "sent", type: "itemized", recurrence: null, projectId: "proj-1", lineItems: [] } as never),
+    );
+    await expect(service.update("inv-1", { autoSend: true }, orgId)).rejects.toThrow(
+      "Only a repeating invoice can send itself",
+    );
+  });
+
   test("an uploaded invoice can't repeat", async () => {
     prisma.invoice.findFirst.mockImplementation(() =>
       Promise.resolve({ id: "inv-1", status: "sent", type: "uploaded", lineItems: [] } as never),

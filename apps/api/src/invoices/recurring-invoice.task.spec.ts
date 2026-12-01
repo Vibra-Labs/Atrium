@@ -12,6 +12,8 @@ interface Template {
   nextIssueAt: Date;
   createdAt: Date;
   dueDate: Date | null;
+  recurrenceDay: number | null;
+  autoSend: boolean;
   lineItems: { description: string; quantity: number; unitPrice: number }[];
 }
 
@@ -24,23 +26,32 @@ const RETAINER: Template = {
   nextIssueAt: new Date("2027-01-15T12:00:00Z"),
   createdAt: new Date("2026-12-15T12:00:00Z"),
   dueDate: new Date("2026-12-29T12:00:00Z"),
+  recurrenceDay: 15,
+  autoSend: false,
   lineItems: [{ description: "Retainer", quantity: 1, unitPrice: 150000 }],
 };
 
-function build(opts: { templates?: Template[]; claimCount?: number; createFails?: boolean } = {}) {
+function build(
+  opts: { templates?: Template[]; claimCount?: number; createFails?: boolean; sendFails?: boolean; clients?: number } = {},
+) {
   const prisma = {
     invoice: {
       findMany: mock((_args: unknown) => Promise.resolve(opts.templates ?? [RETAINER])),
       updateMany: mock((_args: unknown) => Promise.resolve({ count: opts.claimCount ?? 1 })),
     },
+    projectClient: { count: mock((_args: unknown) => Promise.resolve(opts.clients ?? 1)) },
   };
   const invoices = {
     create: mock((..._args: unknown[]) =>
       opts.createFails ? Promise.reject(new Error("db down")) : Promise.resolve({ id: "inv-2" }),
     ),
+    update: mock((..._args: unknown[]) =>
+      opts.sendFails ? Promise.reject(new Error("send failed")) : Promise.resolve({ id: "inv-2" }),
+    ),
   };
-  const task: RecurringInvoiceTask = new RecurringInvoiceTask(prisma as never, invoices as never);
-  return { task, prisma, invoices };
+  const notifications = { notifyRecurringInvoiceReady: mock((_id: string, _couldNotSend?: boolean) => {}) };
+  const task: RecurringInvoiceTask = new RecurringInvoiceTask(prisma as never, invoices as never, notifications as never);
+  return { task, prisma, invoices, notifications };
 }
 
 describe("RecurringInvoiceTask", () => {
@@ -108,5 +119,42 @@ describe("RecurringInvoiceTask", () => {
     const { task, invoices } = build({ templates: [RETAINER, second], createFails: true });
     expect(await task.issueDue(NOW)).toBe(0);
     expect(invoices.create).toHaveBeenCalledTimes(2);
+  });
+
+  it("schedules from the original day, so a month-end invoice doesn't drift to the 28th", async () => {
+    const endOfFeb: Template = { ...RETAINER, nextIssueAt: new Date("2027-02-28T12:00:00Z"), recurrenceDay: 31 };
+    const { task, prisma } = build({ templates: [endOfFeb] });
+    await task.issueDue(new Date("2027-02-28T13:00:00Z"));
+    expect(prisma.invoice.updateMany).toHaveBeenCalledWith({
+      where: { id: "inv-1", nextIssueAt: endOfFeb.nextIssueAt },
+      data: { nextIssueAt: new Date("2027-03-31T12:00:00Z") },
+    });
+  });
+
+  it("tells the team a draft is ready when the invoice doesn't send itself", async () => {
+    const { task, invoices, notifications } = build();
+    await task.issueDue(NOW);
+    expect(invoices.update).not.toHaveBeenCalled();
+    expect(notifications.notifyRecurringInvoiceReady).toHaveBeenCalledWith("inv-2", false);
+  });
+
+  it("sends the copy to the client when the invoice sends itself", async () => {
+    const { task, invoices, notifications } = build({ templates: [{ ...RETAINER, autoSend: true }] });
+    await task.issueDue(NOW);
+    expect(invoices.update).toHaveBeenCalledWith("inv-2", { status: "sent" }, "org-1");
+    expect(notifications.notifyRecurringInvoiceReady).not.toHaveBeenCalled();
+  });
+
+  it("falls back to a ready-to-send notice when sending the copy fails", async () => {
+    const { task, notifications } = build({ templates: [{ ...RETAINER, autoSend: true }], sendFails: true });
+    expect(await task.issueDue(NOW)).toBe(1);
+    expect(notifications.notifyRecurringInvoiceReady).toHaveBeenCalledWith("inv-2", true);
+  });
+
+  it("leaves the copy as a draft when the project has no clients to send it to", async () => {
+    const { task, invoices, notifications } = build({ templates: [{ ...RETAINER, autoSend: true }], clients: 0 });
+    await task.issueDue(NOW);
+    expect(invoices.update).not.toHaveBeenCalled();
+    expect(notifications.notifyRecurringInvoiceReady).toHaveBeenCalledWith("inv-2", true);
   });
 });

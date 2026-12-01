@@ -38,6 +38,7 @@ interface InvoiceListItem {
   stripePaymentIntentId?: string | null;
   recurrence?: Recurrence | null;
   nextIssueAt?: string | null;
+  autoSend?: boolean;
 }
 
 type Recurrence = "weekly" | "monthly" | "quarterly" | "yearly";
@@ -56,6 +57,23 @@ const REPEAT_LABEL: Record<Recurrence, string> = {
   quarterly: "Repeats quarterly",
   yearly: "Repeats yearly",
 };
+
+const REPEAT_MONTHS: Record<Exclude<Recurrence, "weekly">, number> = { monthly: 1, quarterly: 3, yearly: 12 };
+
+/** One period from today as YYYY-MM-DD: the default day for the first copy. */
+function defaultFirstCopy(recurrence: Recurrence): string {
+  const d: Date = new Date();
+  if (recurrence === "weekly") {
+    d.setDate(d.getDate() + 7);
+  } else {
+    const day: number = d.getDate();
+    d.setDate(1);
+    d.setMonth(d.getMonth() + REPEAT_MONTHS[recurrence]);
+    d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()));
+  }
+  const pad = (n: number): string => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
 
 interface InvoiceStats {
   outstandingAmount: number;
@@ -129,6 +147,8 @@ export function InvoicesSection({
   const [newDueDate, setNewDueDate] = useState("");
   const [newNotes, setNewNotes] = useState("");
   const [newRecurrence, setNewRecurrence] = useState<Recurrence | "">("");
+  const [newFirstIssueOn, setNewFirstIssueOn] = useState<string>("");
+  const [newAutoSend, setNewAutoSend] = useState<boolean>(false);
   const [newLineItems, setNewLineItems] = useState<LineItem[]>([
     { description: "", quantity: 1, unitPrice: 0 },
   ]);
@@ -204,6 +224,8 @@ export function InvoicesSection({
     setNewDueDate("");
     setNewNotes("");
     setNewRecurrence("");
+    setNewFirstIssueOn("");
+    setNewAutoSend(false);
     setNewLineItems([{ description: "", quantity: 1, unitPrice: 0 }]);
   };
 
@@ -242,6 +264,8 @@ export function InvoicesSection({
           dueDate: newDueDate || undefined,
           notes: newNotes || undefined,
           recurrence: newRecurrence || undefined,
+          firstIssueOn: newRecurrence && newFirstIssueOn ? newFirstIssueOn : undefined,
+          autoSend: newRecurrence ? newAutoSend : undefined,
           lineItems: newLineItems.filter((li) => li.description.trim()),
         }),
       });
@@ -262,6 +286,8 @@ export function InvoicesSection({
       setNewDueDate("");
       setNewNotes("");
       setNewRecurrence("");
+      setNewFirstIssueOn("");
+      setNewAutoSend(false);
       setNewLineItems([{ description: "", quantity: 1, unitPrice: 0 }]);
       loadInvoices();
       if (!sendImmediately || sent) {
@@ -352,6 +378,17 @@ export function InvoicesSection({
     } catch (err) {
       console.error("Failed to stop repeating invoice", err);
       showError(err instanceof Error ? err.message : "Failed to stop repeating");
+    }
+  };
+
+  const handleSetAutoSend = async (invoiceId: string, autoSend: boolean): Promise<void> => {
+    try {
+      await apiFetch(`/invoices/${invoiceId}`, { method: "PUT", body: JSON.stringify({ autoSend }) });
+      void loadInvoices();
+      success(autoSend ? "Future copies will be sent automatically" : "Future copies will wait for you as drafts");
+    } catch (err) {
+      console.error("Failed to change automatic sending", err);
+      showError(err instanceof Error ? err.message : "Failed to change automatic sending");
     }
   };
 
@@ -611,7 +648,11 @@ export function InvoicesSection({
               <select
                 id="new-invoice-repeat"
                 value={newRecurrence}
-                onChange={(e) => setNewRecurrence(e.target.value as Recurrence | "")}
+                onChange={(e) => {
+                  const value = e.target.value as Recurrence | "";
+                  setNewRecurrence(value);
+                  setNewFirstIssueOn(value ? defaultFirstCopy(value) : "");
+                }}
                 className="w-full mt-1 px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)] text-sm"
               >
                 {REPEAT_OPTIONS.map((o) => (
@@ -621,9 +662,33 @@ export function InvoicesSection({
                 ))}
               </select>
               {newRecurrence && (
-                <p className="text-xs text-[var(--muted-foreground)] mt-1">
-                  A draft copy with the same items is created each period for you to review and send.
-                </p>
+                <div className="mt-2 space-y-2">
+                  <div>
+                    <label htmlFor="new-invoice-first-copy" className="text-sm text-[var(--muted-foreground)]">
+                      First copy on
+                    </label>
+                    <input
+                      id="new-invoice-first-copy"
+                      type="date"
+                      value={newFirstIssueOn}
+                      onChange={(e) => setNewFirstIssueOn(e.target.value)}
+                      className="w-full mt-1 px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)] text-sm"
+                    />
+                  </div>
+                  <label className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={newAutoSend}
+                      onChange={(e) => setNewAutoSend(e.target.checked)}
+                    />
+                    Send automatically
+                  </label>
+                  <p className="text-xs text-[var(--muted-foreground)]">
+                    {newAutoSend
+                      ? "Each period a copy with the same items is sent to this project's clients."
+                      : "Each period a draft copy with the same items is created, and you're told it's ready to review and send."}
+                  </p>
+                </div>
               )}
             </div>
 
@@ -856,6 +921,7 @@ export function InvoicesSection({
                       <span className="text-xs text-[var(--primary)]">
                         {REPEAT_LABEL[inv.recurrence]}
                         {inv.nextIssueAt && ` · next ${new Date(inv.nextIssueAt).toLocaleDateString()}`}
+                        {inv.autoSend && " · sends automatically"}
                       </span>
                     )}
                     {inv.dueDate && (
@@ -945,6 +1011,14 @@ export function InvoicesSection({
                           className="text-xs text-[var(--primary)] hover:underline"
                         >
                           Stop repeating
+                        </button>
+                      )}
+                      {inv.recurrence && !isArchived && (
+                        <button
+                          onClick={() => void handleSetAutoSend(inv.id, !inv.autoSend)}
+                          className="text-xs text-[var(--primary)] hover:underline"
+                        >
+                          {inv.autoSend ? "Stop sending automatically" : "Send automatically"}
                         </button>
                       )}
                       {isDraft && !isArchived && !isEditing && (

@@ -8,6 +8,7 @@ import {
   TaskAssignedEmail,
   InvoiceSentEmail,
   InvoicePaidEmail,
+  RecurringInvoiceReadyEmail,
   DecisionClosedEmail,
   DocumentUploadedEmail,
   DocumentRespondedEmail,
@@ -283,6 +284,67 @@ export class NotificationsService {
             { err, email: admin.user.email, invoiceId },
             "Failed to send invoice paid email to admin",
           );
+        }
+      }),
+    );
+  }
+
+  /**
+   * A repeating invoice issued its next copy as a draft. Owners/admins get an in-app
+   * notice, push and email, so the copy isn't left unsent. Fire-and-forget.
+   */
+  notifyRecurringInvoiceReady(invoiceId: string, couldNotSend: boolean = false): void {
+    this.sendRecurringInvoiceReady(invoiceId, couldNotSend).catch((err: unknown) => {
+      this.logger.error({ err, invoiceId }, "Failed to send invoice ready notifications");
+    });
+  }
+
+  private async sendRecurringInvoiceReady(invoiceId: string, couldNotSend: boolean): Promise<void> {
+    const invoice = await this.prisma.invoice.findUnique({
+      where: { id: invoiceId },
+      include: {
+        lineItems: { select: { quantity: true, unitPrice: true } },
+        project: { select: { id: true, name: true } },
+      },
+    });
+    if (!invoice) return;
+
+    const amount: string = formatMoney(calculateInvoiceTotal(invoice), getCurrency(this.config));
+    const projectName: string = invoice.project?.name ?? "a client";
+    const link: string = invoice.project ? this.dashboardProjectPath(invoice.project.id, "invoices") : "/dashboard";
+    const title: string = couldNotSend
+      ? `Invoice ${invoice.invoiceNumber} couldn't be sent automatically`
+      : `Invoice ${invoice.invoiceNumber} is ready to send`;
+
+    const admins = await this.getOrgAdmins(invoice.organizationId, true);
+    if (admins.length === 0) return;
+
+    this.createInAppAndPush(
+      admins.map((a) => a.userId),
+      invoice.organizationId,
+      "invoice_ready",
+      title,
+      `This period's copy of your repeating invoice for ${projectName} (${amount}) is a draft.`,
+      link,
+    );
+
+    await Promise.allSettled(
+      admins.map(async (admin) => {
+        try {
+          const html: string = await render(
+            RecurringInvoiceReadyEmail({
+              recipientName: admin.user.name,
+              invoiceNumber: invoice.invoiceNumber,
+              amount,
+              projectName,
+              dashboardUrl: `${this.webUrl}${link}`,
+              couldNotSend,
+            }),
+          );
+          await this.mail.send(admin.user.email, title, html, invoice.organizationId);
+        } catch (err) {
+          Sentry.captureException(err);
+          this.logger.warn({ err, email: admin.user.email, invoiceId }, "Failed to send invoice ready email");
         }
       }),
     );

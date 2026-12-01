@@ -52,7 +52,7 @@ test.describe("Mobile Navigation", () => {
     await page.goto("/dashboard");
     const topBar = page.locator(".fixed.z-40.h-14");
     await expect(topBar).toBeVisible();
-    await expect(topBar.locator("span.font-bold")).toBeVisible();
+    await expect(topBar.locator("span.font-bold.truncate")).toBeVisible();
   });
 });
 

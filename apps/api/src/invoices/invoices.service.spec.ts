@@ -109,6 +109,95 @@ describe("InvoicesService", () => {
     ).rejects.toThrow("Mark it won before invoicing");
   });
 
+  // --- Repeating invoices ---
+
+  function captureCreate(): { data: Record<string, unknown> } {
+    const captured: { data: Record<string, unknown> } = { data: {} };
+    prisma.$transaction.mockImplementation(async (fn: (tx: Record<string, unknown>) => unknown) =>
+      fn({
+        invoice: {
+          findFirst: mock((): Promise<unknown> => Promise.resolve(null)),
+          create: mock((args: PrismaArgs) => {
+            captured.data = args.data ?? {};
+            return Promise.resolve({ id: "inv-1", ...args.data, lineItems: [] });
+          }),
+        },
+      }),
+    );
+    return captured;
+  }
+
+  test("create with a repeat schedules the next copy one period out", async () => {
+    const captured = captureCreate();
+    const before: number = Date.now();
+    await service.create({ ...createDto, recurrence: "monthly" }, orgId);
+    expect(captured.data.recurrence).toBe("monthly");
+    const next: Date = captured.data.nextIssueAt as Date;
+    const days: number = (next.getTime() - before) / 86_400_000;
+    expect(days).toBeGreaterThanOrEqual(27);
+    expect(days).toBeLessThanOrEqual(32);
+  });
+
+  test("create without a repeat is a one-off", async () => {
+    const captured = captureCreate();
+    await service.create(createDto, orgId);
+    expect(captured.data.recurrence).toBeNull();
+    expect(captured.data.nextIssueAt).toBeNull();
+  });
+
+  test("create records which repeating invoice a copy came from", async () => {
+    const captured = captureCreate();
+    await service.create(createDto, orgId, { recurringFromId: "inv-0" });
+    expect(captured.data.recurringFromId).toBe("inv-0");
+  });
+
+  test("update can stop an invoice repeating", async () => {
+    prisma.invoice.findFirst.mockImplementation(() =>
+      Promise.resolve({ id: "inv-1", status: "sent", type: "itemized", lineItems: [] } as never),
+    );
+    await service.update("inv-1", { recurrence: null }, orgId);
+    const [args] = prisma.invoice.update.mock.calls[0] as unknown as [PrismaArgs];
+    expect(args.data).toMatchObject({ recurrence: null, nextIssueAt: null });
+  });
+
+  test("update can start an invoice repeating", async () => {
+    prisma.invoice.findFirst.mockImplementation(() =>
+      Promise.resolve({ id: "inv-1", status: "sent", type: "itemized", lineItems: [] } as never),
+    );
+    await service.update("inv-1", { recurrence: "weekly" }, orgId);
+    const [args] = prisma.invoice.update.mock.calls[0] as unknown as [PrismaArgs];
+    expect(args.data?.recurrence).toBe("weekly");
+    expect(args.data?.nextIssueAt).toBeInstanceOf(Date);
+  });
+
+  test("update leaves the schedule alone when recurrence isn't sent", async () => {
+    prisma.invoice.findFirst.mockImplementation(() =>
+      Promise.resolve({ id: "inv-1", status: "draft", type: "itemized", lineItems: [] } as never),
+    );
+    await service.update("inv-1", { notes: "hi" }, orgId);
+    const [args] = prisma.invoice.update.mock.calls[0] as unknown as [PrismaArgs];
+    expect(args.data).not.toHaveProperty("recurrence");
+    expect(args.data).not.toHaveProperty("nextIssueAt");
+  });
+
+  test("cancelling a repeating invoice stops it repeating", async () => {
+    prisma.invoice.findFirst.mockImplementation(() =>
+      Promise.resolve({ id: "inv-1", status: "sent", type: "itemized", recurrence: "monthly", lineItems: [] } as never),
+    );
+    await service.update("inv-1", { status: "cancelled" }, orgId);
+    const [args] = prisma.invoice.update.mock.calls[0] as unknown as [PrismaArgs];
+    expect(args.data).toMatchObject({ status: "cancelled", recurrence: null, nextIssueAt: null });
+  });
+
+  test("an uploaded invoice can't repeat", async () => {
+    prisma.invoice.findFirst.mockImplementation(() =>
+      Promise.resolve({ id: "inv-1", status: "sent", type: "uploaded", lineItems: [] } as never),
+    );
+    await expect(service.update("inv-1", { recurrence: "monthly" }, orgId)).rejects.toThrow(
+      "Only itemized invoices can repeat",
+    );
+  });
+
   // --- Invoice number format ---
 
   test("first invoice gets number INV-0001", async () => {

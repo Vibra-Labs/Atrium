@@ -36,7 +36,26 @@ interface InvoiceListItem {
   paidAt?: string | null;
   paidAmount?: number | null;
   stripePaymentIntentId?: string | null;
+  recurrence?: Recurrence | null;
+  nextIssueAt?: string | null;
 }
+
+type Recurrence = "weekly" | "monthly" | "quarterly" | "yearly";
+
+const REPEAT_OPTIONS: { value: Recurrence | ""; label: string }[] = [
+  { value: "", label: "Does not repeat" },
+  { value: "weekly", label: "Every week" },
+  { value: "monthly", label: "Every month" },
+  { value: "quarterly", label: "Every 3 months" },
+  { value: "yearly", label: "Every year" },
+];
+
+const REPEAT_LABEL: Record<Recurrence, string> = {
+  weekly: "Repeats weekly",
+  monthly: "Repeats monthly",
+  quarterly: "Repeats quarterly",
+  yearly: "Repeats yearly",
+};
 
 interface InvoiceStats {
   outstandingAmount: number;
@@ -109,6 +128,7 @@ export function InvoicesSection({
   // Create form state
   const [newDueDate, setNewDueDate] = useState("");
   const [newNotes, setNewNotes] = useState("");
+  const [newRecurrence, setNewRecurrence] = useState<Recurrence | "">("");
   const [newLineItems, setNewLineItems] = useState<LineItem[]>([
     { description: "", quantity: 1, unitPrice: 0 },
   ]);
@@ -164,6 +184,7 @@ export function InvoicesSection({
   const hasCreateDirtyState = () =>
     newDueDate !== "" ||
     newNotes !== "" ||
+    newRecurrence !== "" ||
     newLineItems.some((li) => li.description.trim() || li.unitPrice > 0);
 
   const hasUploadDirtyState = () =>
@@ -182,6 +203,7 @@ export function InvoicesSection({
     setShowCreate(false);
     setNewDueDate("");
     setNewNotes("");
+    setNewRecurrence("");
     setNewLineItems([{ description: "", quantity: 1, unitPrice: 0 }]);
   };
 
@@ -219,6 +241,7 @@ export function InvoicesSection({
           projectId,
           dueDate: newDueDate || undefined,
           notes: newNotes || undefined,
+          recurrence: newRecurrence || undefined,
           lineItems: newLineItems.filter((li) => li.description.trim()),
         }),
       });
@@ -238,6 +261,7 @@ export function InvoicesSection({
       setShowCreate(false);
       setNewDueDate("");
       setNewNotes("");
+      setNewRecurrence("");
       setNewLineItems([{ description: "", quantity: 1, unitPrice: 0 }]);
       loadInvoices();
       if (!sendImmediately || sent) {
@@ -317,6 +341,17 @@ export function InvoicesSection({
       success(`Invoice marked as ${newStatus}`);
     } catch (err) {
       showError(err instanceof Error ? err.message : "Failed to update status");
+    }
+  };
+
+  const handleStopRepeating = async (invoiceId: string): Promise<void> => {
+    try {
+      await apiFetch(`/invoices/${invoiceId}`, { method: "PUT", body: JSON.stringify({ recurrence: null }) });
+      void loadInvoices();
+      success("Invoice will no longer repeat");
+    } catch (err) {
+      console.error("Failed to stop repeating invoice", err);
+      showError(err instanceof Error ? err.message : "Failed to stop repeating");
     }
   };
 
@@ -570,6 +605,29 @@ export function InvoicesSection({
             </div>
 
             <div>
+              <label htmlFor="new-invoice-repeat" className="text-sm text-[var(--muted-foreground)]">
+                Repeat
+              </label>
+              <select
+                id="new-invoice-repeat"
+                value={newRecurrence}
+                onChange={(e) => setNewRecurrence(e.target.value as Recurrence | "")}
+                className="w-full mt-1 px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)] text-sm"
+              >
+                {REPEAT_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+              {newRecurrence && (
+                <p className="text-xs text-[var(--muted-foreground)] mt-1">
+                  A draft copy with the same items is created each period for you to review and send.
+                </p>
+              )}
+            </div>
+
+            <div>
               <label className="text-sm text-[var(--muted-foreground)] mb-2 block">Line Items</label>
               <div className="space-y-2">
                 {newLineItems.map((item, index) => (
@@ -794,6 +852,12 @@ export function InvoicesSection({
                 >
                   <div className="flex flex-col gap-0.5 min-w-0">
                     <span className="text-sm font-medium">{inv.invoiceNumber}</span>
+                    {inv.recurrence && (
+                      <span className="text-xs text-[var(--primary)]">
+                        {REPEAT_LABEL[inv.recurrence]}
+                        {inv.nextIssueAt && ` · next ${new Date(inv.nextIssueAt).toLocaleDateString()}`}
+                      </span>
+                    )}
                     {inv.dueDate && (
                       <span className="text-xs text-[var(--muted-foreground)]">
                         Due {new Date(inv.dueDate).toLocaleDateString()}
@@ -875,6 +939,14 @@ export function InvoicesSection({
                         <Download size={12} />
                         PDF
                       </button>
+                      {inv.recurrence && !isArchived && (
+                        <button
+                          onClick={() => void handleStopRepeating(inv.id)}
+                          className="text-xs text-[var(--primary)] hover:underline"
+                        >
+                          Stop repeating
+                        </button>
+                      )}
                       {isDraft && !isArchived && !isEditing && (
                         <button
                           onClick={() => startEditing(inv)}

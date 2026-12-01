@@ -13,6 +13,7 @@ import { ContactSyncService } from "../contact-sync/contact-sync.service";
 import { calculateInvoiceTotal } from "../payments/invoice-total";
 import { paginationArgs, paginatedResponse } from "../common";
 import { CreateInvoiceDto, CreateUploadedInvoiceDto, UpdateInvoiceDto, InvoiceListQueryDto } from "./invoices.dto";
+import { nextIssueDate } from "./recurrence";
 
 interface InvoiceWhereInput {
   organizationId?: string;
@@ -38,7 +39,12 @@ export class InvoicesService {
     private contactSync: ContactSyncService,
   ) {}
 
-  async create(dto: CreateInvoiceDto, orgId: string, retries = 0): Promise<Invoice & { lineItems: InvoiceLineItem[] }> {
+  async create(
+    dto: CreateInvoiceDto,
+    orgId: string,
+    origin: { recurringFromId?: string } = {},
+    retries: number = 0,
+  ): Promise<Invoice & { lineItems: InvoiceLineItem[] }> {
     if (dto.projectId) {
       const project = await this.prisma.project.findFirst({
         where: { id: dto.projectId, organizationId: orgId },
@@ -75,6 +81,9 @@ export class InvoicesService {
             notes: dto.notes,
             projectId: dto.projectId,
             organizationId: orgId,
+            recurrence: dto.recurrence ?? null,
+            nextIssueAt: dto.recurrence ? nextIssueDate(new Date(), dto.recurrence) : null,
+            recurringFromId: origin.recurringFromId,
             lineItems: {
               create: dto.lineItems.map((item) => ({
                 description: item.description,
@@ -88,7 +97,7 @@ export class InvoicesService {
       }, { isolationLevel: 'Serializable' });
     } catch (err) {
       if (err instanceof Error && "code" in err && (err as { code: string }).code === "P2002" && retries < 3) {
-        return this.create(dto, orgId, retries + 1);
+        return this.create(dto, orgId, origin, retries + 1);
       }
       throw err;
     }
@@ -301,6 +310,19 @@ export class InvoicesService {
       }
     }
 
+    if (dto.recurrence && invoice.type !== "itemized") {
+      throw new BadRequestException("Only itemized invoices can repeat");
+    }
+    // Starting or changing a repeat schedules the next copy one period from now;
+    // cancelling the invoice stops it repeating.
+    const stopsRepeating: boolean = dto.recurrence === null || dto.status === "cancelled";
+    const recurrenceFields =
+      stopsRepeating
+        ? { recurrence: null, nextIssueAt: null }
+        : dto.recurrence
+          ? { recurrence: dto.recurrence, nextIssueAt: nextIssueDate(new Date(), dto.recurrence) }
+          : {};
+
     const isTransitionToSent =
       dto.status === "sent" && invoice.status !== "sent";
 
@@ -337,6 +359,7 @@ export class InvoicesService {
             dueDate: dueDateValue,
             notes: dto.notes,
             ...paidFields,
+            ...recurrenceFields,
             lineItems: {
               create: dto.lineItems!.map((item) => ({
                 description: item.description,
@@ -356,6 +379,7 @@ export class InvoicesService {
           dueDate: dueDateValue,
           notes: dto.notes,
           ...paidFields,
+          ...recurrenceFields,
         },
         include: { lineItems: true },
       });

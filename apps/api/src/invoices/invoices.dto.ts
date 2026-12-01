@@ -15,6 +15,7 @@ import {
   MaxLength,
 } from "class-validator";
 import { PaginationQueryDto } from "../common";
+import { RECURRENCES, type Recurrence } from "./recurrence";
 
 export class LineItemDto {
   @IsString()
@@ -51,6 +52,11 @@ export class CreateInvoiceDto {
   @IsOptional()
   @MaxLength(2000)
   notes?: string;
+
+  // Issue a draft copy every period until cleared.
+  @IsIn(RECURRENCES)
+  @IsOptional()
+  recurrence?: Recurrence;
 }
 
 export class UpdateInvoiceDto {
@@ -81,6 +87,12 @@ export class UpdateInvoiceDto {
   @IsDateString()
   @IsOptional()
   paidAt?: string;
+
+  // null stops the invoice repeating; omit to leave the schedule alone.
+  @ValidateIf((o: UpdateInvoiceDto) => o.recurrence !== null)
+  @IsIn(RECURRENCES)
+  @IsOptional()
+  recurrence?: Recurrence | null;
 }
 
 export class CreateUploadedInvoiceDto {

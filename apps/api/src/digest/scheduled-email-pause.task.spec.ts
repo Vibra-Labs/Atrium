@@ -29,7 +29,7 @@ function build(opts: { claimCount?: number; sent?: boolean; members?: unknown[] 
 }
 
 describe("ScheduledEmailPauseTask", () => {
-  it("selects owners/admins who get an email, went quiet, aren't paused or demo", async () => {
+  it("selects owners/admins who get an email and are quiet across every workspace, API key and MCP client", async () => {
     const { task, prisma } = build();
     await task.pauseInactive(NOW);
     const [args] = prisma.member.findMany.mock.calls[0] as unknown as [Record<string, unknown>];
@@ -41,7 +41,14 @@ describe("ScheduledEmailPauseTask", () => {
         { mondayDigest: true, mondayDigestSentAt: { not: null } },
         { weeklyUpdateReminders: true, weeklyReminderSentAt: { not: null } },
       ],
-      AND: [{ OR: [{ lastSeenAt: { lt: CUTOFF } }, { lastSeenAt: null, createdAt: { lt: CUTOFF } }] }],
+      // The person, not just this membership, has been quiet: no visit to any workspace,
+      // no API key use and no MCP token issued in 30 days. createdAt keeps new members safe.
+      createdAt: { lt: CUTOFF },
+      user: {
+        members: { none: { lastSeenAt: { gte: CUTOFF } } },
+        apiKeys: { none: { lastUsedAt: { gte: CUTOFF } } },
+        oauthAccessTokens: { none: { createdAt: { gte: CUTOFF } } },
+      },
     });
     expect(args.take).toBe(25);
   });

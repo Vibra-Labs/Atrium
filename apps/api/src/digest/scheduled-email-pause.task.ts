@@ -56,9 +56,15 @@ export class ScheduledEmailPauseTask {
         { mondayDigest: true, mondayDigestSentAt: { not: null } },
         { weeklyUpdateReminders: true, weeklyReminderSentAt: { not: null } },
       ],
-      // No visit in 30 days. A null lastSeenAt counts only for memberships older than that,
-      // so someone who just joined is never paused.
-      AND: [{ OR: [{ lastSeenAt: { lt: cutoff } }, { lastSeenAt: null, createdAt: { lt: cutoff } }] }],
+      // The person, not just this membership, has been quiet: no visit to any of their
+      // workspaces (lastSeenAt is per workspace), no API key use and no MCP token issued.
+      // The createdAt floor means someone who just joined is never paused.
+      createdAt: { lt: cutoff },
+      user: {
+        members: { none: { lastSeenAt: { gte: cutoff } } },
+        apiKeys: { none: { lastUsedAt: { gte: cutoff } } },
+        oauthAccessTokens: { none: { createdAt: { gte: cutoff } } },
+      },
     };
     const members: PauseCandidate[] = await this.prisma.member.findMany({
       where,

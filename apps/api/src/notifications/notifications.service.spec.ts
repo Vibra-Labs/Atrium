@@ -881,6 +881,37 @@ describe("NotificationsService", () => {
     });
   });
 
+  test("notifyFormSubmitted dispatches form.submitted with the client as actor", () => {
+    (prisma as any).member = { findMany: mock((): Promise<unknown[]> => Promise.resolve([])) };
+
+    service.notifyFormSubmitted("proj-1", "org-1", "Kickoff questionnaire", "Alice");
+
+    expect(dispatched(dispatcher, "form.submitted")).toMatchObject({
+      organizationId: "org-1",
+      projectId: "proj-1",
+      actorName: "Alice",
+      title: 'Alice answered "Kickoff questionnaire"',
+      path: "/dashboard/projects/proj-1?tab=forms",
+    });
+  });
+
+  test("notifyFormRequested dispatches form.sent once the form is loaded", async () => {
+    (prisma as any).projectForm = {
+      findUnique: mock((): Promise<unknown> => Promise.resolve({ title: "Kickoff questionnaire", projectId: "proj-1", organizationId: "org-1" })),
+    };
+
+    service.notifyFormRequested("form-1");
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(dispatched(dispatcher, "form.sent")).toMatchObject({
+      organizationId: "org-1",
+      projectId: "proj-1",
+      title: "Form sent on Test Project",
+      detail: "Kickoff questionnaire",
+      path: "/dashboard/projects/proj-1?tab=forms",
+    });
+  });
+
   test("notifyTaskStatusChanged dispatches the readable status", () => {
     service.notifyTaskStatusChanged("t1", "Logo", "proj-1", "org-1", "in_progress", null, null);
 

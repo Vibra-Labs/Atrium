@@ -230,6 +230,13 @@ export const INTEGRATION_EVENT_GROUPS = [
     ],
   },
   {
+    label: "Forms",
+    events: [
+      { id: "form.sent", label: "Form sent to clients" },
+      { id: "form.submitted", label: "Client answered a form" },
+    ],
+  },
+  {
     label: "Invoices",
     events: [
       { id: "invoice.sent", label: "Invoice sent" },

@@ -136,6 +136,17 @@ export class NotificationsService {
       select: { name: true },
     });
     if (!project) return;
+
+    this.integrations.dispatch({
+      event: "form.sent",
+      organizationId: form.organizationId,
+      projectId: form.projectId,
+      title: `Form sent on ${project.name}`,
+      detail: form.title,
+      data: { formId, title: form.title },
+      path: this.dashboardProjectPath(form.projectId, "forms"),
+    });
+
     const clients: Array<{ id: string; name: string; email: string }> = await this.getProjectClients(form.projectId);
     if (clients.length === 0) return;
 
@@ -172,6 +183,18 @@ export class NotificationsService {
 
   /** A client sent back a project form. In-app and push to the workspace's owners/admins. */
   notifyFormSubmitted(projectId: string, orgId: string, formTitle: string, clientName: string): void {
+    const title: string = `${clientName} answered "${formTitle}"`;
+    const path: string = this.dashboardProjectPath(projectId, "forms");
+    this.integrations.dispatch({
+      event: "form.submitted",
+      organizationId: orgId,
+      projectId,
+      actorName: clientName,
+      title,
+      detail: formTitle,
+      data: { title: formTitle },
+      path,
+    });
     this.getOrgAdmins(orgId)
       .then((admins) => {
         if (admins.length === 0) return;
@@ -179,9 +202,9 @@ export class NotificationsService {
           admins.map((a) => a.userId),
           orgId,
           "form_submitted",
-          `${clientName} answered "${formTitle}"`,
+          title,
           "Their answers are on the project's Forms tab.",
-          this.dashboardProjectPath(projectId, "forms"),
+          path,
         );
       })
       .catch((err: unknown) => {

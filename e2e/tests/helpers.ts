@@ -385,11 +385,14 @@ type DbClient = import("@prisma/client").PrismaClient;
 /** Runs a query against the local database, for state a test can't reach through the API. */
 export async function withDb<T>(fn: (prisma: DbClient) => Promise<T>): Promise<T> {
   // Resolved from the database package, which owns the generated Prisma client.
-  const requireFromDb = createRequire(resolve(__dirname, "../../packages/database/package.json"));
+  const requireFromDb: NodeRequire = createRequire(resolve(__dirname, "../../packages/database/package.json"));
   const { PrismaClient } = requireFromDb("@prisma/client") as typeof import("@prisma/client");
-  const prisma = new PrismaClient();
+  const prisma: DbClient = new PrismaClient();
   try {
     return await fn(prisma);
+  } catch (err) {
+    console.error("withDb query failed", err);
+    throw err;
   } finally {
     await prisma.$disconnect();
   }

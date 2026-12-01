@@ -1,8 +1,13 @@
 import { test, expect } from "@playwright/test";
+import type { BrowserContext, Page } from "@playwright/test";
+import type { Member } from "@prisma/client";
 import { createOwner, withDb } from "./helpers";
 
 test("a paused owner sees why, and turning an email on resumes it", async ({ browser }) => {
-  const { context, page, email } = await createOwner(browser, "pause");
+  const { context, page, email }: { context: BrowserContext; page: Page; email: string } = await createOwner(
+    browser,
+    "pause",
+  );
   await withDb((prisma) =>
     prisma.member.updateMany({
       where: { user: { email }, role: "owner" },
@@ -21,7 +26,7 @@ test("a paused owner sees why, and turning an email on resumes it", async ({ bro
   await expect(page.getByText("Monday digest turned on")).toBeVisible();
   await expect(page.getByText(/hadn't used Atrium in a month/i)).toHaveCount(0);
 
-  const row = await withDb((prisma) =>
+  const row: Member = await withDb((prisma) =>
     prisma.member.findFirstOrThrow({ where: { user: { email }, role: "owner" } }),
   );
   expect(row.scheduledEmailsPausedAt).toBeNull();

@@ -2,11 +2,13 @@ import { Body, Container, Head, Heading, Html, Link, Preview, Text } from "@reac
 import * as React from "react";
 
 interface ScheduledEmailsPausedEmailProps {
-  organizationName: string;
+  organizationNames: string[];
+  mondayDigest: boolean;
+  weeklyReminders: boolean;
   settingsUrl: string;
 }
 
-const BUTTON = {
+const BUTTON: React.CSSProperties = {
   display: "inline-block",
   padding: "12px 24px",
   borderRadius: "6px",
@@ -17,8 +19,21 @@ const BUTTON = {
   color: "#ffffff",
 };
 
+/** "A", "A and B", "A, B and C". */
+function list(items: string[]): string {
+  return items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
 /** One-time notice sent when Atrium switches off the Monday digest and Friday reminder for inactivity. */
-export function ScheduledEmailsPausedEmail({ organizationName, settingsUrl }: ScheduledEmailsPausedEmailProps) {
+export function ScheduledEmailsPausedEmail({
+  organizationNames,
+  mondayDigest,
+  weeklyReminders,
+  settingsUrl,
+}: ScheduledEmailsPausedEmailProps): React.ReactElement {
+  const stopped: string[] = [];
+  if (mondayDigest) stopped.push("the Monday digest");
+  if (weeklyReminders) stopped.push("Friday update reminders");
   return (
     <Html>
       <Head />
@@ -27,8 +42,8 @@ export function ScheduledEmailsPausedEmail({ organizationName, settingsUrl }: Sc
         <Container style={{ maxWidth: "480px", margin: "0 auto" }}>
           <Heading style={{ fontSize: "24px", marginBottom: "24px" }}>We've paused your weekly emails</Heading>
           <Text style={{ fontSize: "16px", lineHeight: "24px" }}>
-            You haven't used Atrium in a month, so we've stopped sending the Monday digest and Friday update
-            reminders for <strong>{organizationName}</strong>.
+            You haven't used Atrium in a month, so we've stopped sending {list(stopped)} for{" "}
+            <strong>{list(organizationNames)}</strong>.
           </Text>
           <Link href={settingsUrl} style={BUTTON}>
             Turn them back on

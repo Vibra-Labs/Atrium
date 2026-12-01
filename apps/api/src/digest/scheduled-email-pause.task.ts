@@ -8,25 +8,50 @@ import { DEMO_EMAIL_DOMAIN, MailService } from "../mail/mail.service";
 import { EmailRenderer } from "../mail/email-renderer";
 import { DAY_MS } from "../common/helpers/local-time";
 
-export const INACTIVE_DAYS = 30;
-/** Spreads the first run after deploy over a few hours instead of one burst. */
-export const MAX_NOTICES_PER_RUN = 25;
-const SUBJECT = "We've paused your Atrium weekly emails";
+export const INACTIVE_DAYS: number = 30;
+/** People per run: spreads the first run after deploy over a few hours instead of one burst. */
+export const MAX_NOTICES_PER_RUN: number = 25;
+const SUBJECT: string = "We've paused your Atrium weekly emails";
 
-interface PauseCandidate {
+interface PausedMembership {
   id: string;
   organizationId: string;
+  mondayDigest: boolean;
+  weeklyUpdateReminders: boolean;
   user: { email: string };
   organization: { name: string };
 }
 
+/** Memberships that get one of the emails and belong to someone who has been quiet everywhere. */
+function eligible(cutoff: Date): Prisma.MemberWhereInput {
+  return {
+    role: { in: ["owner", "admin"] },
+    scheduledEmailsPausedAt: null,
+    NOT: { user: { email: { endsWith: DEMO_EMAIL_DOMAIN, mode: "insensitive" } } },
+    // Only people who have actually been receiving one of the emails.
+    OR: [
+      { mondayDigest: true, mondayDigestSentAt: { not: null } },
+      { weeklyUpdateReminders: true, weeklyReminderSentAt: { not: null } },
+    ],
+    // The person, not just this membership, has been quiet: no visit to any of their
+    // workspaces (lastSeenAt is per workspace), no API key use and no MCP token issued.
+    // The createdAt floor means someone who just joined is never paused.
+    createdAt: { lt: cutoff },
+    user: {
+      members: { none: { lastSeenAt: { gte: cutoff } } },
+      apiKeys: { none: { lastUsedAt: { gte: cutoff } } },
+      oauthAccessTokens: { none: { createdAt: { gte: cutoff } } },
+    },
+  };
+}
+
 /**
  * Switches off the Monday digest and Friday reminder for owners/admins who have been
- * getting them but haven't used the workspace in a month, and tells them once.
+ * getting them but haven't used Atrium in a month, and tells each person once.
  */
 @Injectable()
 export class ScheduledEmailPauseTask {
-  private readonly logger = new Logger(ScheduledEmailPauseTask.name);
+  private readonly logger: Logger = new Logger(ScheduledEmailPauseTask.name);
 
   constructor(
     private prisma: PrismaService,
@@ -44,68 +69,68 @@ export class ScheduledEmailPauseTask {
     }
   }
 
-  /** Returns how many members were paused this run. */
+  /** Returns how many memberships were paused this run. */
   async pauseInactive(now: Date): Promise<number> {
-    const cutoff: Date = new Date(now.getTime() - INACTIVE_DAYS * DAY_MS);
-    const where: Prisma.MemberWhereInput = {
-      role: { in: ["owner", "admin"] },
-      scheduledEmailsPausedAt: null,
-      NOT: { user: { email: { endsWith: DEMO_EMAIL_DOMAIN } } },
-      // Only people who have actually been receiving one of the emails.
-      OR: [
-        { mondayDigest: true, mondayDigestSentAt: { not: null } },
-        { weeklyUpdateReminders: true, weeklyReminderSentAt: { not: null } },
-      ],
-      // The person, not just this membership, has been quiet: no visit to any of their
-      // workspaces (lastSeenAt is per workspace), no API key use and no MCP token issued.
-      // The createdAt floor means someone who just joined is never paused.
-      createdAt: { lt: cutoff },
-      user: {
-        members: { none: { lastSeenAt: { gte: cutoff } } },
-        apiKeys: { none: { lastUsedAt: { gte: cutoff } } },
-        oauthAccessTokens: { none: { createdAt: { gte: cutoff } } },
-      },
-    };
-    const members: PauseCandidate[] = await this.prisma.member.findMany({
+    const where: Prisma.MemberWhereInput = eligible(new Date(now.getTime() - INACTIVE_DAYS * DAY_MS));
+    const people: { userId: string }[] = await this.prisma.member.findMany({
       where,
+      distinct: ["userId"],
       take: MAX_NOTICES_PER_RUN,
       orderBy: { createdAt: "asc" },
-      select: { id: true, organizationId: true, user: { select: { email: true } }, organization: { select: { name: true } } },
+      select: { userId: true },
     });
 
     let paused: number = 0;
-    for (const member of members) {
-      // Claim first so two API instances never both send the notice.
+    for (const { userId } of people) {
+      const memberships: PausedMembership[] = await this.prisma.member.findMany({
+        where: { ...where, userId },
+        orderBy: { createdAt: "asc" },
+        select: {
+          id: true,
+          organizationId: true,
+          mondayDigest: true,
+          weeklyUpdateReminders: true,
+          user: { select: { email: true } },
+          organization: { select: { name: true } },
+        },
+      });
+      if (memberships.length === 0) continue;
+
+      // Claim with the full eligibility again: two API instances never both send the
+      // notice, and a visit or opt-out since the read above is respected.
       const { count } = await this.prisma.member.updateMany({
-        where: { id: member.id, scheduledEmailsPausedAt: null },
+        where: { ...where, id: { in: memberships.map((m: PausedMembership) => m.id) } },
         data: { mondayDigest: false, weeklyUpdateReminders: false, scheduledEmailsPausedAt: now },
       });
       if (count === 0) continue;
-      paused++;
+      paused += count;
       // The pause stands even if the notice fails: retrying hourly would only repeat a mail misconfiguration.
-      if (!(await this.notify(member))) {
-        this.logger.warn(`Pause notice not sent for member ${member.id}; emails stay paused`);
+      if (!(await this.notify(memberships))) {
+        this.logger.warn(`Pause notice not sent for user ${userId}; emails stay paused`);
       }
     }
 
-    if (paused > 0) this.logger.log(`Paused scheduled emails for ${paused} member(s)`);
+    if (paused > 0) this.logger.log(`Paused scheduled emails for ${paused} membership(s)`);
     return paused;
   }
 
-  private async notify(member: PauseCandidate): Promise<boolean> {
+  private async notify(memberships: PausedMembership[]): Promise<boolean> {
     const webUrl: string = this.config.get("WEB_URL", "http://localhost:3000");
+    const first: PausedMembership = memberships[0];
     try {
       const html: string = await this.renderer.render(
         ScheduledEmailsPausedEmail({
-          organizationName: member.organization.name,
+          organizationNames: memberships.map((m: PausedMembership) => m.organization.name),
+          mondayDigest: memberships.some((m: PausedMembership) => m.mondayDigest),
+          weeklyReminders: memberships.some((m: PausedMembership) => m.weeklyUpdateReminders),
           settingsUrl: `${webUrl}/dashboard/settings/account#notifications`,
         }),
       );
-      // Pass the workspace so self-hosted installs use their own mail settings.
-      const result: { sent: boolean } = await this.mail.send(member.user.email, SUBJECT, html, member.organizationId);
+      // Pass a workspace so self-hosted installs use their own mail settings.
+      const result: { sent: boolean } = await this.mail.send(first.user.email, SUBJECT, html, first.organizationId);
       return result.sent;
     } catch (err) {
-      this.logger.error(`Failed to send pause notice for member ${member.id}`, err);
+      this.logger.error(`Failed to send pause notice to ${first.user.email}`, err);
       return false;
     }
   }

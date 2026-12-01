@@ -176,6 +176,7 @@ async function upsertUsers(
         dashboardHidden: [],
         weeklyUpdateReminders: true,
         mondayDigest: true,
+        scheduledEmailsPausedAt: null,
       },
       create: { id: `${id}-member`, organizationId, userId: id, role: user.role },
     });

@@ -379,3 +379,18 @@ export async function latestMagicLinkToken(email: string): Promise<string> {
     await prisma.$disconnect();
   }
 }
+
+type DbClient = import("@prisma/client").PrismaClient;
+
+/** Runs a query against the local database, for state a test can't reach through the API. */
+export async function withDb<T>(fn: (prisma: DbClient) => Promise<T>): Promise<T> {
+  // Resolved from the database package, which owns the generated Prisma client.
+  const requireFromDb = createRequire(resolve(__dirname, "../../packages/database/package.json"));
+  const { PrismaClient } = requireFromDb("@prisma/client") as typeof import("@prisma/client");
+  const prisma = new PrismaClient();
+  try {
+    return await fn(prisma);
+  } finally {
+    await prisma.$disconnect();
+  }
+}

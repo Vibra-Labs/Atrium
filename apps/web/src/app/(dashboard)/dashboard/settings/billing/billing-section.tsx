@@ -104,12 +104,12 @@ const REASON_BANNER: Record<string, { icon: React.ElementType; text: string; sub
   clients: {
     icon: Users,
     text: "Free plan is limited to 5 clients and 1 team member.",
-    sub: "Pro gives you unlimited clients and up to 5 team members.",
+    sub: "Pro gives you unlimited clients and team members.",
   },
   members: {
     icon: Users,
     text: "You've reached your team member limit on the Free plan.",
-    sub: "Upgrade to Pro for up to 5 team members, or Lifetime for 100.",
+    sub: "Upgrade to Pro or Lifetime for unlimited team members.",
   },
   "custom-domain": {
     icon: Globe,

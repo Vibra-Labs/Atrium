@@ -18,4 +18,5 @@ export { activitySentence } from "./templates/trial-offer";
 export type { TrialActivity } from "./templates/trial-offer";
 export { WeeklyUpdateReminderEmail } from "./templates/weekly-update-reminder";
 export { MondayDigestEmail } from "./templates/monday-digest";
+export { ScheduledEmailsPausedEmail } from "./templates/scheduled-emails-paused";
 export { SecurityAlertEmail } from "./templates/security-alert";

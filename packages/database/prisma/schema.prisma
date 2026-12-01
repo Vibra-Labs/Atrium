@@ -190,6 +190,8 @@ model Member {
   weeklyReminderSentAt  DateTime?
   mondayDigest          Boolean   @default(true)
   mondayDigestSentAt    DateTime?
+  // Set when Atrium switched both emails off for inactivity; cleared when either is turned back on.
+  scheduledEmailsPausedAt DateTime?
 
   // Last authenticated request in this workspace, written at most hourly. Lets
   // owners see which clients are actually using the portal.

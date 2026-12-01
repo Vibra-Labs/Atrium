@@ -30,7 +30,7 @@ import { formatMoney } from "@atrium/shared";
  * `(dashboard)/dashboard/projects/[id]/page.tsx`; an id that no longer exists
  * there is ignored by the page and the visitor lands on Updates.
  */
-type PortalTab = "updates" | "tasks" | "files" | "invoices";
+type PortalTab = "updates" | "tasks" | "files" | "invoices" | "forms";
 type DashboardTab = PortalTab | "time" | "notes";
 
 const TASK_STATUS_LABELS: Record<string, string> = {
@@ -114,6 +114,25 @@ export class NotificationsService {
         "Failed to send task created notifications",
       );
     });
+  }
+
+  /** A client sent back a project form. In-app and push to the workspace's owners/admins. */
+  notifyFormSubmitted(projectId: string, orgId: string, formTitle: string, clientName: string): void {
+    this.getOrgAdmins(orgId)
+      .then((admins) => {
+        if (admins.length === 0) return;
+        this.createInAppAndPush(
+          admins.map((a) => a.userId),
+          orgId,
+          "form_submitted",
+          `${clientName} answered "${formTitle}"`,
+          "Their answers are on the project's Forms tab.",
+          this.dashboardProjectPath(projectId, "forms"),
+        );
+      })
+      .catch((err: unknown) => {
+        this.logger.error({ err, projectId }, "Failed to send form submitted notifications");
+      });
   }
 
   /**

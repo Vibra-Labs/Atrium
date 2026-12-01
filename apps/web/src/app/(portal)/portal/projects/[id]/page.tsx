@@ -56,6 +56,7 @@ import { usePreviewMode } from "@/lib/preview-mode";
 import { initials } from "@/lib/initials";
 import { PortalDeliverableReview, type PortalDeliverable } from "./components/portal-deliverable-review";
 import { PortalInvoicesSection } from "./components/portal-invoices-section";
+import { PortalFormsSection } from "./components/portal-forms-section";
 import { projectPhases } from "./phases";
 
 interface FileRecord {
@@ -206,6 +207,7 @@ const tabs = [
   { id: "updates", label: "Updates" },
   { id: "tasks", label: "Tasks" },
   { id: "files", label: "Files" },
+  { id: "forms", label: "Forms" },
   { id: "invoices", label: "Invoices" },
 ] as const;
 
@@ -1748,6 +1750,8 @@ export default function PortalProjectDetailPage() {
             </div>
           );
         })()}
+
+        {activeTab === "forms" && <PortalFormsSection projectId={id} />}
 
         {/* Invoices Tab */}
         {activeTab === "invoices" && (

@@ -21,6 +21,7 @@ import { UpdatesSection } from "./components/updates-section";
 import { FilesSection } from "./components/files-section";
 import { InvoicesSection } from "./components/invoices-section";
 import { NotesSection } from "./components/notes-section";
+import { FormsSection } from "./components/forms-section";
 import { TimeTab } from "./time-tab";
 import { useSession } from "@/lib/session-context";
 import { useCachedApi } from "@/lib/cached";
@@ -84,6 +85,7 @@ interface PaginatedResponse<T> {
 const tabs = [
   { id: "updates", label: "Updates" },
   { id: "files", label: "Files" },
+  { id: "forms", label: "Forms" },
   { id: "billing", label: "Time & billing" },
   { id: "internal", label: "Internal" },
 ] as const;
@@ -543,6 +545,7 @@ export default function ProjectDetailPage() {
           )}
         </div>
       )}
+      {activeTab === "forms" && <FormsSection projectId={id} isArchived={isArchived} />}
       {activeTab === "internal" && (
         <div className="space-y-8">
           {/* What Review points at comes first; notes follow. */}

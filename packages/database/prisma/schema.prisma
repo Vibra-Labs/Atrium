@@ -496,6 +496,7 @@ model Project {
   tasks         Task[]
   invoices      Invoice[]
   notes         ProjectNote[]
+  forms         ProjectForm[]
   documents     Document[]
   activities    ActivityLog[]
   labels        ProjectLabel[]
@@ -1552,4 +1553,26 @@ model PendingProjectAccess {
   @@unique([projectId, email])
   @@index([organizationId, email])
   @@map("pending_project_access")
+}
+
+/// A questionnaire the team sends a project's clients: questions in `fields`, the client's answers in `answers`.
+model ProjectForm {
+  id             String    @id @default(cuid())
+  title          String
+  description    String?
+  fields         Json // FormField[]: { id, label, type: text|textarea|select|date, required, options? }
+  answers        Json? // { [fieldId]: string }
+  submittedAt    DateTime?
+  submittedById  String?
+  createdById    String
+  projectId      String
+  organizationId String
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+  @@index([organizationId])
+  @@map("project_form")
 }

@@ -17,6 +17,7 @@ import { ClientsModule } from "./clients/clients.module";
 import { OnboardingModule } from "./onboarding/onboarding.module";
 import { UpdatesModule } from "./updates/updates.module";
 import { NotesModule } from "./notes/notes.module";
+import { FormsModule } from "./forms/forms.module";
 import { TasksModule } from "./tasks/tasks.module";
 import { InvoicesModule } from "./invoices/invoices.module";
 import { SearchModule } from "./search/search.module";
@@ -91,6 +92,7 @@ import { PlanGuard } from "./common/guards/plan.guard";
     OnboardingModule,
     UpdatesModule,
     NotesModule,
+    FormsModule,
     TasksModule,
     InvoicesModule,
     SearchModule,

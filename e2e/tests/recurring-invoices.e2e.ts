@@ -3,6 +3,14 @@ import { getCsrfToken, getOrCreateProject, openProjectTab } from "./helpers";
 
 const API = "http://localhost:3001/api";
 
+/** A date key `days` from today in the browser's (and this machine's) timezone. */
+function dayFromNow(days: number): string {
+  const d: Date = new Date();
+  d.setDate(d.getDate() + days);
+  const pad = (n: number): string => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
 interface ListedInvoice {
   id: string;
   invoiceNumber: string;
@@ -30,12 +38,15 @@ test.describe.serial("Repeating invoices", () => {
     await page.getByPlaceholder("Description").fill(description);
     await page.getByPlaceholder("0.00").fill("1500");
     await page.getByLabel("Repeat").selectOption("monthly");
-    await expect(page.getByText(/a draft copy with the same items is created/i)).toBeVisible();
-    // Defaults to one period from today; a month-end day keeps to the month end.
-    await expect(page.getByLabel("First copy on")).not.toHaveValue("");
-    await page.getByLabel("First copy on").fill("2099-01-31");
+    await expect(page.getByText(/a new draft invoice with the same items is created/i)).toBeVisible();
+    // Defaults to one period from today, and can't be today: this invoice already covers today.
+    const nextOn = page.getByLabel("Next invoice on");
+    await expect(nextOn).not.toHaveValue("");
+    await expect(nextOn).toHaveAttribute("min", dayFromNow(1));
+    // A month-end day keeps to the month end.
+    await nextOn.fill("2099-01-31");
     await page.getByLabel("Send automatically").check();
-    await expect(page.getByText(/a copy with the same items is sent to this project's clients/i)).toBeVisible();
+    await expect(page.getByText(/a new invoice with the same items is sent to this project's clients/i)).toBeVisible();
     await page.getByRole("button", { name: "Save as Draft" }).click();
     await expect(page.getByRole("heading", { name: "New Invoice" })).toBeHidden({ timeout: 10000 });
 
@@ -59,7 +70,7 @@ test.describe.serial("Repeating invoices", () => {
     await openProjectTab(page, projectId, "invoices");
     await page.getByText(invoice!.invoiceNumber, { exact: true }).click({ timeout: 10000 });
     await page.getByRole("button", { name: "Stop sending automatically" }).click();
-    await expect(page.getByText("Future copies will wait for you as drafts")).toBeVisible();
+    await expect(page.getByText("Future invoices will wait for you as drafts")).toBeVisible();
 
     const row = page.getByRole("button").filter({ hasText: invoice!.invoiceNumber });
     await expect(row).not.toContainText(/sends automatically/i, { timeout: 10000 });
@@ -91,17 +102,17 @@ test.describe.serial("Repeating invoices", () => {
     expect(res.status()).toBe(400);
   });
 
-  test("the API refuses a first copy in the past", async ({ request }) => {
-    const res = await request.post(`${API}/invoices`, {
-      data: {
-        projectId,
-        recurrence: "monthly",
-        firstIssueOn: "2020-01-01",
-        lineItems: [{ description: "x", quantity: 1, unitPrice: 100 }],
-      },
-      headers: { "x-csrf-token": getCsrfToken() },
-    });
-    expect(res.status()).toBe(400);
+  test("the API refuses a next invoice today or earlier", async ({ request }) => {
+    // "Today" is the workspace's date, which may not be UTC's.
+    const settings: { timezone: string | null } = await (await request.get(`${API}/settings`)).json();
+    const today: string = new Intl.DateTimeFormat("en-CA", { timeZone: settings.timezone ?? "UTC" }).format(new Date());
+    for (const nextIssueOn of ["2020-01-01", today]) {
+      const res = await request.post(`${API}/invoices`, {
+        data: { projectId, recurrence: "monthly", nextIssueOn, lineItems: [{ description: "x", quantity: 1, unitPrice: 100 }] },
+        headers: { "x-csrf-token": getCsrfToken() },
+      });
+      expect(res.status()).toBe(400);
+    }
   });
 
   test("an invoice without a project can't send itself", async ({ request }) => {

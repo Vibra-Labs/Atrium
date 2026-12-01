@@ -290,8 +290,8 @@ export class NotificationsService {
   }
 
   /**
-   * A repeating invoice issued its next copy as a draft. Owners/admins get an in-app
-   * notice, push and email, so the copy isn't left unsent. Fire-and-forget.
+   * A repeating invoice issued this period's invoice as a draft. Owners/admins get an
+   * in-app notice, push and email, so it isn't left unsent. Fire-and-forget.
    */
   notifyRecurringInvoiceReady(invoiceId: string, couldNotSend: boolean = false): void {
     this.sendRecurringInvoiceReady(invoiceId, couldNotSend).catch((err: unknown) => {
@@ -324,7 +324,7 @@ export class NotificationsService {
       invoice.organizationId,
       "invoice_ready",
       title,
-      `This period's copy of your repeating invoice for ${projectName} (${amount}) is a draft.`,
+      `This period's invoice for ${projectName} (${amount}) is saved as a draft.`,
       link,
     );
 

@@ -22,6 +22,6 @@ export function nextIssueDate(from: Date, recurrence: Recurrence, day: number = 
 }
 
 /** A chosen YYYY-MM-DD at noon UTC, so it falls on that day in every timezone. */
-export function firstIssueDate(day: string): Date {
+export function issueDateOn(day: string): Date {
   return new Date(`${day.slice(0, 10)}T12:00:00.000Z`);
 }

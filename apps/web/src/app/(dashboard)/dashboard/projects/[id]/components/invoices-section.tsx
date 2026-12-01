@@ -60,8 +60,21 @@ const REPEAT_LABEL: Record<Recurrence, string> = {
 
 const REPEAT_MONTHS: Record<Exclude<Recurrence, "weekly">, number> = { monthly: 1, quarterly: 3, yearly: 12 };
 
-/** One period from today as YYYY-MM-DD: the default day for the first copy. */
-function defaultFirstCopy(recurrence: Recurrence): string {
+/** A local date as YYYY-MM-DD, the format a date input uses. */
+function toDateInput(d: Date): string {
+  const pad = (n: number): string => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** Tomorrow: the earliest next invoice, since the one being created covers today. */
+function tomorrowDateInput(): string {
+  const d: Date = new Date();
+  d.setDate(d.getDate() + 1);
+  return toDateInput(d);
+}
+
+/** One period from today: the default day for the next invoice. */
+function defaultNextInvoice(recurrence: Recurrence): string {
   const d: Date = new Date();
   if (recurrence === "weekly") {
     d.setDate(d.getDate() + 7);
@@ -71,8 +84,7 @@ function defaultFirstCopy(recurrence: Recurrence): string {
     d.setMonth(d.getMonth() + REPEAT_MONTHS[recurrence]);
     d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()));
   }
-  const pad = (n: number): string => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return toDateInput(d);
 }
 
 interface InvoiceStats {
@@ -147,7 +159,7 @@ export function InvoicesSection({
   const [newDueDate, setNewDueDate] = useState("");
   const [newNotes, setNewNotes] = useState("");
   const [newRecurrence, setNewRecurrence] = useState<Recurrence | "">("");
-  const [newFirstIssueOn, setNewFirstIssueOn] = useState<string>("");
+  const [newNextIssueOn, setNewNextIssueOn] = useState<string>("");
   const [newAutoSend, setNewAutoSend] = useState<boolean>(false);
   const [newLineItems, setNewLineItems] = useState<LineItem[]>([
     { description: "", quantity: 1, unitPrice: 0 },
@@ -224,7 +236,7 @@ export function InvoicesSection({
     setNewDueDate("");
     setNewNotes("");
     setNewRecurrence("");
-    setNewFirstIssueOn("");
+    setNewNextIssueOn("");
     setNewAutoSend(false);
     setNewLineItems([{ description: "", quantity: 1, unitPrice: 0 }]);
   };
@@ -264,7 +276,7 @@ export function InvoicesSection({
           dueDate: newDueDate || undefined,
           notes: newNotes || undefined,
           recurrence: newRecurrence || undefined,
-          firstIssueOn: newRecurrence && newFirstIssueOn ? newFirstIssueOn : undefined,
+          nextIssueOn: newRecurrence && newNextIssueOn ? newNextIssueOn : undefined,
           autoSend: newRecurrence ? newAutoSend : undefined,
           lineItems: newLineItems.filter((li) => li.description.trim()),
         }),
@@ -286,7 +298,7 @@ export function InvoicesSection({
       setNewDueDate("");
       setNewNotes("");
       setNewRecurrence("");
-      setNewFirstIssueOn("");
+      setNewNextIssueOn("");
       setNewAutoSend(false);
       setNewLineItems([{ description: "", quantity: 1, unitPrice: 0 }]);
       loadInvoices();
@@ -385,7 +397,7 @@ export function InvoicesSection({
     try {
       await apiFetch(`/invoices/${invoiceId}`, { method: "PUT", body: JSON.stringify({ autoSend }) });
       void loadInvoices();
-      success(autoSend ? "Future copies will be sent automatically" : "Future copies will wait for you as drafts");
+      success(autoSend ? "Future invoices will be sent automatically" : "Future invoices will wait for you as drafts");
     } catch (err) {
       console.error("Failed to change automatic sending", err);
       showError(err instanceof Error ? err.message : "Failed to change automatic sending");
@@ -651,7 +663,7 @@ export function InvoicesSection({
                 onChange={(e) => {
                   const value = e.target.value as Recurrence | "";
                   setNewRecurrence(value);
-                  setNewFirstIssueOn(value ? defaultFirstCopy(value) : "");
+                  setNewNextIssueOn(value ? defaultNextInvoice(value) : "");
                 }}
                 className="w-full mt-1 px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)] text-sm"
               >
@@ -664,14 +676,15 @@ export function InvoicesSection({
               {newRecurrence && (
                 <div className="mt-2 space-y-2">
                   <div>
-                    <label htmlFor="new-invoice-first-copy" className="text-sm text-[var(--muted-foreground)]">
-                      First copy on
+                    <label htmlFor="new-invoice-next-on" className="text-sm text-[var(--muted-foreground)]">
+                      Next invoice on
                     </label>
                     <input
-                      id="new-invoice-first-copy"
+                      id="new-invoice-next-on"
                       type="date"
-                      value={newFirstIssueOn}
-                      onChange={(e) => setNewFirstIssueOn(e.target.value)}
+                      min={tomorrowDateInput()}
+                      value={newNextIssueOn}
+                      onChange={(e) => setNewNextIssueOn(e.target.value)}
                       className="w-full mt-1 px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)] text-sm"
                     />
                   </div>
@@ -685,8 +698,8 @@ export function InvoicesSection({
                   </label>
                   <p className="text-xs text-[var(--muted-foreground)]">
                     {newAutoSend
-                      ? "Each period a copy with the same items is sent to this project's clients."
-                      : "Each period a draft copy with the same items is created, and you're told it's ready to review and send."}
+                      ? "This invoice covers this period. After that, each period a new invoice with the same items is sent to this project's clients."
+                      : "This invoice covers this period. After that, each period a new draft invoice with the same items is created, and you're told it's ready to review and send."}
                   </p>
                 </div>
               )}

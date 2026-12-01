@@ -54,17 +54,17 @@ export class CreateInvoiceDto {
   @MaxLength(2000)
   notes?: string;
 
-  // Issue a copy every period until cleared.
+  // Issue a new invoice with the same items every period until cleared.
   @IsIn(RECURRENCES)
   @IsOptional()
   recurrence?: Recurrence;
 
-  // Day the first copy is issued (YYYY-MM-DD); default one period from today.
+  // Day the next invoice is issued (YYYY-MM-DD), after today; default one period from today.
   @IsDateString()
   @IsOptional()
-  firstIssueOn?: string;
+  nextIssueOn?: string;
 
-  // Send each copy to the client instead of leaving it as a draft.
+  // Send each new invoice to the client instead of leaving it as a draft.
   @IsBoolean()
   @IsOptional()
   autoSend?: boolean;
@@ -105,12 +105,12 @@ export class UpdateInvoiceDto {
   @IsOptional()
   recurrence?: Recurrence | null;
 
-  // Day the first copy is issued (YYYY-MM-DD); default one period from today.
+  // Day the next invoice is issued (YYYY-MM-DD), after today; default one period from today.
   @IsDateString()
   @IsOptional()
-  firstIssueOn?: string;
+  nextIssueOn?: string;
 
-  // Send each copy to the client instead of leaving it as a draft.
+  // Send each new invoice to the client instead of leaving it as a draft.
   @IsBoolean()
   @IsOptional()
   autoSend?: boolean;

@@ -20,7 +20,7 @@ interface RecurringInvoiceReadyEmailProps {
   couldNotSend?: boolean;
 }
 
-/** A repeating invoice issued its next copy as a draft; someone has to review and send it. */
+/** A repeating invoice issued this period's invoice as a draft; someone has to review and send it. */
 export function RecurringInvoiceReadyEmail({
   recipientName,
   invoiceNumber,
@@ -39,7 +39,7 @@ export function RecurringInvoiceReadyEmail({
             Invoice ready to send
           </Heading>
           <Text style={{ fontSize: "16px", lineHeight: "24px" }}>
-            {recipientName}, this period's copy of your repeating invoice for {projectName} is
+            {recipientName}, this period's invoice for {projectName} is
             ready: {invoiceNumber}, {amount}. It's saved as a draft and won't reach your client
             until you send it.
           </Text>
@@ -61,7 +61,7 @@ export function RecurringInvoiceReadyEmail({
           <Text style={{ fontSize: "14px", color: "#6b7280", marginTop: "24px" }}>
             {couldNotSend
               ? "It was set to send automatically but couldn't be sent. Check that the project has a client, then send it yourself."
-              : 'To have future copies go out by themselves, turn on "Send automatically" on the invoice.'}
+              : 'To have future invoices go out by themselves, turn on "Send automatically" on the repeating invoice.'}
           </Text>
         </Container>
       </Body>

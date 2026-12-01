@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { firstIssueDate, nextIssueDate, RECURRENCES } from "./recurrence";
+import { issueDateOn, nextIssueDate, RECURRENCES } from "./recurrence";
 
 describe("nextIssueDate", () => {
   it("offers weekly, monthly, quarterly and yearly", () => {
@@ -31,8 +31,8 @@ describe("nextIssueDate", () => {
   });
 });
 
-describe("firstIssueDate", () => {
+describe("issueDateOn", () => {
   it("issues on the chosen day at noon UTC, so it's the same day in every timezone", () => {
-    expect(firstIssueDate("2027-01-01")).toEqual(new Date("2027-01-01T12:00:00Z"));
+    expect(issueDateOn("2027-01-01")).toEqual(new Date("2027-01-01T12:00:00Z"));
   });
 });

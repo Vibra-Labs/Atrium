@@ -11,6 +11,7 @@ import {
   RecurringInvoiceReadyEmail,
   DecisionClosedEmail,
   DocumentUploadedEmail,
+  FormRequestEmail,
   DocumentRespondedEmail,
   DocumentReminderEmail,
   DocumentSigningTurnEmail,
@@ -114,6 +115,59 @@ export class NotificationsService {
         "Failed to send task created notifications",
       );
     });
+  }
+
+  /** The team sent a project form: in-app, push and email to the project's clients. */
+  notifyFormRequested(formId: string): void {
+    this.sendFormRequestedNotifications(formId).catch((err: unknown) => {
+      this.logger.error({ err, formId }, "Failed to send form requested notifications");
+    });
+  }
+
+  private async sendFormRequestedNotifications(formId: string): Promise<void> {
+    const form: { title: string; projectId: string; organizationId: string } | null =
+      await this.prisma.projectForm.findUnique({
+        where: { id: formId },
+        select: { title: true, projectId: true, organizationId: true },
+      });
+    if (!form) return;
+    const project: { name: string } | null = await this.prisma.project.findUnique({
+      where: { id: form.projectId },
+      select: { name: true },
+    });
+    if (!project) return;
+    const clients: Array<{ id: string; name: string; email: string }> = await this.getProjectClients(form.projectId);
+    if (clients.length === 0) return;
+
+    const link: string = this.portalProjectPath(form.projectId, "forms");
+    const subject: string = `Please fill in: ${form.title}`;
+    this.createInAppAndPush(
+      clients.map((c) => c.id),
+      form.organizationId,
+      "form_requested",
+      subject,
+      project.name,
+      link,
+    );
+
+    await Promise.allSettled(
+      clients.map(async (client) => {
+        try {
+          const html: string = await render(
+            FormRequestEmail({
+              clientName: client.name,
+              projectName: project.name,
+              formTitle: form.title,
+              portalUrl: `${this.webUrl}${link}`,
+            }),
+          );
+          await this.mail.send(client.email, subject, html, form.organizationId);
+        } catch (err) {
+          Sentry.captureException(err);
+          this.logger.warn({ err, email: client.email, formId }, "Failed to send form request email to client");
+        }
+      }),
+    );
   }
 
   /** A client sent back a project form. In-app and push to the workspace's owners/admins. */

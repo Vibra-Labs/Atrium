@@ -33,7 +33,7 @@ export class FormsService {
       return field;
     });
 
-    return this.prisma.projectForm.create({
+    const form: ProjectForm = await this.prisma.projectForm.create({
       data: {
         title: dto.title.trim(),
         description: dto.description?.trim() || null,
@@ -43,6 +43,8 @@ export class FormsService {
         fields: fields as unknown as Prisma.InputJsonValue,
       },
     });
+    this.notifications.notifyFormRequested(form.id);
+    return form;
   }
 
   /** The team's view of a project's forms, answers included. */

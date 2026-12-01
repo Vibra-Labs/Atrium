@@ -915,21 +915,22 @@ describe("NotificationsService", () => {
   });
 });
 
+function build(overrides: Record<string, unknown>): { mail: ReturnType<typeof makeMailService>; service: NotificationsService } {
+  (render as unknown as { mockClear: () => void }).mockClear();
+  const mail = makeMailService();
+  const service = new NotificationsService(
+    mail as unknown as MailService,
+    makePrisma(overrides) as unknown as PrismaService,
+    makeConfig() as unknown as ConfigService,
+    makeInAppService() as unknown as InAppNotificationsService,
+    makePushService() as unknown as PushService,
+    mockLogger as unknown as PinoLogger,
+    makeDispatcher() as unknown as IntegrationDispatcher,
+  );
+  return { mail, service };
+}
+
 describe("deliverable notifications", () => {
-  function build(overrides: Record<string, unknown>) {
-    (render as unknown as { mockClear: () => void }).mockClear();
-    const mail = makeMailService();
-    const service = new NotificationsService(
-      mail as unknown as MailService,
-      makePrisma(overrides) as unknown as PrismaService,
-      makeConfig() as unknown as ConfigService,
-      makeInAppService() as unknown as InAppNotificationsService,
-      makePushService() as unknown as PushService,
-      mockLogger as unknown as PinoLogger,
-      makeDispatcher() as unknown as IntegrationDispatcher,
-    );
-    return { mail, service };
-  }
 
   test("approval request uses approval wording, the agency note and a doc deep link", async () => {
     const { mail, service } = build({
@@ -1008,5 +1009,35 @@ describe("deliverable notifications", () => {
 
     expect(mail.send).toHaveBeenCalledWith("alice@example.com", "New contract on Test Project: MSA", expect.any(String), "org-1");
     expect(emailProps<{ portalUrl: string }>().portalUrl).toBe("http://localhost:3000/portal/projects/proj-1?tab=files");
+  });
+});
+
+describe("form request notifications", () => {
+  const FORM = { projectForm: { findUnique: mock((): Promise<unknown> => Promise.resolve({ title: "Kickoff questionnaire", projectId: "proj-1", organizationId: "org-1" })) } };
+
+  test("emails each client on the project a link to the portal's Forms tab", async () => {
+    const { mail, service } = build(FORM);
+
+    service.notifyFormRequested("form-1");
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(mail.send).toHaveBeenCalledWith("alice@example.com", "Please fill in: Kickoff questionnaire", expect.any(String), "org-1");
+    expect(mail.send).toHaveBeenCalledWith("bob@example.com", "Please fill in: Kickoff questionnaire", expect.any(String), "org-1");
+    expect(emailProps<Record<string, unknown>>()).toEqual(
+      expect.objectContaining({
+        formTitle: "Kickoff questionnaire",
+        projectName: "Test Project",
+        portalUrl: "http://localhost:3000/portal/projects/proj-1?tab=forms",
+      }),
+    );
+  });
+
+  test("sends nothing when the form is gone", async () => {
+    const { mail, service } = build({ projectForm: { findUnique: mock((): Promise<unknown> => Promise.resolve(null)) } });
+
+    service.notifyFormRequested("form-x");
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(mail.send).not.toHaveBeenCalled();
   });
 });

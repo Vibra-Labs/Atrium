@@ -24,7 +24,7 @@ function build(opts: { project?: unknown; form?: unknown; assignment?: unknown; 
       deleteMany: mock((_a: unknown) => Promise.resolve({ count: opts.deleteCount ?? 1 })),
     },
   };
-  const notifications = { notifyFormSubmitted: mock((..._a: unknown[]) => {}) };
+  const notifications = { notifyFormSubmitted: mock((..._a: unknown[]) => {}), notifyFormRequested: mock((_id: string) => {}) };
   const service: FormsService = new FormsService(prisma as never, notifications as never);
   return { service, prisma, notifications };
 }
@@ -55,6 +55,12 @@ describe("FormsService", () => {
         ],
       },
     });
+  });
+
+  it("tells the project's clients a form is waiting", async () => {
+    const { service, notifications } = build();
+    await service.create(DTO, "org-1", "user-1");
+    expect(notifications.notifyFormRequested).toHaveBeenCalledWith("form-1");
   });
 
   it("refuses a project from another workspace", async () => {

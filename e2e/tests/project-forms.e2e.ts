@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { createPortalClientProject, getCsrfTokenFromContext } from "./helpers";
 import type { PortalClientProject } from "./helpers";
+import type { APIResponse } from "@playwright/test";
 
 const API = "http://localhost:3001/api";
 const WEB = "http://localhost:3000";
@@ -36,6 +37,16 @@ test.describe.serial("Project forms", () => {
     await expect(owner.getByText("Waiting for the client")).toBeVisible();
   });
 
+  test("the client is told a form is waiting", async () => {
+    await expect
+      .poll(async () => {
+        const res: APIResponse = await portal.client.request.get(`${API}/notifications?limit=20`);
+        const body: { data: { title: string; link: string | null }[] } = await res.json();
+        return body.data.find((n) => n.title === "Please fill in: Kickoff questionnaire")?.link;
+      }, { timeout: 10000 })
+      .toBe(`/portal/projects/${portal.projectId}?tab=forms`);
+  });
+
   test("the client answers it in the portal, once", async () => {
     const { client, projectId } = portal;
     await client.goto(`${WEB}/portal/projects/${projectId}?tab=forms`);
@@ -50,9 +61,9 @@ test.describe.serial("Project forms", () => {
     await expect(client.getByText("Thanks, your answers were sent")).toBeVisible();
     await expect(client.getByRole("button", { name: "Send answers" })).toHaveCount(0);
 
-    const forms = await client.request.get(`${API}/forms/mine/${projectId}`);
+    const forms: APIResponse = await client.request.get(`${API}/forms/mine/${projectId}`);
     const [form]: { id: string }[] = await forms.json();
-    const again = await client.request.post(`${API}/forms/${form.id}/submit`, {
+    const again: APIResponse = await client.request.post(`${API}/forms/${form.id}/submit`, {
       data: { answers: { f1: "Someone else" } },
       headers: { "x-csrf-token": await getCsrfTokenFromContext(client.context()) },
     });

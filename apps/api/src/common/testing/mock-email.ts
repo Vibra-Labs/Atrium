@@ -35,6 +35,7 @@ const TEMPLATES: string[] = [
   "WeeklyUpdateReminderEmail",
   "MondayDigestEmail",
   "ScheduledEmailsPausedEmail",
+  "FormRequestEmail",
   "SecurityAlertEmail",
 ];
 

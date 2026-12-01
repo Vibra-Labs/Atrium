@@ -1,4 +1,5 @@
 import { describe, expect, it, mock } from "bun:test";
+import { BadRequestException } from "@nestjs/common";
 import { RecurringInvoiceTask } from "./recurring-invoice.task";
 
 const NOW: Date = new Date("2027-01-15T12:00:00Z");
@@ -32,7 +33,14 @@ const RETAINER: Template = {
 };
 
 function build(
-  opts: { templates?: Template[]; claimCount?: number; createFails?: boolean; sendFails?: boolean; clients?: number } = {},
+  opts: {
+    templates?: Template[];
+    claimCount?: number;
+    createError?: Error;
+    sendFails?: boolean;
+    clients?: number;
+    timezone?: string;
+  } = {},
 ) {
   const prisma = {
     invoice: {
@@ -40,22 +48,28 @@ function build(
       updateMany: mock((_args: unknown) => Promise.resolve({ count: opts.claimCount ?? 1 })),
     },
     projectClient: { count: mock((_args: unknown) => Promise.resolve(opts.clients ?? 1)) },
+    systemSettings: {
+      findUnique: mock((_args: unknown) => Promise.resolve(opts.timezone ? { timezone: opts.timezone } : null)),
+    },
   };
   const invoices = {
     create: mock((..._args: unknown[]) =>
-      opts.createFails ? Promise.reject(new Error("db down")) : Promise.resolve({ id: "inv-2" }),
+      opts.createError ? Promise.reject(opts.createError) : Promise.resolve({ id: "inv-2" }),
     ),
     update: mock((..._args: unknown[]) =>
       opts.sendFails ? Promise.reject(new Error("send failed")) : Promise.resolve({ id: "inv-2" }),
     ),
   };
-  const notifications = { notifyRecurringInvoiceReady: mock((_id: string, _couldNotSend?: boolean) => {}) };
+  const notifications = {
+    notifyRecurringInvoiceReady: mock((_id: string, _couldNotSend?: boolean) => {}),
+    notifyRecurringInvoiceStopped: mock((_id: string, _reason: string) => {}),
+  };
   const task: RecurringInvoiceTask = new RecurringInvoiceTask(prisma as never, invoices as never, notifications as never);
   return { task, prisma, invoices, notifications };
 }
 
 describe("RecurringInvoiceTask", () => {
-  it("looks for itemized repeating invoices that are due and not cancelled", async () => {
+  it("looks for itemized repeating invoices that are due, sent and not cancelled", async () => {
     const { task, prisma } = build();
     await task.issueDue(NOW);
     const [args] = prisma.invoice.findMany.mock.calls[0] as unknown as [Record<string, unknown>];
@@ -63,7 +77,8 @@ describe("RecurringInvoiceTask", () => {
       type: "itemized",
       recurrence: { not: null },
       nextIssueAt: { lte: NOW },
-      status: { not: "cancelled" },
+      // A repeating invoice still in draft waits: its later periods mustn't reach the client first.
+      status: { notIn: ["draft", "cancelled"] },
     });
   });
 
@@ -83,8 +98,8 @@ describe("RecurringInvoiceTask", () => {
       {
         projectId: "proj-1",
         notes: "Monthly retainer",
-        // The template was due 14 days after it was created, so the copy is too.
-        dueDate: "2027-01-29T12:00:00.000Z",
+        // The template was due 14 days after it was created, so the copy is due 14 days after its period.
+        dueDate: "2027-01-29T00:00:00.000Z",
         lineItems: [{ description: "Retainer", quantity: 1, unitPrice: 150000 }],
       },
       "org-1",
@@ -105,18 +120,19 @@ describe("RecurringInvoiceTask", () => {
     expect(invoices.create).not.toHaveBeenCalled();
   });
 
-  it("puts the schedule back when the copy fails, so the period is retried next hour", async () => {
-    const { task, prisma } = build({ createFails: true });
+  it("puts the schedule back, without telling anyone, when a passing error like a database outage fails the copy", async () => {
+    const { task, prisma, notifications } = build({ createError: new Error("db down") });
     expect(await task.issueDue(NOW)).toBe(0);
     expect(prisma.invoice.updateMany).toHaveBeenLastCalledWith({
       where: { id: "inv-1", nextIssueAt: new Date("2027-02-15T12:00:00Z") },
       data: { nextIssueAt: RETAINER.nextIssueAt },
     });
+    expect(notifications.notifyRecurringInvoiceStopped).not.toHaveBeenCalled();
   });
 
   it("keeps going when one copy fails", async () => {
     const second: Template = { ...RETAINER, id: "inv-9" };
-    const { task, invoices } = build({ templates: [RETAINER, second], createFails: true });
+    const { task, invoices } = build({ templates: [RETAINER, second], createError: new Error("db down") });
     expect(await task.issueDue(NOW)).toBe(0);
     expect(invoices.create).toHaveBeenCalledTimes(2);
   });
@@ -156,5 +172,41 @@ describe("RecurringInvoiceTask", () => {
     await task.issueDue(NOW);
     expect(invoices.update).not.toHaveBeenCalled();
     expect(notifications.notifyRecurringInvoiceReady).toHaveBeenCalledWith("inv-2", true);
+  });
+
+  it("dates a late-running copy from its period, not from when the task ran", async () => {
+    const { task, invoices } = build();
+    await task.issueDue(new Date("2027-01-16T08:00:00Z"));
+    const [dto] = invoices.create.mock.calls[0] as unknown as [Record<string, unknown>];
+    expect(dto.dueDate).toBe("2027-01-29T00:00:00.000Z");
+  });
+
+  it("stops repeating and tells the team when the invoice can no longer be created", async () => {
+    const { task, prisma, notifications } = build({
+      createError: new BadRequestException("This is a potential contract. Mark it won before invoicing"),
+    });
+    expect(await task.issueDue(NOW)).toBe(0);
+    expect(prisma.invoice.updateMany).toHaveBeenLastCalledWith({
+      where: { id: "inv-1" },
+      data: { recurrence: null, nextIssueAt: null, recurrenceDay: null, autoSend: false },
+    });
+    expect(notifications.notifyRecurringInvoiceStopped).toHaveBeenCalledWith(
+      "inv-1",
+      "This is a potential contract. Mark it won before invoicing",
+    );
+  });
+
+  it("counts the payment term from the day the invoice was created in the workspace's timezone", async () => {
+    // 01:00 UTC on Jan 2 is still Jan 1 in Los Angeles: due Jan 31 is a 30-day term, not 29.
+    const late: Template = {
+      ...RETAINER,
+      createdAt: new Date("2027-01-02T01:00:00Z"),
+      dueDate: new Date("2027-01-31T00:00:00Z"),
+      nextIssueAt: new Date("2027-02-01T10:00:00Z"),
+    };
+    const { task, invoices } = build({ templates: [late], timezone: "America/Los_Angeles" });
+    await task.issueDue(new Date("2027-02-01T11:00:00Z"));
+    const [dto] = invoices.create.mock.calls[0] as unknown as [Record<string, unknown>];
+    expect(dto.dueDate).toBe("2027-03-03T00:00:00.000Z");
   });
 });

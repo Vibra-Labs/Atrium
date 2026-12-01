@@ -14,7 +14,7 @@ import { calculateInvoiceTotal } from "../payments/invoice-total";
 import { paginationArgs, paginatedResponse } from "../common";
 import { localDate } from "../common/helpers/local-time";
 import { CreateInvoiceDto, CreateUploadedInvoiceDto, UpdateInvoiceDto, InvoiceListQueryDto } from "./invoices.dto";
-import { issueDateOn, nextIssueDate, type Recurrence } from "./recurrence";
+import { firstPeriodAfter, issueDateOn, nextIssueDate, type Recurrence } from "./recurrence";
 
 interface InvoiceWhereInput {
   organizationId?: string;
@@ -34,18 +34,33 @@ interface RepeatSchedule {
 
 /**
  * When the next invoice is issued, and the day of the month later ones keep to.
- * A chosen day must be after `today` (the workspace's date): the invoice being saved
- * already covers today, so a copy then would bill the client twice.
+ * Without a chosen day it's one period after `today` (the workspace's date), keeping
+ * today's day of the month so a schedule started on the 31st stays at month-end.
+ * A chosen day must be after today: the invoice being saved already covers today,
+ * so another one then would bill the client twice.
  */
-function repeatSchedule(recurrence: Recurrence, nextIssueOn: string | undefined, today: string, now: Date): RepeatSchedule {
-  const nextIssueAt: Date = nextIssueOn ? issueDateOn(nextIssueOn) : nextIssueDate(now, recurrence);
-  if (Number.isNaN(nextIssueAt.getTime()) || (nextIssueOn !== undefined && nextIssueOn.slice(0, 10) <= today)) {
+function repeatSchedule(recurrence: Recurrence, nextIssueOn: string | undefined, today: string): RepeatSchedule {
+  if (nextIssueOn === undefined) {
+    const start: Date = issueDateOn(today);
+    return { nextIssueAt: nextIssueDate(start, recurrence), recurrenceDay: start.getUTCDate() };
+  }
+  const nextIssueAt: Date = issueDateOn(nextIssueOn);
+  if (Number.isNaN(nextIssueAt.getTime()) || nextIssueOn.slice(0, 10) <= today) {
     throw new BadRequestException("The next invoice has to be after today");
   }
   return { nextIssueAt, recurrenceDay: nextIssueAt.getUTCDate() };
 }
 
-const NOT_REPEATING = { recurrence: null, nextIssueAt: null, recurrenceDay: null, autoSend: false } as const;
+interface NotRepeating {
+  recurrence: null;
+  nextIssueAt: null;
+  recurrenceDay: null;
+  autoSend: false;
+}
+
+export const NOT_REPEATING: NotRepeating = { recurrence: null, nextIssueAt: null, recurrenceDay: null, autoSend: false };
+
+type RepeatFields = NotRepeating | ({ recurrence: Recurrence; autoSend: boolean } & RepeatSchedule);
 
 const AUTO_SEND_NEEDS_PROJECT: string = "Only an invoice on a project can send itself";
 const AUTO_SEND_NEEDS_REPEAT: string = "Only a repeating invoice can send itself";
@@ -83,10 +98,10 @@ export class InvoicesService {
     }
     if (dto.autoSend && !dto.recurrence) throw new BadRequestException(AUTO_SEND_NEEDS_REPEAT);
     if (dto.autoSend && !dto.projectId) throw new BadRequestException(AUTO_SEND_NEEDS_PROJECT);
-    const repeat = dto.recurrence
+    const repeat: RepeatFields = dto.recurrence
       ? {
           recurrence: dto.recurrence,
-          ...repeatSchedule(dto.recurrence, dto.nextIssueOn, await this.workspaceToday(orgId, dto.nextIssueOn), new Date()),
+          ...repeatSchedule(dto.recurrence, dto.nextIssueOn, await this.workspaceToday(orgId)),
           autoSend: dto.autoSend ?? false,
         }
       : NOT_REPEATING;
@@ -354,20 +369,34 @@ export class InvoicesService {
       throw new BadRequestException("This invoice doesn't repeat");
     }
     if (dto.autoSend && (stopsRepeating || !recurrence)) throw new BadRequestException(AUTO_SEND_NEEDS_REPEAT);
-    const recurrenceFields = stopsRepeating
+    // Re-sending the repeat it already has leaves the schedule alone, so no period is skipped.
+    const reschedules: boolean = (!!dto.recurrence && dto.recurrence !== invoice.recurrence) || !!dto.nextIssueOn;
+    const recurrenceFields: Partial<RepeatFields> = stopsRepeating
       ? NOT_REPEATING
       : {
-          ...(recurrence && (dto.recurrence || dto.nextIssueOn)
-            ? {
-                recurrence,
-                ...repeatSchedule(recurrence, dto.nextIssueOn, await this.workspaceToday(orgId, dto.nextIssueOn), new Date()),
-              }
+          ...(recurrence && reschedules
+            ? { recurrence, ...repeatSchedule(recurrence, dto.nextIssueOn, await this.workspaceToday(orgId)) }
             : {}),
           ...(dto.autoSend !== undefined ? { autoSend: dto.autoSend } : {}),
         };
 
     const isTransitionToSent =
       dto.status === "sent" && invoice.status !== "sent";
+
+    // A repeating draft doesn't issue later invoices. Sent after its next date has passed,
+    // its schedule moves to the first period after today rather than sending the backlog.
+    const now: Date = new Date();
+    const catchUpFields: { nextIssueAt?: Date } =
+      isTransitionToSent && !reschedules && !stopsRepeating && recurrence && invoice.nextIssueAt && invoice.nextIssueAt <= now
+        ? {
+            nextIssueAt: firstPeriodAfter(
+              invoice.nextIssueAt,
+              recurrence,
+              invoice.recurrenceDay ?? invoice.nextIssueAt.getUTCDate(),
+              now,
+            ),
+          }
+        : {};
 
     const isTransitionToPaid = dto.status === "paid" && invoice.status !== "paid";
     const paidFields = isTransitionToPaid
@@ -403,6 +432,7 @@ export class InvoicesService {
             notes: dto.notes,
             ...paidFields,
             ...recurrenceFields,
+            ...catchUpFields,
             lineItems: {
               create: dto.lineItems!.map((item) => ({
                 description: item.description,
@@ -423,6 +453,7 @@ export class InvoicesService {
           notes: dto.notes,
           ...paidFields,
           ...recurrenceFields,
+          ...catchUpFields,
         },
         include: { lineItems: true },
       });
@@ -444,9 +475,8 @@ export class InvoicesService {
     return updated;
   }
 
-  /** Today's date in the workspace's timezone (UTC when none is set); only looked up when a day was chosen. */
-  private async workspaceToday(orgId: string, nextIssueOn: string | undefined): Promise<string> {
-    if (!nextIssueOn) return "";
+  /** Today's date in the workspace's timezone (UTC when none is set). */
+  private async workspaceToday(orgId: string): Promise<string> {
     const settings: { timezone: string | null } | null = await this.prisma.systemSettings.findUnique({
       where: { organizationId: orgId },
       select: { timezone: true },

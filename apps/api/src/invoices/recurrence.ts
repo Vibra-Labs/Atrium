@@ -21,7 +21,36 @@ export function nextIssueDate(from: Date, recurrence: Recurrence, day: number = 
   return next;
 }
 
-/** A chosen YYYY-MM-DD at noon UTC, so it falls on that day in every timezone. */
+/**
+ * A YYYY-MM-DD at 10:00 UTC. That is still the same day from UTC-10 (Hawaii) to UTC+13
+ * (New Zealand summer time), so the invoice is issued on the day the workspace chose.
+ */
 export function issueDateOn(day: string): Date {
-  return new Date(`${day.slice(0, 10)}T12:00:00.000Z`);
+  return new Date(`${day.slice(0, 10)}T10:00:00.000Z`);
+}
+
+const DAY_MS: number = 24 * 60 * 60 * 1000;
+
+function utcMidnight(d: Date): number {
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+}
+
+/**
+ * Whole days from the day an invoice was created (YYYY-MM-DD, in the workspace's
+ * timezone) to the day it's due (a date picked in the form, stored at midnight UTC).
+ */
+export function paymentTermDays(createdOn: string, dueDate: Date): number {
+  return Math.round((utcMidnight(dueDate) - Date.parse(`${createdOn}T00:00:00.000Z`)) / DAY_MS);
+}
+
+/** `next` if it's still ahead of `now`; otherwise the schedule's first period after `now`. */
+export function firstPeriodAfter(next: Date, recurrence: Recurrence, day: number, now: Date): Date {
+  let at: Date = next;
+  while (at.getTime() <= now.getTime()) at = nextIssueDate(at, recurrence, day);
+  return at;
+}
+
+/** The due date `days` after `issuedFor`, at midnight UTC like a due date picked in the form. */
+export function dueDateAfter(issuedFor: Date, days: number): Date {
+  return new Date(utcMidnight(issuedFor) + days * DAY_MS);
 }

@@ -577,6 +577,29 @@ describe("NotificationsService", () => {
     expect(mail.send.mock.calls.at(-1)?.[1]).toBe("Invoice INV-0002 couldn't be sent automatically");
   });
 
+  test("notifyRecurringInvoiceStopped tells admins in-app why a repeating invoice stopped", async () => {
+    prisma.invoice.findUnique.mockImplementation(() =>
+      Promise.resolve({ invoiceNumber: "INV-0001", organizationId: "org-1", projectId: "proj-1" }),
+    );
+    (prisma as any).member = {
+      findMany: mock((): Promise<unknown> => Promise.resolve([{ userId: "admin-1" }])),
+    };
+    const done = new Promise<void>((resolve) => setTimeout(resolve, 50));
+
+    service.notifyRecurringInvoiceStopped("inv-1", "Mark it won before invoicing");
+
+    await done;
+
+    const [row] = inApp.createMany.mock.calls[0][0] as Record<string, unknown>[];
+    expect(row).toMatchObject({
+      userId: "admin-1",
+      type: "invoice_repeat_stopped",
+      title: "Invoice INV-0001 stopped repeating",
+      link: "/dashboard/projects/proj-1?tab=invoices",
+    });
+    expect(row.message).toContain("Mark it won before invoicing");
+  });
+
   test("notifyTaskAssigned points the assignee at the tasks tab", async () => {
     const done = new Promise<void>((resolve) => setTimeout(resolve, 50));
 

@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeEach, mock } from "bun:test";
+import { describe, test, expect, beforeEach, mock, setSystemTime } from "bun:test";
 import { InvoicesService } from "./invoices.service";
 import { ForbiddenException, NotFoundException } from "@nestjs/common";
 import type { PrismaService } from "../prisma/prisma.service";
@@ -195,14 +195,82 @@ describe("InvoicesService", () => {
   test("create starts the schedule on the chosen day and remembers that day of the month", async () => {
     const captured = captureCreate();
     await service.create({ ...createDto, recurrence: "monthly", nextIssueOn: "2099-01-31" }, orgId);
-    expect(captured.data.nextIssueAt).toEqual(new Date("2099-01-31T12:00:00Z"));
+    expect(captured.data.nextIssueAt).toEqual(new Date("2099-01-31T10:00:00Z"));
     expect(captured.data.recurrenceDay).toBe(31);
   });
 
-  test("create remembers the day of the month of the default next invoice", async () => {
-    const captured = captureCreate();
-    await service.create({ ...createDto, recurrence: "monthly" }, orgId);
-    expect(captured.data.recurrenceDay).toBe((captured.data.nextIssueAt as Date).getUTCDate());
+  test("a default schedule started on the 31st keeps to month-end instead of drifting to the 28th", async () => {
+    setSystemTime(new Date("2027-01-31T15:00:00Z"));
+    try {
+      const captured = captureCreate();
+      await service.create({ ...createDto, recurrence: "monthly" }, orgId);
+      expect(captured.data.nextIssueAt).toEqual(new Date("2027-02-28T10:00:00Z"));
+      expect(captured.data.recurrenceDay).toBe(31);
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test("the default schedule follows the workspace's date, not UTC's", async () => {
+    // 03:00 UTC on Feb 1 is still Jan 31 in New York.
+    setSystemTime(new Date("2027-02-01T03:00:00Z"));
+    prisma.systemSettings.findUnique.mockImplementation(() => Promise.resolve({ timezone: "America/New_York" }));
+    try {
+      const captured = captureCreate();
+      await service.create({ ...createDto, recurrence: "monthly" }, orgId);
+      expect(captured.data.nextIssueAt).toEqual(new Date("2027-02-28T10:00:00Z"));
+      expect(captured.data.recurrenceDay).toBe(31);
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test("sending a repeating draft late moves its schedule past today, so no backlog goes out", async () => {
+    setSystemTime(new Date("2027-01-25T15:00:00Z"));
+    prisma.invoice.findFirst.mockImplementation(() =>
+      Promise.resolve({
+        id: "inv-1",
+        status: "draft",
+        type: "itemized",
+        recurrence: "weekly",
+        recurrenceDay: 4,
+        nextIssueAt: new Date("2027-01-11T10:00:00Z"),
+        lineItems: [],
+      } as never),
+    );
+    try {
+      await service.update("inv-1", { status: "sent" }, orgId);
+      const [args] = prisma.invoice.update.mock.calls[0] as unknown as [PrismaArgs];
+      expect(args.data?.nextIssueAt).toEqual(new Date("2027-02-01T10:00:00Z"));
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test("sending a repeating draft on time leaves its schedule alone", async () => {
+    prisma.invoice.findFirst.mockImplementation(() =>
+      Promise.resolve({
+        id: "inv-1",
+        status: "draft",
+        type: "itemized",
+        recurrence: "weekly",
+        recurrenceDay: 4,
+        nextIssueAt: new Date("2099-01-11T10:00:00Z"),
+        lineItems: [],
+      } as never),
+    );
+    await service.update("inv-1", { status: "sent" }, orgId);
+    const [args] = prisma.invoice.update.mock.calls[0] as unknown as [PrismaArgs];
+    expect(args.data).not.toHaveProperty("nextIssueAt");
+  });
+
+  test("update with the same repeat it already has leaves the schedule alone", async () => {
+    prisma.invoice.findFirst.mockImplementation(() =>
+      Promise.resolve({ id: "inv-1", status: "sent", type: "itemized", recurrence: "monthly", lineItems: [] } as never),
+    );
+    await service.update("inv-1", { recurrence: "monthly", notes: "hi" }, orgId);
+    const [args] = prisma.invoice.update.mock.calls[0] as unknown as [PrismaArgs];
+    expect(args.data).not.toHaveProperty("nextIssueAt");
   });
 
   test("create refuses a next invoice in the past", async () => {
@@ -239,7 +307,7 @@ describe("InvoicesService", () => {
     );
     await service.update("inv-1", { nextIssueOn: "2099-03-01" }, orgId);
     const [args] = prisma.invoice.update.mock.calls[0] as unknown as [PrismaArgs];
-    expect(args.data).toMatchObject({ nextIssueAt: new Date("2099-03-01T12:00:00Z"), recurrenceDay: 1 });
+    expect(args.data).toMatchObject({ nextIssueAt: new Date("2099-03-01T10:00:00Z"), recurrenceDay: 1 });
   });
 
   test("update can't set a next invoice on an invoice that doesn't repeat", async () => {

@@ -160,6 +160,8 @@ export function InvoicesSection({
   const [newNotes, setNewNotes] = useState("");
   const [newRecurrence, setNewRecurrence] = useState<Recurrence | "">("");
   const [newNextIssueOn, setNewNextIssueOn] = useState<string>("");
+  // Only a date the user picked is sent; left alone, the server works it out from the workspace's date.
+  const [newNextIssuePicked, setNewNextIssuePicked] = useState<boolean>(false);
   const [newAutoSend, setNewAutoSend] = useState<boolean>(false);
   const [newLineItems, setNewLineItems] = useState<LineItem[]>([
     { description: "", quantity: 1, unitPrice: 0 },
@@ -237,6 +239,7 @@ export function InvoicesSection({
     setNewNotes("");
     setNewRecurrence("");
     setNewNextIssueOn("");
+    setNewNextIssuePicked(false);
     setNewAutoSend(false);
     setNewLineItems([{ description: "", quantity: 1, unitPrice: 0 }]);
   };
@@ -276,7 +279,9 @@ export function InvoicesSection({
           dueDate: newDueDate || undefined,
           notes: newNotes || undefined,
           recurrence: newRecurrence || undefined,
-          nextIssueOn: newRecurrence && newNextIssueOn ? newNextIssueOn : undefined,
+          // Left at the default, the server picks the day from the workspace's date and keeps
+          // today's day of the month, so a schedule started on the 31st stays at month-end.
+          nextIssueOn: newRecurrence && newNextIssuePicked && newNextIssueOn ? newNextIssueOn : undefined,
           autoSend: newRecurrence ? newAutoSend : undefined,
           lineItems: newLineItems.filter((li) => li.description.trim()),
         }),
@@ -299,6 +304,8 @@ export function InvoicesSection({
       setNewNotes("");
       setNewRecurrence("");
       setNewNextIssueOn("");
+      setNewNextIssuePicked(false);
+    setNewNextIssuePicked(false);
       setNewAutoSend(false);
       setNewLineItems([{ description: "", quantity: 1, unitPrice: 0 }]);
       loadInvoices();
@@ -661,9 +668,10 @@ export function InvoicesSection({
                 id="new-invoice-repeat"
                 value={newRecurrence}
                 onChange={(e) => {
-                  const value = e.target.value as Recurrence | "";
+                  const value: Recurrence | "" = e.target.value as Recurrence | "";
                   setNewRecurrence(value);
                   setNewNextIssueOn(value ? defaultNextInvoice(value) : "");
+                  setNewNextIssuePicked(false);
                 }}
                 className="w-full mt-1 px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)] text-sm"
               >
@@ -684,7 +692,10 @@ export function InvoicesSection({
                       type="date"
                       min={tomorrowDateInput()}
                       value={newNextIssueOn}
-                      onChange={(e) => setNewNextIssueOn(e.target.value)}
+                      onChange={(e) => {
+                        setNewNextIssueOn(e.target.value);
+                        setNewNextIssuePicked(true);
+                      }}
                       className="w-full mt-1 px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)] text-sm"
                     />
                   </div>

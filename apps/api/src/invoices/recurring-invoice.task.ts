@@ -1,9 +1,10 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { HttpException, Injectable, Logger } from "@nestjs/common";
 import { Cron, CronExpression } from "@nestjs/schedule";
 import { PrismaService } from "../prisma/prisma.service";
 import { NotificationsService } from "../notifications/notifications.service";
-import { InvoicesService } from "./invoices.service";
-import { nextIssueDate, type Recurrence } from "./recurrence";
+import { localDate } from "../common/helpers/local-time";
+import { InvoicesService, NOT_REPEATING } from "./invoices.service";
+import { dueDateAfter, nextIssueDate, paymentTermDays, type Recurrence } from "./recurrence";
 
 interface RepeatingInvoice {
   id: string;
@@ -45,7 +46,13 @@ export class RecurringInvoiceTask {
   /** Returns how many copies were issued this run. */
   async issueDue(now: Date): Promise<number> {
     const due: RepeatingInvoice[] = await this.prisma.invoice.findMany({
-      where: { type: "itemized", recurrence: { not: null }, nextIssueAt: { lte: now }, status: { not: "cancelled" } },
+      // A repeating invoice still in draft waits: its later periods mustn't reach the client first.
+      where: {
+        type: "itemized",
+        recurrence: { not: null },
+        nextIssueAt: { lte: now },
+        status: { notIn: ["draft", "cancelled"] },
+      },
       select: {
         id: true,
         organizationId: true,
@@ -83,7 +90,7 @@ export class RecurringInvoiceTask {
           {
             projectId: template.projectId ?? undefined,
             notes: template.notes ?? undefined,
-            dueDate: this.dueDateFor(template, now),
+            dueDate: await this.dueDateFor(template, issuedFor),
             lineItems: template.lineItems,
           },
           template.organizationId,
@@ -92,11 +99,8 @@ export class RecurringInvoiceTask {
         copyId = copy.id;
         issued++;
       } catch (err) {
-        // Put the schedule back so this period is retried on the next run.
         this.logger.error(`Failed to issue repeating invoice ${template.id}`, err);
-        await this.prisma.invoice
-          .updateMany({ where: { id: template.id, nextIssueAt: following }, data: { nextIssueAt: issuedFor } })
-          .catch((restoreErr: unknown) => this.logger.error(`Failed to restore schedule for ${template.id}`, restoreErr));
+        await this.handleIssueFailure(template.id, err, issuedFor, following);
         continue;
       }
       await this.deliver(copyId, template);
@@ -131,10 +135,38 @@ export class RecurringInvoiceTask {
     this.notifications.notifyRecurringInvoiceReady(copyId, true);
   }
 
-  /** Same payment terms as the original: if it was due N days after creation, so is the copy. */
-  private dueDateFor(template: RepeatingInvoice, issuedAt: Date): string | undefined {
+  /**
+   * A rejected invoice (say its project became an unwon potential contract) would fail
+   * every hour forever, so the repeat stops and the team is told why. Anything else,
+   * like a database outage, puts the schedule back so the period is retried next hour.
+   */
+  private async handleIssueFailure(templateId: string, err: unknown, issuedFor: Date, following: Date): Promise<void> {
+    try {
+      if (err instanceof HttpException && err.getStatus() < 500) {
+        await this.prisma.invoice.updateMany({ where: { id: templateId }, data: NOT_REPEATING });
+        this.notifications.notifyRecurringInvoiceStopped(templateId, err.message);
+        return;
+      }
+      await this.prisma.invoice.updateMany({
+        where: { id: templateId, nextIssueAt: following },
+        data: { nextIssueAt: issuedFor },
+      });
+    } catch (updateErr) {
+      this.logger.error(`Failed to update schedule for ${templateId} after a failed issue`, updateErr);
+    }
+  }
+
+  /**
+   * Same payment terms as the original: due as many days after its period as the original
+   * was after the day it was created, counted in the workspace's timezone.
+   */
+  private async dueDateFor(template: RepeatingInvoice, issuedFor: Date): Promise<string | undefined> {
     if (!template.dueDate) return undefined;
-    const termMs: number = template.dueDate.getTime() - template.createdAt.getTime();
-    return new Date(issuedAt.getTime() + termMs).toISOString();
+    const settings: { timezone: string | null } | null = await this.prisma.systemSettings.findUnique({
+      where: { organizationId: template.organizationId },
+      select: { timezone: true },
+    });
+    const createdOn: string = localDate(template.createdAt, settings?.timezone);
+    return dueDateAfter(issuedFor, paymentTermDays(createdOn, template.dueDate)).toISOString();
   }
 }

@@ -299,6 +299,35 @@ export class NotificationsService {
     });
   }
 
+  /**
+   * A repeating invoice stopped because this period's invoice couldn't be created.
+   * In-app and push to owners/admins, with the reason. Fire-and-forget.
+   */
+  notifyRecurringInvoiceStopped(invoiceId: string, reason: string): void {
+    this.sendRecurringInvoiceStopped(invoiceId, reason).catch((err: unknown) => {
+      this.logger.error({ err, invoiceId }, "Failed to send invoice stopped repeating notifications");
+    });
+  }
+
+  private async sendRecurringInvoiceStopped(invoiceId: string, reason: string): Promise<void> {
+    const invoice: { invoiceNumber: string; organizationId: string; projectId: string | null } | null =
+      await this.prisma.invoice.findUnique({
+        where: { id: invoiceId },
+        select: { invoiceNumber: true, organizationId: true, projectId: true },
+      });
+    if (!invoice) return;
+    const admins: Array<{ userId: string }> = await this.getOrgAdmins(invoice.organizationId);
+    if (admins.length === 0) return;
+    this.createInAppAndPush(
+      admins.map((a) => a.userId),
+      invoice.organizationId,
+      "invoice_repeat_stopped",
+      `Invoice ${invoice.invoiceNumber} stopped repeating`,
+      `This period's invoice couldn't be created: ${reason}. Create a new repeating invoice once that's fixed.`,
+      invoice.projectId ? this.dashboardProjectPath(invoice.projectId, "invoices") : "/dashboard",
+    );
+  }
+
   private async sendRecurringInvoiceReady(invoiceId: string, couldNotSend: boolean): Promise<void> {
     const invoice = await this.prisma.invoice.findUnique({
       where: { id: invoiceId },
@@ -316,7 +345,10 @@ export class NotificationsService {
       ? `Invoice ${invoice.invoiceNumber} couldn't be sent automatically`
       : `Invoice ${invoice.invoiceNumber} is ready to send`;
 
-    const admins = await this.getOrgAdmins(invoice.organizationId, true);
+    const admins: Array<{ userId: string; user: { name: string; email: string } }> = await this.getOrgAdmins(
+      invoice.organizationId,
+      true,
+    );
     if (admins.length === 0) return;
 
     this.createInAppAndPush(

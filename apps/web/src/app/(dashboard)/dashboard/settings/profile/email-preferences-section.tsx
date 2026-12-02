@@ -7,9 +7,13 @@ import { useToast } from "@/components/toast";
 interface EmailPreferences {
   weeklyUpdateReminders: boolean;
   mondayDigest: boolean;
+  /** Set when Atrium switched both emails off for inactivity. */
+  scheduledEmailsPausedAt: string | null;
 }
 
-const OPTIONS: { key: keyof EmailPreferences; label: string; hint: string; on: string; off: string }[] = [
+type EmailSwitch = "weeklyUpdateReminders" | "mondayDigest";
+
+const OPTIONS: { key: EmailSwitch; label: string; hint: string; on: string; off: string }[] = [
   {
     key: "mondayDigest",
     label: "Monday digest",
@@ -62,6 +66,13 @@ export function EmailPreferencesSection(): React.ReactElement | null {
   return (
     <div className="max-w-md" id="notifications">
       <h2 className="text-base font-semibold mb-3">Email notifications</h2>
+      {prefs.scheduledEmailsPausedAt && (
+        <p className="text-sm text-[var(--muted-foreground)] mb-3">
+          Paused on{" "}
+          {new Date(prefs.scheduledEmailsPausedAt).toLocaleDateString("en-US", { month: "long", day: "numeric" })}{" "}
+          because you hadn't used Atrium in a month. Turn either email back on to resume.
+        </p>
+      )}
       <div className="space-y-3">
         {OPTIONS.map((option) => (
           <label key={option.key} className="flex items-start gap-3 cursor-pointer">

@@ -19,7 +19,7 @@ const MAX_CONCURRENT_SENDS = 2;
  * recipient is covered. Attempting them would bounce and spend the real
  * domain's sending reputation.
  */
-const DEMO_EMAIL_DOMAIN = "@demo.invalid";
+export const DEMO_EMAIL_DOMAIN = "@demo.invalid";
 
 export function isDemoRecipient(to: string): boolean {
   return to.trim().toLowerCase().endsWith(DEMO_EMAIL_DOMAIN);

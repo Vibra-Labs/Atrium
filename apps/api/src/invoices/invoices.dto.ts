@@ -12,9 +12,11 @@ import {
   ValidateIf,
   IsIn,
   IsDateString,
+  IsBoolean,
   MaxLength,
 } from "class-validator";
 import { PaginationQueryDto } from "../common";
+import { RECURRENCES, type Recurrence } from "./recurrence";
 
 export class LineItemDto {
   @IsString()
@@ -51,6 +53,21 @@ export class CreateInvoiceDto {
   @IsOptional()
   @MaxLength(2000)
   notes?: string;
+
+  // Issue a new invoice with the same items every period until cleared.
+  @IsIn(RECURRENCES)
+  @IsOptional()
+  recurrence?: Recurrence;
+
+  // Day the next invoice is issued (YYYY-MM-DD), after today; default one period from today.
+  @IsDateString()
+  @IsOptional()
+  nextIssueOn?: string;
+
+  // Send each new invoice to the client instead of leaving it as a draft.
+  @IsBoolean()
+  @IsOptional()
+  autoSend?: boolean;
 }
 
 export class UpdateInvoiceDto {
@@ -81,6 +98,22 @@ export class UpdateInvoiceDto {
   @IsDateString()
   @IsOptional()
   paidAt?: string;
+
+  // null stops the invoice repeating; omit to leave the schedule alone.
+  @ValidateIf((o: UpdateInvoiceDto) => o.recurrence !== null)
+  @IsIn(RECURRENCES)
+  @IsOptional()
+  recurrence?: Recurrence | null;
+
+  // Day the next invoice is issued (YYYY-MM-DD), after today; default one period from today.
+  @IsDateString()
+  @IsOptional()
+  nextIssueOn?: string;
+
+  // Send each new invoice to the client instead of leaving it as a draft.
+  @IsBoolean()
+  @IsOptional()
+  autoSend?: boolean;
 }
 
 export class CreateUploadedInvoiceDto {

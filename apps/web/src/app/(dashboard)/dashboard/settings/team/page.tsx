@@ -296,7 +296,7 @@ export default function TeamPage(): React.ReactElement {
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-semibold">Team member limit reached</p>
                 <p className="text-xs text-[var(--muted-foreground)] mt-0.5">
-                  Upgrade to Pro for up to 5 team members, or Lifetime for 100.
+                  Upgrade to Pro or Lifetime for unlimited team members.
                 </p>
               </div>
               <Link

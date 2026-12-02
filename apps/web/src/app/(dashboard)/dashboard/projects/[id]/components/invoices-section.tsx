@@ -13,6 +13,8 @@ import { track } from "@/lib/track";
 import { downloadFile, downloadCsv } from "@/lib/download";
 import { GenerateFromTimeModal } from "./generate-from-time-modal";
 import { PdfViewerModal } from "@/components/pdf-viewer-modal";
+import { EMPTY_REPEAT, REPEAT_LABEL, repeatRequest, type Recurrence, type RepeatDraft } from "@/lib/repeat-invoice";
+import { RepeatInvoiceFields } from "./repeat-invoice-fields";
 
 interface LineItem {
   id?: string;
@@ -36,6 +38,9 @@ interface InvoiceListItem {
   paidAt?: string | null;
   paidAmount?: number | null;
   stripePaymentIntentId?: string | null;
+  recurrence?: Recurrence | null;
+  nextIssueAt?: string | null;
+  autoSend?: boolean;
 }
 
 interface InvoiceStats {
@@ -109,6 +114,7 @@ export function InvoicesSection({
   // Create form state
   const [newDueDate, setNewDueDate] = useState("");
   const [newNotes, setNewNotes] = useState("");
+  const [newRepeat, setNewRepeat] = useState<RepeatDraft>(EMPTY_REPEAT);
   const [newLineItems, setNewLineItems] = useState<LineItem[]>([
     { description: "", quantity: 1, unitPrice: 0 },
   ]);
@@ -164,10 +170,19 @@ export function InvoicesSection({
   const hasCreateDirtyState = () =>
     newDueDate !== "" ||
     newNotes !== "" ||
+    newRepeat.recurrence !== "" ||
     newLineItems.some((li) => li.description.trim() || li.unitPrice > 0);
 
   const hasUploadDirtyState = () =>
     uploadFile !== null || uploadAmount !== "" || uploadDueDate !== "" || uploadNotes !== "";
+
+  const resetCreateForm = (): void => {
+    setShowCreate(false);
+    setNewDueDate("");
+    setNewNotes("");
+    setNewRepeat(EMPTY_REPEAT);
+    setNewLineItems([{ description: "", quantity: 1, unitPrice: 0 }]);
+  };
 
   const handleCloseCreate = async () => {
     if (hasCreateDirtyState()) {
@@ -179,10 +194,7 @@ export function InvoicesSection({
       });
       if (!ok) return;
     }
-    setShowCreate(false);
-    setNewDueDate("");
-    setNewNotes("");
-    setNewLineItems([{ description: "", quantity: 1, unitPrice: 0 }]);
+    resetCreateForm();
   };
 
   const handleCloseUpload = async () => {
@@ -219,6 +231,7 @@ export function InvoicesSection({
           projectId,
           dueDate: newDueDate || undefined,
           notes: newNotes || undefined,
+          ...repeatRequest(newRepeat),
           lineItems: newLineItems.filter((li) => li.description.trim()),
         }),
       });
@@ -235,10 +248,7 @@ export function InvoicesSection({
         }
       }
       track("invoice_created", { amount: newTotal });
-      setShowCreate(false);
-      setNewDueDate("");
-      setNewNotes("");
-      setNewLineItems([{ description: "", quantity: 1, unitPrice: 0 }]);
+      resetCreateForm();
       loadInvoices();
       if (!sendImmediately || sent) {
         success(sent ? "Invoice sent to client" : "Invoice saved as draft");
@@ -317,6 +327,28 @@ export function InvoicesSection({
       success(`Invoice marked as ${newStatus}`);
     } catch (err) {
       showError(err instanceof Error ? err.message : "Failed to update status");
+    }
+  };
+
+  const handleStopRepeating = async (invoiceId: string): Promise<void> => {
+    try {
+      await apiFetch(`/invoices/${invoiceId}`, { method: "PUT", body: JSON.stringify({ recurrence: null }) });
+      void loadInvoices();
+      success("Invoice will no longer repeat");
+    } catch (err) {
+      console.error("Failed to stop repeating invoice", err);
+      showError(err instanceof Error ? err.message : "Failed to stop repeating");
+    }
+  };
+
+  const handleSetAutoSend = async (invoiceId: string, autoSend: boolean): Promise<void> => {
+    try {
+      await apiFetch(`/invoices/${invoiceId}`, { method: "PUT", body: JSON.stringify({ autoSend }) });
+      void loadInvoices();
+      success(autoSend ? "Future invoices will be sent automatically" : "Future invoices will wait for you as drafts");
+    } catch (err) {
+      console.error("Failed to change automatic sending", err);
+      showError(err instanceof Error ? err.message : "Failed to change automatic sending");
     }
   };
 
@@ -569,6 +601,8 @@ export function InvoicesSection({
               />
             </div>
 
+            <RepeatInvoiceFields value={newRepeat} onChange={setNewRepeat} />
+
             <div>
               <label className="text-sm text-[var(--muted-foreground)] mb-2 block">Line Items</label>
               <div className="space-y-2">
@@ -794,6 +828,13 @@ export function InvoicesSection({
                 >
                   <div className="flex flex-col gap-0.5 min-w-0">
                     <span className="text-sm font-medium">{inv.invoiceNumber}</span>
+                    {inv.recurrence && (
+                      <span className="text-xs text-[var(--primary)]">
+                        {REPEAT_LABEL[inv.recurrence]}
+                        {inv.nextIssueAt && ` · next ${new Date(inv.nextIssueAt).toLocaleDateString()}`}
+                        {inv.autoSend && " · sends automatically"}
+                      </span>
+                    )}
                     {inv.dueDate && (
                       <span className="text-xs text-[var(--muted-foreground)]">
                         Due {new Date(inv.dueDate).toLocaleDateString()}
@@ -875,6 +916,22 @@ export function InvoicesSection({
                         <Download size={12} />
                         PDF
                       </button>
+                      {inv.recurrence && !isArchived && (
+                        <>
+                          <button
+                            onClick={() => void handleStopRepeating(inv.id)}
+                            className="text-xs text-[var(--primary)] hover:underline"
+                          >
+                            Stop repeating
+                          </button>
+                          <button
+                            onClick={() => void handleSetAutoSend(inv.id, !inv.autoSend)}
+                            className="text-xs text-[var(--primary)] hover:underline"
+                          >
+                            {inv.autoSend ? "Stop sending automatically" : "Send automatically"}
+                          </button>
+                        </>
+                      )}
                       {isDraft && !isArchived && !isEditing && (
                         <button
                           onClick={() => startEditing(inv)}

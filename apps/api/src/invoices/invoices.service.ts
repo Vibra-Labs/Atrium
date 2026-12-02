@@ -12,7 +12,9 @@ import { NotificationsService } from "../notifications/notifications.service";
 import { ContactSyncService } from "../contact-sync/contact-sync.service";
 import { calculateInvoiceTotal } from "../payments/invoice-total";
 import { paginationArgs, paginatedResponse } from "../common";
+import { localDate } from "../common/helpers/local-time";
 import { CreateInvoiceDto, CreateUploadedInvoiceDto, UpdateInvoiceDto, InvoiceListQueryDto } from "./invoices.dto";
+import { newRepeat, repeatChanges, type RepeatFields } from "./repeat-changes";
 
 interface InvoiceWhereInput {
   organizationId?: string;
@@ -38,7 +40,12 @@ export class InvoicesService {
     private contactSync: ContactSyncService,
   ) {}
 
-  async create(dto: CreateInvoiceDto, orgId: string, retries = 0): Promise<Invoice & { lineItems: InvoiceLineItem[] }> {
+  async create(
+    dto: CreateInvoiceDto,
+    orgId: string,
+    origin: { recurringFromId?: string } = {},
+    retries: number = 0,
+  ): Promise<Invoice & { lineItems: InvoiceLineItem[] }> {
     if (dto.projectId) {
       const project = await this.prisma.project.findFirst({
         where: { id: dto.projectId, organizationId: orgId },
@@ -51,6 +58,7 @@ export class InvoicesService {
         throw new BadRequestException("This is a potential contract. Mark it won before invoicing");
       }
     }
+    const repeat: RepeatFields = await newRepeat(dto, () => this.workspaceToday(orgId));
 
     try {
       return await this.prisma.$transaction(async (tx) => {
@@ -75,6 +83,8 @@ export class InvoicesService {
             notes: dto.notes,
             projectId: dto.projectId,
             organizationId: orgId,
+            ...repeat,
+            recurringFromId: origin.recurringFromId,
             lineItems: {
               create: dto.lineItems.map((item) => ({
                 description: item.description,
@@ -88,7 +98,7 @@ export class InvoicesService {
       }, { isolationLevel: 'Serializable' });
     } catch (err) {
       if (err instanceof Error && "code" in err && (err as { code: string }).code === "P2002" && retries < 3) {
-        return this.create(dto, orgId, retries + 1);
+        return this.create(dto, orgId, origin, retries + 1);
       }
       throw err;
     }
@@ -301,6 +311,8 @@ export class InvoicesService {
       }
     }
 
+    const repeatFields: Partial<RepeatFields> = await repeatChanges(invoice, dto, () => this.workspaceToday(orgId), new Date());
+
     const isTransitionToSent =
       dto.status === "sent" && invoice.status !== "sent";
 
@@ -337,6 +349,7 @@ export class InvoicesService {
             dueDate: dueDateValue,
             notes: dto.notes,
             ...paidFields,
+            ...repeatFields,
             lineItems: {
               create: dto.lineItems!.map((item) => ({
                 description: item.description,
@@ -356,6 +369,7 @@ export class InvoicesService {
           dueDate: dueDateValue,
           notes: dto.notes,
           ...paidFields,
+          ...repeatFields,
         },
         include: { lineItems: true },
       });
@@ -375,6 +389,15 @@ export class InvoicesService {
     }
 
     return updated;
+  }
+
+  /** Today's date in the workspace's timezone (UTC when none is set). */
+  private async workspaceToday(orgId: string): Promise<string> {
+    const settings: { timezone: string | null } | null = await this.prisma.systemSettings.findUnique({
+      where: { organizationId: orgId },
+      select: { timezone: true },
+    });
+    return localDate(new Date(), settings?.timezone);
   }
 
   async remove(id: string, orgId: string) {

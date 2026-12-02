@@ -27,6 +27,13 @@ export function localClock(now: Date, timeZone: string | null | undefined): { we
   return { weekday, hour };
 }
 
+/** Today's date (YYYY-MM-DD) as the zone sees it, falling back to UTC for an unset or bad zone. */
+export function localDate(now: Date, timeZone: string | null | undefined): string {
+  const zone: string = timeZone && isValidTimeZone(timeZone) ? timeZone : "UTC";
+  // en-CA formats dates as YYYY-MM-DD.
+  return new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+}
+
 /** True once it is the target weekday and at or past the target hour, as the zone sees it. */
 export function hasReachedLocalTime(now: Date, timeZone: string | null | undefined, weekday: number, hour: number): boolean {
   const local = localClock(now, timeZone);

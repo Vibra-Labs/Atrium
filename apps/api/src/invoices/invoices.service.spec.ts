@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeEach, mock } from "bun:test";
+import { describe, test, expect, beforeEach, mock, setSystemTime } from "bun:test";
 import { InvoicesService } from "./invoices.service";
 import { ForbiddenException, NotFoundException } from "@nestjs/common";
 import type { PrismaService } from "../prisma/prisma.service";
@@ -34,6 +34,9 @@ function makeBasePrisma() {
       ),
       delete: mock(() => Promise.resolve()),
       groupBy: mock((): Promise<unknown[]> => Promise.resolve([])),
+    },
+    systemSettings: {
+      findUnique: mock((_args: unknown): Promise<unknown> => Promise.resolve(null)),
     },
     invoiceLineItem: {
       deleteMany: mock(() => Promise.resolve({ count: 0 })),
@@ -107,6 +110,247 @@ describe("InvoicesService", () => {
     await expect(
       service.createUploaded({ projectId: "proj-1", amount: 100 } as never, "file-1", orgId),
     ).rejects.toThrow("Mark it won before invoicing");
+  });
+
+  // --- Repeating invoices ---
+
+  function captureCreate(): { data: Record<string, unknown> } {
+    const captured: { data: Record<string, unknown> } = { data: {} };
+    prisma.$transaction.mockImplementation(async (fn: (tx: Record<string, unknown>) => unknown) =>
+      fn({
+        invoice: {
+          findFirst: mock((): Promise<unknown> => Promise.resolve(null)),
+          create: mock((args: PrismaArgs) => {
+            captured.data = args.data ?? {};
+            return Promise.resolve({ id: "inv-1", ...args.data, lineItems: [] });
+          }),
+        },
+      }),
+    );
+    return captured;
+  }
+
+  test("create with a repeat schedules the next copy one period out", async () => {
+    const captured = captureCreate();
+    const before: number = Date.now();
+    await service.create({ ...createDto, recurrence: "monthly" }, orgId);
+    expect(captured.data.recurrence).toBe("monthly");
+    const next: Date = captured.data.nextIssueAt as Date;
+    const days: number = (next.getTime() - before) / 86_400_000;
+    expect(days).toBeGreaterThanOrEqual(27);
+    expect(days).toBeLessThanOrEqual(32);
+  });
+
+  test("create without a repeat is a one-off", async () => {
+    const captured = captureCreate();
+    await service.create(createDto, orgId);
+    expect(captured.data.recurrence).toBeNull();
+    expect(captured.data.nextIssueAt).toBeNull();
+  });
+
+  test("create records which repeating invoice a copy came from", async () => {
+    const captured = captureCreate();
+    await service.create(createDto, orgId, { recurringFromId: "inv-0" });
+    expect(captured.data.recurringFromId).toBe("inv-0");
+  });
+
+  test("update can stop an invoice repeating", async () => {
+    prisma.invoice.findFirst.mockImplementation(() =>
+      Promise.resolve({ id: "inv-1", status: "sent", type: "itemized", lineItems: [] } as never),
+    );
+    await service.update("inv-1", { recurrence: null }, orgId);
+    const [args] = prisma.invoice.update.mock.calls[0] as unknown as [PrismaArgs];
+    expect(args.data).toMatchObject({ recurrence: null, nextIssueAt: null });
+  });
+
+  test("update can start an invoice repeating", async () => {
+    prisma.invoice.findFirst.mockImplementation(() =>
+      Promise.resolve({ id: "inv-1", status: "sent", type: "itemized", lineItems: [] } as never),
+    );
+    await service.update("inv-1", { recurrence: "weekly" }, orgId);
+    const [args] = prisma.invoice.update.mock.calls[0] as unknown as [PrismaArgs];
+    expect(args.data?.recurrence).toBe("weekly");
+    expect(args.data?.nextIssueAt).toBeInstanceOf(Date);
+  });
+
+  test("update leaves the schedule alone when recurrence isn't sent", async () => {
+    prisma.invoice.findFirst.mockImplementation(() =>
+      Promise.resolve({ id: "inv-1", status: "draft", type: "itemized", lineItems: [] } as never),
+    );
+    await service.update("inv-1", { notes: "hi" }, orgId);
+    const [args] = prisma.invoice.update.mock.calls[0] as unknown as [PrismaArgs];
+    expect(args.data).not.toHaveProperty("recurrence");
+    expect(args.data).not.toHaveProperty("nextIssueAt");
+  });
+
+  test("cancelling a repeating invoice stops it repeating", async () => {
+    prisma.invoice.findFirst.mockImplementation(() =>
+      Promise.resolve({ id: "inv-1", status: "sent", type: "itemized", recurrence: "monthly", lineItems: [] } as never),
+    );
+    await service.update("inv-1", { status: "cancelled" }, orgId);
+    const [args] = prisma.invoice.update.mock.calls[0] as unknown as [PrismaArgs];
+    expect(args.data).toMatchObject({ status: "cancelled", recurrence: null, nextIssueAt: null });
+  });
+
+  test("create starts the schedule on the chosen day and remembers that day of the month", async () => {
+    const captured = captureCreate();
+    await service.create({ ...createDto, recurrence: "monthly", nextIssueOn: "2099-01-31" }, orgId);
+    expect(captured.data.nextIssueAt).toEqual(new Date("2099-01-31T10:00:00Z"));
+    expect(captured.data.recurrenceDay).toBe(31);
+  });
+
+  test("a default schedule started on the 31st keeps to month-end instead of drifting to the 28th", async () => {
+    setSystemTime(new Date("2027-01-31T15:00:00Z"));
+    try {
+      const captured = captureCreate();
+      await service.create({ ...createDto, recurrence: "monthly" }, orgId);
+      expect(captured.data.nextIssueAt).toEqual(new Date("2027-02-28T10:00:00Z"));
+      expect(captured.data.recurrenceDay).toBe(31);
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test("the default schedule follows the workspace's date, not UTC's", async () => {
+    // 03:00 UTC on Feb 1 is still Jan 31 in New York.
+    setSystemTime(new Date("2027-02-01T03:00:00Z"));
+    prisma.systemSettings.findUnique.mockImplementation(() => Promise.resolve({ timezone: "America/New_York" }));
+    try {
+      const captured = captureCreate();
+      await service.create({ ...createDto, recurrence: "monthly" }, orgId);
+      expect(captured.data.nextIssueAt).toEqual(new Date("2027-02-28T10:00:00Z"));
+      expect(captured.data.recurrenceDay).toBe(31);
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test("sending a repeating draft late moves its schedule past today, so no backlog goes out", async () => {
+    setSystemTime(new Date("2027-01-25T15:00:00Z"));
+    prisma.invoice.findFirst.mockImplementation(() =>
+      Promise.resolve({
+        id: "inv-1",
+        status: "draft",
+        type: "itemized",
+        recurrence: "weekly",
+        recurrenceDay: 4,
+        nextIssueAt: new Date("2027-01-11T10:00:00Z"),
+        lineItems: [],
+      } as never),
+    );
+    try {
+      await service.update("inv-1", { status: "sent" }, orgId);
+      const [args] = prisma.invoice.update.mock.calls[0] as unknown as [PrismaArgs];
+      expect(args.data?.nextIssueAt).toEqual(new Date("2027-02-01T10:00:00Z"));
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test("sending a repeating draft on time leaves its schedule alone", async () => {
+    prisma.invoice.findFirst.mockImplementation(() =>
+      Promise.resolve({
+        id: "inv-1",
+        status: "draft",
+        type: "itemized",
+        recurrence: "weekly",
+        recurrenceDay: 4,
+        nextIssueAt: new Date("2099-01-11T10:00:00Z"),
+        lineItems: [],
+      } as never),
+    );
+    await service.update("inv-1", { status: "sent" }, orgId);
+    const [args] = prisma.invoice.update.mock.calls[0] as unknown as [PrismaArgs];
+    expect(args.data).not.toHaveProperty("nextIssueAt");
+  });
+
+  test("update with the same repeat it already has leaves the schedule alone", async () => {
+    prisma.invoice.findFirst.mockImplementation(() =>
+      Promise.resolve({ id: "inv-1", status: "sent", type: "itemized", recurrence: "monthly", lineItems: [] } as never),
+    );
+    await service.update("inv-1", { recurrence: "monthly", notes: "hi" }, orgId);
+    const [args] = prisma.invoice.update.mock.calls[0] as unknown as [PrismaArgs];
+    expect(args.data).not.toHaveProperty("nextIssueAt");
+  });
+
+  test("create refuses a next invoice in the past", async () => {
+    captureCreate();
+    await expect(
+      service.create({ ...createDto, recurrence: "monthly", nextIssueOn: "2020-01-01" }, orgId),
+    ).rejects.toThrow("The next invoice has to be after today");
+  });
+
+  test("create refuses a next invoice today, which would duplicate the one being created", async () => {
+    captureCreate();
+    const today: string = new Date().toISOString().slice(0, 10);
+    await expect(
+      service.create({ ...createDto, recurrence: "monthly", nextIssueOn: today }, orgId),
+    ).rejects.toThrow("The next invoice has to be after today");
+  });
+
+  test("create stores whether copies send themselves", async () => {
+    const captured = captureCreate();
+    await service.create({ ...createDto, recurrence: "monthly", autoSend: true }, orgId);
+    expect(captured.data.autoSend).toBe(true);
+  });
+
+  test("an invoice without a project can't send itself, since there's nobody to send it to", async () => {
+    captureCreate();
+    await expect(
+      service.create({ ...createDto, projectId: undefined, recurrence: "monthly", autoSend: true }, orgId),
+    ).rejects.toThrow("Only an invoice on a project can send itself");
+  });
+
+  test("update can move the next invoice of a repeating invoice", async () => {
+    prisma.invoice.findFirst.mockImplementation(() =>
+      Promise.resolve({ id: "inv-1", status: "sent", type: "itemized", recurrence: "monthly", projectId: "proj-1", lineItems: [] } as never),
+    );
+    await service.update("inv-1", { nextIssueOn: "2099-03-01" }, orgId);
+    const [args] = prisma.invoice.update.mock.calls[0] as unknown as [PrismaArgs];
+    expect(args.data).toMatchObject({ nextIssueAt: new Date("2099-03-01T10:00:00Z"), recurrenceDay: 1 });
+  });
+
+  test("update can't set a next invoice on an invoice that doesn't repeat", async () => {
+    prisma.invoice.findFirst.mockImplementation(() =>
+      Promise.resolve({ id: "inv-1", status: "sent", type: "itemized", recurrence: null, lineItems: [] } as never),
+    );
+    await expect(service.update("inv-1", { nextIssueOn: "2099-03-01" }, orgId)).rejects.toThrow(
+      "This invoice doesn't repeat",
+    );
+  });
+
+  test("stopping a repeat also stops it sending itself", async () => {
+    prisma.invoice.findFirst.mockImplementation(() =>
+      Promise.resolve({ id: "inv-1", status: "sent", type: "itemized", recurrence: "monthly", autoSend: true, lineItems: [] } as never),
+    );
+    await service.update("inv-1", { recurrence: null }, orgId);
+    const [args] = prisma.invoice.update.mock.calls[0] as unknown as [PrismaArgs];
+    expect(args.data).toMatchObject({ recurrence: null, nextIssueAt: null, recurrenceDay: null, autoSend: false });
+  });
+
+  test("create refuses automatic sending on an invoice that doesn't repeat", async () => {
+    captureCreate();
+    await expect(service.create({ ...createDto, autoSend: true }, orgId)).rejects.toThrow(
+      "Only a repeating invoice can send itself",
+    );
+  });
+
+  test("update refuses automatic sending on an invoice that doesn't repeat", async () => {
+    prisma.invoice.findFirst.mockImplementation(() =>
+      Promise.resolve({ id: "inv-1", status: "sent", type: "itemized", recurrence: null, projectId: "proj-1", lineItems: [] } as never),
+    );
+    await expect(service.update("inv-1", { autoSend: true }, orgId)).rejects.toThrow(
+      "Only a repeating invoice can send itself",
+    );
+  });
+
+  test("an uploaded invoice can't repeat", async () => {
+    prisma.invoice.findFirst.mockImplementation(() =>
+      Promise.resolve({ id: "inv-1", status: "sent", type: "uploaded", lineItems: [] } as never),
+    );
+    await expect(service.update("inv-1", { recurrence: "monthly" }, orgId)).rejects.toThrow(
+      "Only itemized invoices can repeat",
+    );
   });
 
   // --- Invoice number format ---

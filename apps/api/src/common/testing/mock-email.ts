@@ -24,6 +24,7 @@ const TEMPLATES: string[] = [
   "TaskAssignedEmail",
   "InvoiceSentEmail",
   "InvoicePaidEmail",
+  "RecurringInvoiceReadyEmail",
   "DecisionClosedEmail",
   "DocumentUploadedEmail",
   "DocumentRespondedEmail",

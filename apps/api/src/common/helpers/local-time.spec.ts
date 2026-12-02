@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { isValidTimeZone, localClock, hasReachedLocalTime } from "./local-time";
+import { isValidTimeZone, localClock, hasReachedLocalTime, localDate } from "./local-time";
 
 // Friday 2026-10-09 13:00 UTC
 const FRI_13_UTC = new Date("2026-10-09T13:00:00Z");
@@ -35,5 +35,18 @@ describe("hasReachedLocalTime", () => {
     expect(hasReachedLocalTime(new Date("2026-10-09T20:00:00Z"), "America/Los_Angeles", 5, 13)).toBe(true);
     expect(hasReachedLocalTime(FRI_13_UTC, "Australia/Sydney", 5, 13)).toBe(false);
     expect(hasReachedLocalTime(new Date("2026-10-09T02:30:00Z"), "Australia/Sydney", 5, 13)).toBe(true);
+  });
+});
+
+describe("localDate", () => {
+  const LATE_UTC: Date = new Date("2026-12-02T03:00:00Z");
+
+  it("is the date in the zone, which can be a day behind UTC", () => {
+    expect(localDate(LATE_UTC, "America/New_York")).toBe("2026-12-01");
+  });
+
+  it("falls back to the UTC date for an unset or bad zone", () => {
+    expect(localDate(LATE_UTC, null)).toBe("2026-12-02");
+    expect(localDate(LATE_UTC, "Not/AZone")).toBe("2026-12-02");
   });
 });

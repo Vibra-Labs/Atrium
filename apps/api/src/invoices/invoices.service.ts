@@ -12,7 +12,9 @@ import { NotificationsService } from "../notifications/notifications.service";
 import { ContactSyncService } from "../contact-sync/contact-sync.service";
 import { calculateInvoiceTotal } from "../payments/invoice-total";
 import { paginationArgs, paginatedResponse } from "../common";
+import { localDate } from "../common/helpers/local-time";
 import { CreateInvoiceDto, CreateUploadedInvoiceDto, UpdateInvoiceDto, InvoiceListQueryDto } from "./invoices.dto";
+import { firstPeriodAfter, issueDateOn, nextIssueDate, type Recurrence } from "./recurrence";
 
 interface InvoiceWhereInput {
   organizationId?: string;
@@ -24,6 +26,44 @@ interface InvoiceWhereInput {
 function parsePaidAt(value: string): Date {
   return new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T12:00:00.000Z` : value);
 }
+
+interface RepeatSchedule {
+  nextIssueAt: Date;
+  recurrenceDay: number;
+}
+
+/**
+ * When the next invoice is issued, and the day of the month later ones keep to.
+ * Without a chosen day it's one period after `today` (the workspace's date), keeping
+ * today's day of the month so a schedule started on the 31st stays at month-end.
+ * A chosen day must be after today: the invoice being saved already covers today,
+ * so another one then would bill the client twice.
+ */
+function repeatSchedule(recurrence: Recurrence, nextIssueOn: string | undefined, today: string): RepeatSchedule {
+  if (nextIssueOn === undefined) {
+    const start: Date = issueDateOn(today);
+    return { nextIssueAt: nextIssueDate(start, recurrence), recurrenceDay: start.getUTCDate() };
+  }
+  const nextIssueAt: Date = issueDateOn(nextIssueOn);
+  if (Number.isNaN(nextIssueAt.getTime()) || nextIssueOn.slice(0, 10) <= today) {
+    throw new BadRequestException("The next invoice has to be after today");
+  }
+  return { nextIssueAt, recurrenceDay: nextIssueAt.getUTCDate() };
+}
+
+interface NotRepeating {
+  recurrence: null;
+  nextIssueAt: null;
+  recurrenceDay: null;
+  autoSend: false;
+}
+
+export const NOT_REPEATING: NotRepeating = { recurrence: null, nextIssueAt: null, recurrenceDay: null, autoSend: false };
+
+type RepeatFields = NotRepeating | ({ recurrence: Recurrence; autoSend: boolean } & RepeatSchedule);
+
+const AUTO_SEND_NEEDS_PROJECT: string = "Only an invoice on a project can send itself";
+const AUTO_SEND_NEEDS_REPEAT: string = "Only a repeating invoice can send itself";
 
 // Statuses a portal client must never see (list, detail, PDF).
 export const CLIENT_HIDDEN_STATUSES: string[] = ["draft", "cancelled"];
@@ -38,7 +78,12 @@ export class InvoicesService {
     private contactSync: ContactSyncService,
   ) {}
 
-  async create(dto: CreateInvoiceDto, orgId: string, retries = 0): Promise<Invoice & { lineItems: InvoiceLineItem[] }> {
+  async create(
+    dto: CreateInvoiceDto,
+    orgId: string,
+    origin: { recurringFromId?: string } = {},
+    retries: number = 0,
+  ): Promise<Invoice & { lineItems: InvoiceLineItem[] }> {
     if (dto.projectId) {
       const project = await this.prisma.project.findFirst({
         where: { id: dto.projectId, organizationId: orgId },
@@ -51,6 +96,15 @@ export class InvoicesService {
         throw new BadRequestException("This is a potential contract. Mark it won before invoicing");
       }
     }
+    if (dto.autoSend && !dto.recurrence) throw new BadRequestException(AUTO_SEND_NEEDS_REPEAT);
+    if (dto.autoSend && !dto.projectId) throw new BadRequestException(AUTO_SEND_NEEDS_PROJECT);
+    const repeat: RepeatFields = dto.recurrence
+      ? {
+          recurrence: dto.recurrence,
+          ...repeatSchedule(dto.recurrence, dto.nextIssueOn, await this.workspaceToday(orgId)),
+          autoSend: dto.autoSend ?? false,
+        }
+      : NOT_REPEATING;
 
     try {
       return await this.prisma.$transaction(async (tx) => {
@@ -75,6 +129,8 @@ export class InvoicesService {
             notes: dto.notes,
             projectId: dto.projectId,
             organizationId: orgId,
+            ...repeat,
+            recurringFromId: origin.recurringFromId,
             lineItems: {
               create: dto.lineItems.map((item) => ({
                 description: item.description,
@@ -88,7 +144,7 @@ export class InvoicesService {
       }, { isolationLevel: 'Serializable' });
     } catch (err) {
       if (err instanceof Error && "code" in err && (err as { code: string }).code === "P2002" && retries < 3) {
-        return this.create(dto, orgId, retries + 1);
+        return this.create(dto, orgId, origin, retries + 1);
       }
       throw err;
     }
@@ -301,8 +357,46 @@ export class InvoicesService {
       }
     }
 
+    if ((dto.recurrence || dto.nextIssueOn) && invoice.type !== "itemized") {
+      throw new BadRequestException("Only itemized invoices can repeat");
+    }
+    if (dto.autoSend && !invoice.projectId) throw new BadRequestException(AUTO_SEND_NEEDS_PROJECT);
+    // Cancelling the invoice stops it repeating. Starting, changing or moving a repeat
+    // reschedules the next invoice (one period from now unless a day is given).
+    const stopsRepeating: boolean = dto.recurrence === null || dto.status === "cancelled";
+    const recurrence: Recurrence | null = dto.recurrence ?? (invoice.recurrence as Recurrence | null);
+    if (dto.nextIssueOn && !stopsRepeating && !recurrence) {
+      throw new BadRequestException("This invoice doesn't repeat");
+    }
+    if (dto.autoSend && (stopsRepeating || !recurrence)) throw new BadRequestException(AUTO_SEND_NEEDS_REPEAT);
+    // Re-sending the repeat it already has leaves the schedule alone, so no period is skipped.
+    const reschedules: boolean = (!!dto.recurrence && dto.recurrence !== invoice.recurrence) || !!dto.nextIssueOn;
+    const recurrenceFields: Partial<RepeatFields> = stopsRepeating
+      ? NOT_REPEATING
+      : {
+          ...(recurrence && reschedules
+            ? { recurrence, ...repeatSchedule(recurrence, dto.nextIssueOn, await this.workspaceToday(orgId)) }
+            : {}),
+          ...(dto.autoSend !== undefined ? { autoSend: dto.autoSend } : {}),
+        };
+
     const isTransitionToSent =
       dto.status === "sent" && invoice.status !== "sent";
+
+    // A repeating draft doesn't issue later invoices. Sent after its next date has passed,
+    // its schedule moves to the first period after today rather than sending the backlog.
+    const now: Date = new Date();
+    const catchUpFields: { nextIssueAt?: Date } =
+      isTransitionToSent && !reschedules && !stopsRepeating && recurrence && invoice.nextIssueAt && invoice.nextIssueAt <= now
+        ? {
+            nextIssueAt: firstPeriodAfter(
+              invoice.nextIssueAt,
+              recurrence,
+              invoice.recurrenceDay ?? invoice.nextIssueAt.getUTCDate(),
+              now,
+            ),
+          }
+        : {};
 
     const isTransitionToPaid = dto.status === "paid" && invoice.status !== "paid";
     const paidFields = isTransitionToPaid
@@ -337,6 +431,8 @@ export class InvoicesService {
             dueDate: dueDateValue,
             notes: dto.notes,
             ...paidFields,
+            ...recurrenceFields,
+            ...catchUpFields,
             lineItems: {
               create: dto.lineItems!.map((item) => ({
                 description: item.description,
@@ -356,6 +452,8 @@ export class InvoicesService {
           dueDate: dueDateValue,
           notes: dto.notes,
           ...paidFields,
+          ...recurrenceFields,
+          ...catchUpFields,
         },
         include: { lineItems: true },
       });
@@ -375,6 +473,15 @@ export class InvoicesService {
     }
 
     return updated;
+  }
+
+  /** Today's date in the workspace's timezone (UTC when none is set). */
+  private async workspaceToday(orgId: string): Promise<string> {
+    const settings: { timezone: string | null } | null = await this.prisma.systemSettings.findUnique({
+      where: { organizationId: orgId },
+      select: { timezone: true },
+    });
+    return localDate(new Date(), settings?.timezone);
   }
 
   async remove(id: string, orgId: string) {

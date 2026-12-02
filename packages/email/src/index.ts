@@ -12,6 +12,7 @@ export { DocumentRespondedEmail } from "./templates/document-responded";
 export { DocumentReminderEmail } from "./templates/document-reminder";
 export { DocumentSigningTurnEmail } from "./templates/document-signing-turn";
 export { InvoicePaidEmail } from "./templates/invoice-paid";
+export { RecurringInvoiceReadyEmail } from "./templates/recurring-invoice-ready";
 export { TrialEndingEmail } from "./templates/trial-ending";
 export { TrialEndedEmail } from "./templates/trial-ended";
 export { activitySentence } from "./templates/trial-offer";

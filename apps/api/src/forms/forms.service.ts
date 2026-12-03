@@ -3,8 +3,8 @@ import type { Prisma, ProjectForm } from "@atrium/database";
 import { PrismaService } from "../prisma/prisma.service";
 import { NotificationsService } from "../notifications/notifications.service";
 import { assertProjectAccess } from "../common/helpers/assert-project-access";
-import { validateAnswers, type FormField } from "./form-answers";
-import type { CreateFormDto, FormFieldDto } from "./forms.dto";
+import { formTitle, normalizeFields, validateAnswers, type FormField } from "./form-answers";
+import type { CreateFormDto } from "./forms.dto";
 
 @Injectable()
 export class FormsService {
@@ -20,22 +20,11 @@ export class FormsService {
     });
     if (!project) throw new NotFoundException("Project not found");
 
-    const fields: FormField[] = dto.fields.map((f: FormFieldDto, i: number) => {
-      const label: string = f.label.trim();
-      if (!label) throw new BadRequestException("Every question needs a label");
-      const field: FormField = { id: `f${i + 1}`, label, type: f.type, required: f.required };
-      if (f.type === "select") {
-        // Blank and repeated options would show as empty or ambiguous choices.
-        const options: string[] = [...new Set((f.options ?? []).map((o: string) => o.trim()).filter(Boolean))];
-        if (options.length === 0) throw new BadRequestException(`"${label}" needs at least one option`);
-        field.options = options;
-      }
-      return field;
-    });
+    const fields: FormField[] = normalizeFields(dto.fields);
 
     const form: ProjectForm = await this.prisma.projectForm.create({
       data: {
-        title: dto.title.trim(),
+        title: formTitle(dto.title),
         description: dto.description?.trim() || null,
         projectId: dto.projectId,
         organizationId: orgId,

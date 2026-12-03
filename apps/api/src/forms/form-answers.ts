@@ -11,6 +11,32 @@ export interface FormField {
   options?: string[];
 }
 
+/** A question as the team sends it, before it's checked and numbered. */
+export type FormFieldInput = Omit<FormField, "id">;
+
+/** A form or template title, trimmed. One that's only spaces would show as a blank heading. */
+export function formTitle(title: string): string {
+  const trimmed: string = title.trim();
+  if (!trimmed) throw new BadRequestException("The form needs a title");
+  return trimmed;
+}
+
+/** Checks the team's questions and numbers them f1..fn. Choice options are trimmed and de-duplicated. */
+export function normalizeFields(fields: FormFieldInput[]): FormField[] {
+  return fields.map((f: FormFieldInput, i: number) => {
+    const label: string = f.label.trim();
+    if (!label) throw new BadRequestException("Every question needs a label");
+    const field: FormField = { id: `f${i + 1}`, label, type: f.type, required: f.required };
+    if (f.type === "select") {
+      // Blank and repeated options would show as empty or ambiguous choices.
+      const options: string[] = [...new Set((f.options ?? []).map((o: string) => o.trim()).filter(Boolean))];
+      if (options.length === 0) throw new BadRequestException(`"${label}" needs at least one option`);
+      field.options = options;
+    }
+    return field;
+  });
+}
+
 const MAX_LENGTH: Record<FieldType, number> = { text: 2000, textarea: 10000, select: 200, date: 10 };
 const ISO_DATE: RegExp = /^\d{4}-\d{2}-\d{2}$/;
 

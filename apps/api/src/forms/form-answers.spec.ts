@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { validateAnswers, type FormField } from "./form-answers";
+import { formTitle, normalizeFields, validateAnswers, type FormField } from "./form-answers";
 
 const FIELDS: FormField[] = [
   { id: "f1", label: "Company name", type: "text", required: true },
@@ -49,5 +49,45 @@ describe("validateAnswers", () => {
 
   it("rejects non-string answers", () => {
     expect(() => validateAnswers(FIELDS, { f1: 42 as unknown as string, f3: "< $5k" })).toThrow('"Company name" must be text');
+  });
+});
+
+describe("normalizeFields", () => {
+  it("numbers the questions and trims labels", () => {
+    expect(
+      normalizeFields([
+        { label: " Name ", type: "text", required: true },
+        { label: "Start", type: "date", required: false, options: ["ignored"] },
+      ]),
+    ).toEqual([
+      { id: "f1", label: "Name", type: "text", required: true },
+      { id: "f2", label: "Start", type: "date", required: false },
+    ]);
+  });
+
+  it("refuses a blank label", () => {
+    expect(() => normalizeFields([{ label: "  ", type: "text", required: false }])).toThrow("Every question needs a label");
+  });
+
+  it("trims and de-duplicates choice options", () => {
+    expect(normalizeFields([{ label: "Size", type: "select", required: false, options: [" S ", "S", "", "L"] }])).toEqual([
+      { id: "f1", label: "Size", type: "select", required: false, options: ["S", "L"] },
+    ]);
+  });
+
+  it("refuses a choice with no options left", () => {
+    expect(() => normalizeFields([{ label: "Size", type: "select", required: false, options: [" "] }])).toThrow(
+      '"Size" needs at least one option',
+    );
+  });
+});
+
+describe("formTitle", () => {
+  it("trims the title", () => {
+    expect(formTitle("  Kickoff ")).toBe("Kickoff");
+  });
+
+  it("refuses a title that's only spaces", () => {
+    expect(() => formTitle("   ")).toThrow("The form needs a title");
   });
 });

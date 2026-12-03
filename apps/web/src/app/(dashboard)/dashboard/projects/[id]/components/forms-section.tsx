@@ -1,59 +1,39 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ChevronDown, ChevronRight, Plus, Trash2, X } from "lucide-react";
+import Link from "next/link";
+import { ChevronDown, ChevronRight, Plus, Trash2 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { useConfirm } from "@/components/confirm-modal";
 import { useToast } from "@/components/toast";
+import { FormBuilder } from "@/components/form-builder";
+import type { FormContent, FormField, FormPayload } from "@/lib/form-builder";
 
-type FieldType = "text" | "textarea" | "select" | "date";
-
-interface FormField {
+interface ProjectForm extends FormContent {
   id: string;
-  label: string;
-  type: FieldType;
-  required: boolean;
-  options?: string[];
-}
-
-interface ProjectForm {
-  id: string;
-  title: string;
-  description: string | null;
-  fields: FormField[];
   answers: Record<string, string> | null;
   submittedAt: string | null;
   createdAt: string;
 }
 
-interface DraftQuestion {
-  label: string;
-  type: FieldType;
-  required: boolean;
-  options: string;
+interface FormTemplate extends FormContent {
+  id: string;
 }
 
-const TYPE_LABELS: Record<FieldType, string> = {
-  text: "Short answer",
-  textarea: "Paragraph",
-  select: "Choice",
-  date: "Date",
-};
-
-const EMPTY_QUESTION: DraftQuestion = { label: "", type: "text", required: false, options: "" };
-
-const inputClass: string =
-  "w-full px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)] text-sm";
+/** What the builder starts from: blank, or a template's questions to tailor for this project. */
+interface BuilderStart {
+  initial?: FormContent;
+}
 
 /** Questionnaires the team sends the project's clients, and what they answered. */
 export function FormsSection({ projectId, isArchived }: { projectId: string; isArchived: boolean }): React.ReactElement {
   const [forms, setForms] = useState<ProjectForm[] | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [creating, setCreating] = useState<boolean>(false);
-  const [title, setTitle] = useState<string>("");
-  const [description, setDescription] = useState<string>("");
-  const [questions, setQuestions] = useState<DraftQuestion[]>([{ ...EMPTY_QUESTION }]);
-  const [saving, setSaving] = useState<boolean>(false);
+  const [builder, setBuilder] = useState<BuilderStart | null>(null);
+  const [templates, setTemplates] = useState<FormTemplate[] | null>(null);
+  const [pickingTemplate, setPickingTemplate] = useState<boolean>(false);
+  // The form being saved as a template, so a double click doesn't save it twice.
+  const [savingTemplateId, setSavingTemplateId] = useState<string | null>(null);
   const confirm = useConfirm();
   const { success, error: showError } = useToast();
 
@@ -70,44 +50,54 @@ export function FormsSection({ projectId, isArchived }: { projectId: string; isA
     void load();
   }, [load]);
 
-  const updateQuestion = (index: number, patch: Partial<DraftQuestion>): void => {
-    setQuestions((prev: DraftQuestion[]) => prev.map((q, i) => (i === index ? { ...q, ...patch } : q)));
-  };
-
-  const resetBuilder = (): void => {
-    setCreating(false);
-    setTitle("");
-    setDescription("");
-    setQuestions([{ ...EMPTY_QUESTION }]);
-  };
-
-  const handleCreate = async (): Promise<void> => {
-    setSaving(true);
+  const openTemplatePicker = async (): Promise<void> => {
+    setPickingTemplate(true);
     try {
-      await apiFetch("/forms", {
-        method: "POST",
-        body: JSON.stringify({
-          projectId,
-          title,
-          description: description || undefined,
-          fields: questions.map((q: DraftQuestion) => ({
-            label: q.label,
-            type: q.type,
-            required: q.required,
-            ...(q.type === "select"
-              ? { options: q.options.split("\n").map((o: string) => o.trim()).filter(Boolean) }
-              : {}),
-          })),
-        }),
-      });
-      resetBuilder();
+      setTemplates(await apiFetch<FormTemplate[]>("/form-templates"));
+    } catch (err) {
+      console.error("Failed to load form templates", err);
+      setTemplates([]);
+      showError(err instanceof Error ? err.message : "Failed to load templates");
+    }
+  };
+
+  const applyTemplate = (templateId: string): void => {
+    const template: FormTemplate | undefined = templates?.find((t: FormTemplate) => t.id === templateId);
+    if (!template) return;
+    setPickingTemplate(false);
+    setBuilder({ initial: template });
+  };
+
+  const handleCreate = async (payload: FormPayload): Promise<void> => {
+    try {
+      await apiFetch("/forms", { method: "POST", body: JSON.stringify({ projectId, ...payload }) });
+      setBuilder(null);
       success("Form sent to the client");
       void load();
     } catch (err) {
       console.error("Failed to create form", err);
       showError(err instanceof Error ? err.message : "Failed to create form");
+    }
+  };
+
+  const handleSaveAsTemplate = async (form: ProjectForm): Promise<void> => {
+    if (savingTemplateId) return;
+    setSavingTemplateId(form.id);
+    try {
+      await apiFetch("/form-templates", {
+        method: "POST",
+        body: JSON.stringify({
+          title: form.title,
+          description: form.description ?? undefined,
+          fields: form.fields.map(({ label, type, required, options }: FormField) => ({ label, type, required, options })),
+        }),
+      });
+      success("Saved as a template");
+    } catch (err) {
+      console.error("Failed to save form as a template", err);
+      showError(err instanceof Error ? err.message : "Failed to save as a template");
     } finally {
-      setSaving(false);
+      setSavingTemplateId(null);
     }
   };
 
@@ -129,10 +119,6 @@ export function FormsSection({ projectId, isArchived }: { projectId: string; isA
     }
   };
 
-  const canCreate: boolean =
-    title.trim() !== "" &&
-    questions.every((q: DraftQuestion) => q.label.trim() !== "" && (q.type !== "select" || q.options.trim() !== ""));
-
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
@@ -142,116 +128,73 @@ export function FormsSection({ projectId, isArchived }: { projectId: string; isA
             Questionnaires your client fills in from their portal: intake, briefs, feedback.
           </p>
         </div>
-        {!isArchived && !creating && (
-          <button
-            onClick={() => setCreating(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-[var(--primary)] text-white rounded-lg text-sm hover:opacity-90"
-          >
-            <Plus size={14} />
-            New form
-          </button>
+        {!isArchived && !builder && (
+          <div className="flex gap-2">
+            <button
+              onClick={() => void openTemplatePicker()}
+              className="px-3 py-1.5 border border-[var(--border)] rounded-lg text-sm hover:bg-[var(--muted)]"
+            >
+              Use a template
+            </button>
+            <button
+              onClick={() => setBuilder({})}
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-[var(--primary)] text-white rounded-lg text-sm hover:opacity-90"
+            >
+              <Plus size={14} />
+              New form
+            </button>
+          </div>
         )}
       </div>
 
-      {creating && (
-        <div className="border border-[var(--border)] rounded-xl p-4 space-y-4">
-          <input
-            aria-label="Form title"
-            placeholder="Form title, e.g. Kickoff questionnaire"
-            value={title}
-            maxLength={200}
-            onChange={(e) => setTitle(e.target.value)}
-            className={inputClass}
-          />
-          <textarea
-            aria-label="Form description"
-            placeholder="A note for your client (optional)"
-            value={description}
-            maxLength={2000}
-            rows={2}
-            onChange={(e) => setDescription(e.target.value)}
-            className={inputClass}
-          />
-          {questions.map((q: DraftQuestion, i: number) => (
-            <div key={i} className="space-y-2 border-t border-[var(--border)] pt-3">
-              <div className="flex gap-2">
-                <input
-                  aria-label={`Question ${i + 1}`}
-                  placeholder={`Question ${i + 1}`}
-                  value={q.label}
-                  maxLength={200}
-                  onChange={(e) => updateQuestion(i, { label: e.target.value })}
-                  className={inputClass}
-                />
-                <select
-                  aria-label={`Answer type for question ${i + 1}`}
-                  value={q.type}
-                  onChange={(e) => updateQuestion(i, { type: e.target.value as FieldType })}
-                  className="px-2 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)] text-sm"
-                >
-                  {(Object.keys(TYPE_LABELS) as FieldType[]).map((t: FieldType) => (
-                    <option key={t} value={t}>
-                      {TYPE_LABELS[t]}
-                    </option>
-                  ))}
-                </select>
-                {questions.length > 1 && (
-                  <button
-                    aria-label={`Remove question ${i + 1}`}
-                    onClick={() => setQuestions((prev: DraftQuestion[]) => prev.filter((_, j) => j !== i))}
-                    className="p-2 text-[var(--muted-foreground)] hover:text-red-500"
-                  >
-                    <X size={14} />
-                  </button>
-                )}
-              </div>
-              {q.type === "select" && (
-                <textarea
-                  aria-label={`Options for question ${i + 1}`}
-                  placeholder="One option per line"
-                  value={q.options}
-                  rows={3}
-                  onChange={(e) => updateQuestion(i, { options: e.target.value })}
-                  className={inputClass}
-                />
-              )}
-              <label className="flex items-center gap-2 text-sm text-[var(--muted-foreground)]">
-                <input
-                  type="checkbox"
-                  checked={q.required}
-                  onChange={(e) => updateQuestion(i, { required: e.target.checked })}
-                />
-                Required
-              </label>
-            </div>
-          ))}
-          <div className="flex items-center justify-between pt-2">
-            <button
-              onClick={() => setQuestions((prev: DraftQuestion[]) => [...prev, { ...EMPTY_QUESTION }])}
-              disabled={questions.length >= 50}
-              className="text-sm text-[var(--primary)] hover:underline disabled:opacity-50"
+      {pickingTemplate && !builder && (
+        <div className="border border-[var(--border)] rounded-xl p-4 space-y-2">
+          {templates === null ? (
+            <div className="h-9 bg-[var(--muted)] rounded-lg animate-pulse" />
+          ) : templates.length === 0 ? (
+            <p className="text-sm text-[var(--muted-foreground)]">
+              No templates yet.{" "}
+              <Link href="/dashboard/forms" className="text-[var(--primary)] hover:underline">
+                Create one on the Forms page
+              </Link>
+              .
+            </p>
+          ) : (
+            <select
+              aria-label="Template"
+              defaultValue=""
+              onChange={(e) => applyTemplate(e.target.value)}
+              className="w-full px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)] text-sm"
             >
-              Add question
-            </button>
-            <div className="flex gap-2">
-              <button onClick={resetBuilder} className="px-3 py-1.5 text-sm rounded-lg border border-[var(--border)]">
-                Cancel
-              </button>
-              <button
-                onClick={() => void handleCreate()}
-                disabled={!canCreate || saving}
-                className="px-3 py-1.5 text-sm rounded-lg bg-[var(--primary)] text-white disabled:opacity-50"
-              >
-                {saving ? "Creating..." : "Create form"}
-              </button>
-            </div>
-          </div>
+              <option value="" disabled>
+                Choose a template
+              </option>
+              {templates.map((t: FormTemplate) => (
+                <option key={t.id} value={t.id}>
+                  {t.title}
+                </option>
+              ))}
+            </select>
+          )}
+          <button onClick={() => setPickingTemplate(false)} className="text-sm text-[var(--muted-foreground)] hover:underline">
+            Cancel
+          </button>
         </div>
+      )}
+
+      {builder && (
+        <FormBuilder
+          initial={builder.initial}
+          submitLabel="Create form"
+          savingLabel="Creating..."
+          onSubmit={handleCreate}
+          onCancel={() => setBuilder(null)}
+        />
       )}
 
       {forms === null ? (
         <div className="h-16 bg-[var(--muted)] rounded-lg animate-pulse" />
-      ) : forms.length === 0 && !creating ? (
+      ) : forms.length === 0 && !builder ? (
         <p className="text-sm text-[var(--muted-foreground)]">No forms yet.</p>
       ) : (
         <ul className="space-y-2">
@@ -273,6 +216,13 @@ export function FormsSection({ projectId, isArchived }: { projectId: string; isA
                         ? `Answered ${new Date(form.submittedAt).toLocaleDateString()}`
                         : "Waiting for the client"}
                     </span>
+                    <button
+                      onClick={() => void handleSaveAsTemplate(form)}
+                      disabled={savingTemplateId !== null}
+                      className="text-xs text-[var(--primary)] hover:underline disabled:opacity-50"
+                    >
+                      Save as template
+                    </button>
                     {!isArchived && (
                       <button
                         aria-label={`Delete ${form.title}`}

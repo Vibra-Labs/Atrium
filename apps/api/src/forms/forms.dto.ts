@@ -35,11 +35,8 @@ export class FormFieldDto {
   options?: string[];
 }
 
-export class CreateFormDto {
-  @IsString()
-  @IsNotEmpty()
-  projectId!: string;
-
+/** A form's title, note and questions: shared by project forms and workspace templates. */
+export class FormContentDto {
   @IsString()
   @IsNotEmpty()
   @MaxLength(200)
@@ -56,6 +53,12 @@ export class CreateFormDto {
   @ValidateNested({ each: true })
   @Type(() => FormFieldDto)
   fields!: FormFieldDto[];
+}
+
+export class CreateFormDto extends FormContentDto {
+  @IsString()
+  @IsNotEmpty()
+  projectId!: string;
 }
 
 export class SubmitFormDto {

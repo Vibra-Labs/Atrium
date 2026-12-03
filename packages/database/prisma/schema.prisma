@@ -165,6 +165,7 @@ model Organization {
   leadSources      LeadSource[]
   pursuitPipelines PursuitPipeline[]
   pursuitStages    PursuitStage[]
+  formTemplates    FormTemplate[]
 
   @@map("organization")
 }
@@ -1575,4 +1576,21 @@ model ProjectForm {
   @@index([projectId])
   @@index([organizationId])
   @@map("project_form")
+}
+
+/// A questionnaire saved for the whole workspace. Using one copies its questions into a new project form.
+model FormTemplate {
+  id             String   @id @default(cuid())
+  title          String
+  description    String?
+  fields         Json // FormField[], same shape as ProjectForm.fields
+  organizationId String
+  createdById    String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@map("form_template")
 }

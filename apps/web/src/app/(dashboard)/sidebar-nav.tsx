@@ -9,6 +9,7 @@ import {
   Calendar,
   BarChart3,
   Contact,
+  ClipboardList,
 } from "lucide-react";
 
 const navItems = [
@@ -16,6 +17,7 @@ const navItems = [
   { href: "/dashboard/projects", label: "Projects", icon: FolderKanban },
   { href: "/dashboard/calendar", label: "Calendar", icon: Calendar },
   { href: "/dashboard/contacts", label: "Contacts", icon: Contact },
+  { href: "/dashboard/forms", label: "Forms", icon: ClipboardList },
   { href: "/dashboard/reports", label: "Reports", icon: BarChart3 },
   { href: "/dashboard/settings", label: "Settings", icon: Settings },
 ];

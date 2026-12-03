@@ -127,6 +127,37 @@ describe("FormsService", () => {
     expect(notifications.notifyFormSubmitted).toHaveBeenCalledWith("proj-1", "org-1", "Kickoff questionnaire", "Greg Stenson");
   });
 
+  it("refuses a form on an archived project, so its clients aren't emailed", async () => {
+    const { service, notifications } = build({ project: { id: "proj-1", archivedAt: new Date(), pursuit: null } });
+    await expect(service.create(DTO, "org-1", "user-1")).rejects.toThrow("This project is archived");
+    expect(notifications.notifyFormRequested).not.toHaveBeenCalled();
+  });
+
+  it("refuses a form on a potential contract", async () => {
+    const { service } = build({ project: { id: "proj-1", archivedAt: null, pursuit: { outcome: "open" } } });
+    await expect(service.create(DTO, "org-1", "user-1")).rejects.toThrow(
+      "This is a potential contract. Mark it won before sending forms",
+    );
+  });
+
+  it("says a form was deleted, not answered, when it goes while the client is sending", async () => {
+    // Found when the client opens it, gone by the time the lost claim is checked.
+    const { service, prisma } = build({ form: null, assignment: { id: "pc-1" }, claimCount: 0 });
+    prisma.projectForm.findFirst.mockResolvedValueOnce(FORM);
+    await expect(service.submit("form-1", { f1: "Mojoh" }, "client-1", "member", "org-1")).rejects.toThrow(
+      "This form was deleted",
+    );
+  });
+
+  it("still counts the answers when the client's name can't be looked up", async () => {
+    const { service, prisma, notifications } = build({ assignment: { id: "pc-1" } });
+    prisma.user.findUnique = mock((_a: unknown) => Promise.reject(new Error("db blip")));
+    await expect(service.submit("form-1", { f1: "Mojoh" }, "client-1", "member", "org-1")).resolves.toEqual({
+      submitted: true,
+    });
+    expect(notifications.notifyFormSubmitted).toHaveBeenCalledWith("proj-1", "org-1", "Kickoff questionnaire", "A client");
+  });
+
   it("refuses a second submission", async () => {
     const { service, notifications } = build({ assignment: { id: "pc-1" }, claimCount: 0 });
     await expect(service.submit("form-1", { f1: "Mojoh" }, "client-1", "member", "org-1")).rejects.toThrow(

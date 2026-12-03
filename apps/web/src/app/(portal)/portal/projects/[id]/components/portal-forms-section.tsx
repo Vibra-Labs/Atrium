@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { CheckCircle2 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
+import { usePreviewMode } from "@/lib/preview-mode";
 
 type FieldType = "text" | "textarea" | "select" | "date";
 
@@ -73,7 +74,15 @@ function FieldInput({
   );
 }
 
-function OpenForm({ form, onSent }: { form: ProjectForm; onSent: () => void }): React.ReactElement {
+interface OpenFormProps {
+  form: ProjectForm;
+  onSent: () => void;
+  /** Reloads the list after a failed send: the form may have been answered or deleted meanwhile. */
+  onRefresh: () => void;
+}
+
+function OpenForm({ form, onSent, onRefresh }: OpenFormProps): React.ReactElement {
+  const preview: boolean = !!usePreviewMode().preview;
   const [values, setValues] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState<boolean>(false);
@@ -87,6 +96,7 @@ function OpenForm({ form, onSent }: { form: ProjectForm; onSent: () => void }): 
     } catch (err) {
       console.error("Failed to send form answers", err);
       setError(err instanceof Error ? err.message : "Couldn't send your answers. Please try again.");
+      onRefresh();
     } finally {
       setSending(false);
     }
@@ -110,7 +120,7 @@ function OpenForm({ form, onSent }: { form: ProjectForm; onSent: () => void }): 
       )}
       <button
         onClick={() => void send()}
-        disabled={sending}
+        disabled={sending || preview}
         className="px-4 py-2 bg-[var(--primary)] text-white rounded-lg text-sm hover:opacity-90 disabled:opacity-50"
       >
         {sending ? "Sending..." : "Send answers"}
@@ -123,13 +133,18 @@ function OpenForm({ form, onSent }: { form: ProjectForm; onSent: () => void }): 
 export function PortalFormsSection({ projectId }: { projectId: string }): React.ReactElement {
   const [forms, setForms] = useState<ProjectForm[] | null>(null);
   const [justSent, setJustSent] = useState<string | null>(null);
+  // Shown when a form the client was filling in was removed by the team meanwhile.
+  const [notice, setNotice] = useState<string | null>(null);
 
-  const load = useCallback(async (): Promise<void> => {
+  const load = useCallback(async (): Promise<ProjectForm[]> => {
     try {
-      setForms(await apiFetch<ProjectForm[]>(`/forms/mine/${projectId}`));
+      const fresh: ProjectForm[] = await apiFetch<ProjectForm[]>(`/forms/mine/${projectId}`);
+      setForms(fresh);
+      return fresh;
     } catch (err) {
       console.error("Failed to load forms", err);
       setForms([]);
+      return [];
     }
   }, [projectId]);
 
@@ -137,13 +152,32 @@ export function PortalFormsSection({ projectId }: { projectId: string }): React.
     void load();
   }, [load]);
 
+  const refreshAfterFailedSend = async (form: ProjectForm): Promise<void> => {
+    const fresh: ProjectForm[] = await load();
+    if (!fresh.some((f: ProjectForm) => f.id === form.id)) {
+      setNotice(`"${form.title}" was removed by the team, so there's nothing to send.`);
+    }
+  };
+
+  const noticeLine: React.ReactElement | null = notice ? (
+    <p role="status" className="text-sm text-[var(--muted-foreground)]">
+      {notice}
+    </p>
+  ) : null;
+
   if (forms === null) return <div className="h-24 bg-[var(--muted)] rounded-lg animate-pulse" />;
   if (forms.length === 0) {
-    return <p className="text-sm text-[var(--muted-foreground)]">Nothing to fill in right now.</p>;
+    return (
+      <div className="space-y-2">
+        {noticeLine}
+        <p className="text-sm text-[var(--muted-foreground)]">Nothing to fill in right now.</p>
+      </div>
+    );
   }
 
   return (
     <div className="space-y-6">
+      {noticeLine}
       {forms.map((form: ProjectForm) => (
         <section key={form.id} className="border border-[var(--border)] rounded-xl p-5 space-y-4">
           <div>
@@ -176,6 +210,7 @@ export function PortalFormsSection({ projectId }: { projectId: string }): React.
                 setJustSent(form.id);
                 void load();
               }}
+              onRefresh={() => void refreshAfterFailedSend(form)}
             />
           )}
         </section>

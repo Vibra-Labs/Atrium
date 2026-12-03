@@ -78,4 +78,31 @@ test.describe.serial("Project forms", () => {
     await expect(owner.getByText("Mojoh")).toBeVisible();
     await expect(owner.getByText("Large", { exact: true })).toBeVisible();
   });
+
+  test("long answers fit: 15 paragraphs of 10,000 characters", async () => {
+    const { owner, ownerHeaders, client, projectId } = portal;
+    const created: APIResponse = await owner.request.post(`${API}/forms`, {
+      headers: ownerHeaders,
+      data: {
+        projectId,
+        title: "Long brief",
+        fields: Array.from({ length: 15 }, (_: unknown, i: number) => ({
+          label: `Section ${i + 1}`,
+          type: "textarea",
+          required: true,
+        })),
+      },
+    });
+    expect(created.status()).toBe(201);
+    const form: { id: string } = await created.json();
+
+    const answers: Record<string, string> = Object.fromEntries(
+      Array.from({ length: 15 }, (_: unknown, i: number) => [`f${i + 1}`, "é".repeat(10000)]),
+    );
+    const sent: APIResponse = await client.request.post(`${API}/forms/${form.id}/submit`, {
+      data: { answers },
+      headers: { "x-csrf-token": await getCsrfTokenFromContext(client.context()) },
+    });
+    expect(sent.status()).toBe(200);
+  });
 });

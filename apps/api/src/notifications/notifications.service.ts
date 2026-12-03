@@ -153,7 +153,7 @@ export class NotificationsService {
     const link: string = this.portalProjectPath(form.projectId, "forms");
     const subject: string = `Please fill in: ${form.title}`;
     this.createInAppAndPush(
-      clients.map((c) => c.id),
+      clients.map((c: { id: string }) => c.id),
       form.organizationId,
       "form_requested",
       subject,
@@ -162,7 +162,7 @@ export class NotificationsService {
     );
 
     await Promise.allSettled(
-      clients.map(async (client) => {
+      clients.map(async (client: { id: string; name: string; email: string }): Promise<void> => {
         try {
           const html: string = await render(
             FormRequestEmail({
@@ -196,10 +196,10 @@ export class NotificationsService {
       path,
     });
     this.getOrgAdmins(orgId)
-      .then((admins) => {
+      .then((admins: Array<{ userId: string }>) => {
         if (admins.length === 0) return;
         this.createInAppAndPush(
-          admins.map((a) => a.userId),
+          admins.map((a: { userId: string }) => a.userId),
           orgId,
           "form_submitted",
           title,

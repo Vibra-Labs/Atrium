@@ -137,7 +137,10 @@ export function FormsSection({ projectId, isArchived }: { projectId: string; isA
               Use a template
             </button>
             <button
-              onClick={() => setBuilder({})}
+              onClick={() => {
+                setPickingTemplate(false);
+                setBuilder({});
+              }}
               className="flex items-center gap-1.5 px-3 py-1.5 bg-[var(--primary)] text-white rounded-lg text-sm hover:opacity-90"
             >
               <Plus size={14} />

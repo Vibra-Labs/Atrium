@@ -181,6 +181,11 @@ export default function ProjectDetailPage() {
     if (tab) setActiveTab(tab);
     else if (searchParams.get("task")) setActiveTab("updates");
   }, [searchParams]);
+
+  // A potential contract has no Forms tab, so an old ?tab=forms link lands on Updates.
+  useEffect(() => {
+    if (isPursuit && activeTab === "forms") setActiveTab("updates");
+  }, [isPursuit, activeTab]);
   const session = useSession();
   const currentRole: string | null = session.role || null;
   const currentUserId: string | null = session.userId || null;
@@ -462,7 +467,7 @@ export default function ProjectDetailPage() {
   const tabBar = (
     <div className="relative border-b border-[var(--border)] -mx-1">
       <div role="tablist" className="flex overflow-x-auto px-1 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none] gap-1">
-        {tabs.map((tab) => {
+        {tabs.filter((tab) => !(isPursuit && tab.id === "forms")).map((tab) => {
           const count =
             tab.id === "files" && project.files?.length
               ? ` (${project.files.length})`
@@ -545,7 +550,8 @@ export default function ProjectDetailPage() {
           )}
         </div>
       )}
-      {activeTab === "forms" && <FormsSection projectId={id} isArchived={isArchived} />}
+      {/* A potential contract has no clients yet, so nothing to send a form to. */}
+      {activeTab === "forms" && !isPursuit && <FormsSection projectId={id} isArchived={isArchived} />}
       {activeTab === "internal" && (
         <div className="space-y-8">
           {/* What Review points at comes first; notes follow. */}

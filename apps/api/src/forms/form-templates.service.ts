@@ -35,7 +35,7 @@ export class FormTemplatesService {
 
   /** Replaces the template's content. Forms already sent from it keep their own copy. */
   async update(id: string, dto: FormContentDto, orgId: string): Promise<FormTemplate> {
-    const { count } = await this.prisma.formTemplate.updateMany({
+    const { count }: { count: number } = await this.prisma.formTemplate.updateMany({
       where: { id, organizationId: orgId },
       data: templateContent(dto),
     });
@@ -46,7 +46,7 @@ export class FormTemplatesService {
   }
 
   async remove(id: string, orgId: string): Promise<void> {
-    const { count } = await this.prisma.formTemplate.deleteMany({ where: { id, organizationId: orgId } });
+    const { count }: { count: number } = await this.prisma.formTemplate.deleteMany({ where: { id, organizationId: orgId } });
     if (count === 0) throw new NotFoundException("Template not found");
   }
 }

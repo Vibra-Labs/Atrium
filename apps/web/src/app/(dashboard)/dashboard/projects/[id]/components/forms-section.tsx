@@ -7,13 +7,18 @@ import { apiFetch } from "@/lib/api";
 import { useConfirm } from "@/components/confirm-modal";
 import { useToast } from "@/components/toast";
 import { FormBuilder } from "@/components/form-builder";
-import type { FormContent, FormField, FormPayload } from "@/lib/form-builder";
+import { FormAnswer } from "@/components/form-answer";
+import { FormHistory } from "./form-history";
+import { answeredLabel, wasEdited, type AnswerFile, type FormContent, type FormField, type FormPayload } from "@/lib/form-builder";
 
 interface ProjectForm extends FormContent {
   id: string;
   answers: Record<string, string> | null;
   submittedAt: string | null;
   createdAt: string;
+  updatedAt: string;
+  revisionCount: number;
+  files: AnswerFile[];
 }
 
 interface FormTemplate extends FormContent {
@@ -121,7 +126,7 @@ export function FormsSection({ projectId, isArchived }: { projectId: string; isA
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
+      <div className="flex items-start justify-between gap-4">
         <div>
           <h2 className="text-base font-semibold">Forms</h2>
           <p className="text-sm text-[var(--muted-foreground)]">
@@ -129,10 +134,10 @@ export function FormsSection({ projectId, isArchived }: { projectId: string; isA
           </p>
         </div>
         {!isArchived && !builder && (
-          <div className="flex gap-2">
+          <div className="flex gap-2 shrink-0">
             <button
               onClick={() => void openTemplatePicker()}
-              className="px-3 py-1.5 border border-[var(--border)] rounded-lg text-sm hover:bg-[var(--muted)]"
+              className="whitespace-nowrap px-3 py-1.5 border border-[var(--border)] rounded-lg text-sm hover:bg-[var(--muted)]"
             >
               Use a template
             </button>
@@ -141,7 +146,7 @@ export function FormsSection({ projectId, isArchived }: { projectId: string; isA
                 setPickingTemplate(false);
                 setBuilder({});
               }}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-[var(--primary)] text-white rounded-lg text-sm hover:opacity-90"
+              className="flex items-center gap-1.5 whitespace-nowrap px-3 py-1.5 bg-[var(--primary)] text-white rounded-lg text-sm hover:opacity-90"
             >
               <Plus size={14} />
               New form
@@ -157,8 +162,8 @@ export function FormsSection({ projectId, isArchived }: { projectId: string; isA
           ) : templates.length === 0 ? (
             <p className="text-sm text-[var(--muted-foreground)]">
               No templates yet.{" "}
-              <Link href="/dashboard/forms" className="text-[var(--primary)] hover:underline">
-                Create one on the Forms page
+              <Link href="/dashboard/settings/forms" className="text-[var(--primary)] hover:underline">
+                Create one in Settings
               </Link>
               .
             </p>
@@ -179,9 +184,16 @@ export function FormsSection({ projectId, isArchived }: { projectId: string; isA
               ))}
             </select>
           )}
-          <button onClick={() => setPickingTemplate(false)} className="text-sm text-[var(--muted-foreground)] hover:underline">
-            Cancel
-          </button>
+          <div className="flex items-center gap-4">
+            <button onClick={() => setPickingTemplate(false)} className="text-sm text-[var(--muted-foreground)] hover:underline">
+              Cancel
+            </button>
+            {templates !== null && templates.length > 0 && (
+              <Link href="/dashboard/settings/forms" className="text-sm text-[var(--primary)] hover:underline">
+                Manage templates
+              </Link>
+            )}
+          </div>
         </div>
       )}
 
@@ -216,7 +228,7 @@ export function FormsSection({ projectId, isArchived }: { projectId: string; isA
                   <div className="flex items-center gap-3 shrink-0">
                     <span className="text-xs text-[var(--muted-foreground)]">
                       {form.submittedAt
-                        ? `Answered ${new Date(form.submittedAt).toLocaleDateString()}`
+                        ? answeredLabel({ submittedAt: form.submittedAt, updatedAt: form.updatedAt, revisionCount: form.revisionCount })
                         : "Waiting for the client"}
                     </span>
                     <button
@@ -242,11 +254,17 @@ export function FormsSection({ projectId, isArchived }: { projectId: string; isA
                     {form.fields.map((field: FormField) => (
                       <div key={field.id}>
                         <dt className="text-xs text-[var(--muted-foreground)]">{field.label}</dt>
-                        <dd className="text-sm whitespace-pre-wrap">
-                          {form.answers?.[field.id] ?? (form.submittedAt ? "No answer" : "Not answered yet")}
-                        </dd>
+                        <FormAnswer
+                          field={field}
+                          value={form.answers?.[field.id]}
+                          files={form.files}
+                          emptyText={form.submittedAt ? "No answer" : "Not answered yet"}
+                        />
                       </div>
                     ))}
+                    {wasEdited(form) && (
+                      <FormHistory formId={form.id} fields={form.fields} />
+                    )}
                   </dl>
                 )}
               </li>

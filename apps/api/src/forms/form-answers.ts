@@ -1,6 +1,6 @@
 import { BadRequestException } from "@nestjs/common";
 
-export const FIELD_TYPES = ["text", "textarea", "select", "date"] as const;
+export const FIELD_TYPES = ["text", "textarea", "select", "date", "file"] as const;
 export type FieldType = (typeof FIELD_TYPES)[number];
 
 export interface FormField {
@@ -37,7 +37,8 @@ export function normalizeFields(fields: FormFieldInput[]): FormField[] {
   });
 }
 
-const MAX_LENGTH: Record<FieldType, number> = { text: 2000, textarea: 10000, select: 200, date: 10 };
+// A file answer is the id of a file the client uploaded to the project.
+const MAX_LENGTH: Record<FieldType, number> = { text: 2000, textarea: 10000, select: 200, date: 10, file: 100 };
 const ISO_DATE: RegExp = /^\d{4}-\d{2}-\d{2}$/;
 
 /** YYYY-MM-DD that names a day that exists (Date.parse would roll Feb 31 over into March). */
@@ -75,4 +76,18 @@ export function validateAnswers(fields: FormField[], answers: Record<string, unk
     cleaned[field.id] = value;
   }
   return cleaned;
+}
+
+/** The file ids given as answers to file questions. */
+export function fileAnswerIds(fields: FormField[], answers: Record<string, string>): string[] {
+  return fields.filter((f: FormField) => f.type === "file" && answers[f.id]).map((f: FormField) => answers[f.id]);
+}
+
+/** The labels of questions whose answer differs between two answer sets, in form order. */
+export function changedQuestions(
+  fields: FormField[],
+  before: Record<string, string>,
+  after: Record<string, string>,
+): string[] {
+  return fields.filter((f: FormField) => (before[f.id] ?? "") !== (after[f.id] ?? "")).map((f: FormField) => f.label);
 }

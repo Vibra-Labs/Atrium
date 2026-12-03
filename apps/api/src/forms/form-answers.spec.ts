@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { formTitle, normalizeFields, validateAnswers, type FormField } from "./form-answers";
+import { changedQuestions, fileAnswerIds, formTitle, normalizeFields, validateAnswers, type FormField } from "./form-answers";
 
 const FIELDS: FormField[] = [
   { id: "f1", label: "Company name", type: "text", required: true },
@@ -50,6 +50,27 @@ describe("validateAnswers", () => {
   it("rejects non-string answers", () => {
     expect(() => validateAnswers(FIELDS, { f1: 42 as unknown as string, f3: "< $5k" })).toThrow('"Company name" must be text');
   });
+
+  it("keeps a file answer as the id of the uploaded file", () => {
+    const fields: FormField[] = [{ id: "f1", label: "Logo", type: "file", required: true }];
+    expect(validateAnswers(fields, { f1: "file-123" })).toEqual({ f1: "file-123" });
+  });
+
+  it("refuses a required file question with nothing uploaded", () => {
+    const fields: FormField[] = [{ id: "f1", label: "Logo", type: "file", required: true }];
+    expect(() => validateAnswers(fields, {})).toThrow('"Logo" is required');
+  });
+});
+
+describe("fileAnswerIds", () => {
+  it("lists the file ids answered to file questions only", () => {
+    const fields: FormField[] = [
+      { id: "f1", label: "Name", type: "text", required: false },
+      { id: "f2", label: "Logo", type: "file", required: false },
+      { id: "f3", label: "Brief", type: "file", required: false },
+    ];
+    expect(fileAnswerIds(fields, { f1: "file-looking-text", f2: "file-1" })).toEqual(["file-1"]);
+  });
 });
 
 describe("normalizeFields", () => {
@@ -89,5 +110,22 @@ describe("formTitle", () => {
 
   it("refuses a title that's only spaces", () => {
     expect(() => formTitle("   ")).toThrow("The form needs a title");
+  });
+});
+
+describe("changedQuestions", () => {
+  it("names the questions whose answers differ, in form order", () => {
+    expect(changedQuestions(FIELDS, { f1: "Mojoh", f3: "< $5k" }, { f1: "Mojoh Co", f3: "< $5k", f4: "2027-01-01" })).toEqual([
+      "Company name",
+      "Launch date",
+    ]);
+  });
+
+  it("counts a cleared answer as a change", () => {
+    expect(changedQuestions(FIELDS, { f2: "A site" }, {})).toEqual(["What do you need?"]);
+  });
+
+  it("is empty when nothing changed", () => {
+    expect(changedQuestions(FIELDS, { f1: "Mojoh" }, { f1: "Mojoh" })).toEqual([]);
   });
 });

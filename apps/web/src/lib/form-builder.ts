@@ -1,4 +1,4 @@
-export type FieldType = "text" | "textarea" | "select" | "date";
+export type FieldType = "text" | "textarea" | "select" | "date" | "file";
 
 export interface FormField {
   id: string;
@@ -43,6 +43,7 @@ export const TYPE_LABELS: Record<FieldType, string> = {
   textarea: "Paragraph",
   select: "Choice",
   date: "Date",
+  file: "File upload",
 };
 
 export const MAX_QUESTIONS: number = 50;
@@ -80,4 +81,63 @@ export function canSave(title: string, questions: DraftQuestion[]): boolean {
     title.trim() !== "" &&
     questions.every((q: DraftQuestion) => q.label.trim() !== "" && (q.type !== "select" || q.options.trim() !== ""))
   );
+}
+
+/** A file a client answered a file question with. */
+export interface AnswerFile {
+  id: string;
+  filename: string;
+}
+
+/** Answers as the forms list returns them: when they came in, last changed, and how many versions were saved. */
+export interface AnswerTimes {
+  submittedAt: string;
+  updatedAt: string;
+  revisionCount: number;
+}
+
+/** Whether the client changed answers after first sending them: each change saves another version. */
+export function wasEdited(form: Pick<AnswerTimes, "revisionCount">): boolean {
+  return form.revisionCount > 1;
+}
+
+/** "Answered Dec 1", plus when the client last changed the answers. */
+export function answeredLabel(form: AnswerTimes): string {
+  const answered: string = `Answered ${new Date(form.submittedAt).toLocaleDateString()}`;
+  return wasEdited(form) ? `${answered} · updated ${new Date(form.updatedAt).toLocaleDateString()}` : answered;
+}
+
+/** One set of answers a client sent, from GET /forms/:id/revisions. */
+export interface FormRevision {
+  id: string;
+  answers: Record<string, string>;
+  savedAt: string;
+  /** Null once the person's account is gone. */
+  savedBy: { id: string; name: string } | null;
+}
+
+export interface AnswerChange {
+  field: FormField;
+  before: string | undefined;
+  after: string | undefined;
+}
+
+/** One edit: the answers saved and which of them differ from the version before. */
+export interface RevisionEdit {
+  revision: FormRevision;
+  changes: AnswerChange[];
+}
+
+/** What each edit changed, newest first. The first answers aren't an edit, so they're left out. */
+export function revisionChanges(fields: FormField[], revisions: FormRevision[]): RevisionEdit[] {
+  return revisions
+    .slice(1)
+    .map((revision: FormRevision, i: number) => {
+      const before: Record<string, string> = revisions[i].answers;
+      const changes: AnswerChange[] = fields
+        .filter((f: FormField) => (before[f.id] ?? "") !== (revision.answers[f.id] ?? ""))
+        .map((f: FormField) => ({ field: f, before: before[f.id], after: revision.answers[f.id] }));
+      return { revision, changes };
+    })
+    .reverse();
 }

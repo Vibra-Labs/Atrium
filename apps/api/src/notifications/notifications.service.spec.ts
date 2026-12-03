@@ -884,7 +884,7 @@ describe("NotificationsService", () => {
   test("notifyFormSubmitted dispatches form.submitted with the client as actor", () => {
     (prisma as any).member = { findMany: mock((): Promise<unknown[]> => Promise.resolve([])) };
 
-    service.notifyFormSubmitted("proj-1", "org-1", "Kickoff questionnaire", "Alice");
+    service.notifyFormSubmitted("proj-1", "org-1", "Kickoff questionnaire", "Alice", false);
 
     expect(dispatched(dispatcher, "form.submitted")).toMatchObject({
       organizationId: "org-1",
@@ -892,6 +892,17 @@ describe("NotificationsService", () => {
       actorName: "Alice",
       title: 'Alice answered "Kickoff questionnaire"',
       path: "/dashboard/projects/proj-1?tab=forms",
+    });
+  });
+
+  test("notifyFormSubmitted says when a client changed answers they'd already sent", () => {
+    (prisma as any).member = { findMany: mock((): Promise<unknown[]> => Promise.resolve([])) };
+
+    service.notifyFormSubmitted("proj-1", "org-1", "Kickoff questionnaire", "Alice", true);
+
+    expect(dispatched(dispatcher, "form.submitted")).toMatchObject({
+      title: 'Alice updated their answers to "Kickoff questionnaire"',
+      data: { title: "Kickoff questionnaire", edited: true },
     });
   });
 
@@ -1046,7 +1057,7 @@ describe("deliverable notifications", () => {
 describe("form request notifications", () => {
   const FORM = { projectForm: { findUnique: mock((): Promise<unknown> => Promise.resolve({ title: "Kickoff questionnaire", projectId: "proj-1", organizationId: "org-1" })) } };
 
-  test("emails each client on the project a link to the portal's Forms tab", async () => {
+  test("emails each client on the project a link to the project in their portal", async () => {
     const { mail, service } = build(FORM);
 
     service.notifyFormRequested("form-1");
@@ -1058,7 +1069,7 @@ describe("form request notifications", () => {
       expect.objectContaining({
         formTitle: "Kickoff questionnaire",
         projectName: "Test Project",
-        portalUrl: "http://localhost:3000/portal/projects/proj-1?tab=forms",
+        portalUrl: "http://localhost:3000/portal/projects/proj-1",
       }),
     );
   });

@@ -11,14 +11,14 @@ datasource db {
 // ─── Better Auth tables (managed by Better Auth CLI) ───
 
 model User {
-  id            String    @id
-  name          String
-  email         String    @unique
-  emailVerified Boolean   @default(false)
-  twoFactorEnabled Boolean @default(false)
-  image         String?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  id               String   @id
+  name             String
+  email            String   @unique
+  emailVerified    Boolean  @default(false)
+  twoFactorEnabled Boolean  @default(false)
+  image            String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 
   sessions           Session[]
   accounts           Account[]
@@ -52,7 +52,7 @@ model Session {
   userAgent String?
   userId    String
 
-  user                 User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user                 User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   activeOrganizationId String?
   /// "totp" | "backup_code" | "trusted_device" | "passkey", or null when no second factor was passed.
   secondFactor         String?
@@ -187,10 +187,10 @@ model Member {
 
   // Owner/admin emails, each switchable in Account settings:
   // Friday "send your clients an update" reminder, and the Monday to-do digest.
-  weeklyUpdateReminders Boolean   @default(true)
-  weeklyReminderSentAt  DateTime?
-  mondayDigest          Boolean   @default(true)
-  mondayDigestSentAt    DateTime?
+  weeklyUpdateReminders   Boolean   @default(true)
+  weeklyReminderSentAt    DateTime?
+  mondayDigest            Boolean   @default(true)
+  mondayDigestSentAt      DateTime?
   // Set when Atrium switched both emails off for inactivity; cleared when either is turned back on.
   scheduledEmailsPausedAt DateTime?
 
@@ -1561,8 +1561,8 @@ model ProjectForm {
   id             String    @id @default(cuid())
   title          String
   description    String?
-  fields         Json // FormField[]: { id, label, type: text|textarea|select|date, required, options? }
-  answers        Json? // { [fieldId]: string }
+  fields         Json // FormField[]: { id, label, type: text|textarea|select|date|file, required, options? }
+  answers        Json? // { [fieldId]: string }, the latest the client sent; every version is in revisions
   submittedAt    DateTime?
   submittedById  String?
   createdById    String
@@ -1571,11 +1571,28 @@ model ProjectForm {
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project   Project              @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  revisions FormAnswerRevision[]
 
   @@index([projectId])
   @@index([organizationId])
   @@map("project_form")
+}
+
+/// Every set of answers a client sent for a form. Append-only, and never sent to clients.
+model FormAnswerRevision {
+  id             String   @id @default(cuid())
+  formId         String
+  organizationId String
+  answers        Json // { [fieldId]: string }, as saved
+  savedById      String // no relation: the record outlives the user's account
+  createdAt      DateTime @default(now())
+
+  form ProjectForm @relation(fields: [formId], references: [id], onDelete: Cascade)
+
+  @@index([formId, createdAt])
+  @@index([organizationId])
+  @@map("form_answer_revision")
 }
 
 /// A questionnaire saved for the whole workspace. Using one copies its questions into a new project form.

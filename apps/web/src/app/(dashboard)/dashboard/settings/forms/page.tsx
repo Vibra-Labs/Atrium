@@ -76,7 +76,7 @@ export default function FormTemplatesPage(): React.ReactElement {
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div>
-          <h1 className="text-2xl font-bold">Form templates</h1>
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[var(--foreground)]">Form templates</h1>
           <p className="text-sm text-[var(--muted-foreground)]">
             Questionnaires you reuse. Send one from a project&apos;s Forms tab and tailor it for that project.
           </p>

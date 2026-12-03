@@ -44,12 +44,12 @@ test.describe.serial("Project forms", () => {
         const body: { data: { title: string; link: string | null }[] } = await res.json();
         return body.data.find((n) => n.title === "Please fill in: Kickoff questionnaire")?.link;
       }, { timeout: 10000 })
-      .toBe(`/portal/projects/${portal.projectId}?tab=forms`);
+      .toBe(`/portal/projects/${portal.projectId}`);
   });
 
-  test("the client answers it in the portal, once", async () => {
+  test("the client answers it in the portal", async () => {
     const { client, projectId } = portal;
-    await client.goto(`${WEB}/portal/projects/${projectId}?tab=forms`);
+    await client.goto(`${WEB}/portal/projects/${projectId}`);
     await expect(client.getByRole("heading", { name: "Kickoff questionnaire" })).toBeVisible({ timeout: 15000 });
 
     await client.getByRole("button", { name: "Send answers" }).click();
@@ -60,14 +60,6 @@ test.describe.serial("Project forms", () => {
     await client.getByRole("button", { name: "Send answers" }).click();
     await expect(client.getByText("Thanks, your answers were sent")).toBeVisible();
     await expect(client.getByRole("button", { name: "Send answers" })).toHaveCount(0);
-
-    const forms: APIResponse = await client.request.get(`${API}/forms/mine/${projectId}`);
-    const [form]: { id: string }[] = await forms.json();
-    const again: APIResponse = await client.request.post(`${API}/forms/${form.id}/submit`, {
-      data: { answers: { f1: "Someone else" } },
-      headers: { "x-csrf-token": await getCsrfTokenFromContext(client.context()) },
-    });
-    expect(again.status()).toBe(409);
   });
 
   test("the team sees the answers", async () => {
@@ -77,6 +69,58 @@ test.describe.serial("Project forms", () => {
     await owner.getByText("Kickoff questionnaire").click();
     await expect(owner.getByText("Mojoh")).toBeVisible();
     await expect(owner.getByText("Large", { exact: true })).toBeVisible();
+  });
+
+  test("the client changes an answer later, and the team is told", async () => {
+    const { owner, client, projectId } = portal;
+    await client.goto(`${WEB}/portal/projects/${projectId}`);
+    await client.getByRole("button", { name: /Kickoff questionnaire/ }).click();
+    await client.getByRole("button", { name: "Edit answers" }).click();
+    await expect(client.getByLabel("Company name")).toHaveValue("Mojoh");
+    await client.getByLabel("Company name").fill("Mojoh Coffee Co");
+    await client.getByRole("button", { name: "Save changes" }).click();
+    await expect(client.getByText("Thanks, your answers were sent")).toBeVisible();
+    await expect(client.getByText("Mojoh Coffee Co")).toBeVisible();
+
+    await expect
+      .poll(async () => {
+        const res: APIResponse = await owner.request.get(`${API}/notifications?limit=20`);
+        const body: { data: { title: string }[] } = await res.json();
+        return body.data.some((n) => n.title.endsWith('updated their answers to "Kickoff questionnaire"'));
+      }, { timeout: 10000 })
+      .toBe(true);
+
+    await owner.goto(`${WEB}/dashboard/projects/${projectId}?tab=forms`);
+    await expect(owner.getByText(/^Answered .* · updated /)).toBeVisible({ timeout: 15000 });
+    await owner.getByText("Kickoff questionnaire").click();
+    await expect(owner.getByText("Mojoh Coffee Co")).toBeVisible();
+
+    await owner.getByRole("button", { name: "Show earlier answers" }).click();
+    const change = owner.locator("div").filter({ has: owner.getByText("Before", { exact: true }) }).last();
+    await expect(change.getByText("Mojoh", { exact: true })).toBeVisible();
+    await expect(change.getByText("Mojoh Coffee Co")).toBeVisible();
+  });
+
+  test("answering and changing answers both show on the project timeline", async () => {
+    const { owner, projectId } = portal;
+    await owner.goto(`${WEB}/dashboard/projects/${projectId}?tab=updates`);
+    const entries = owner.getByTestId("activity-entry");
+    await expect(entries.filter({ hasText: "answered Kickoff questionnaire" })).toBeVisible({ timeout: 15000 });
+    await expect(
+      entries.filter({ hasText: "changed their answers to Kickoff questionnaire" }).filter({ hasText: "Company name" }),
+    ).toBeVisible();
+  });
+
+  test("only the team can see earlier answers", async () => {
+    const { owner, ownerHeaders, client, projectId } = portal;
+    const list: APIResponse = await owner.request.get(`${API}/forms/project/${projectId}`, { headers: ownerHeaders });
+    const forms: { id: string; title: string }[] = await list.json();
+    const kickoff: { id: string } | undefined = forms.find((f) => f.title === "Kickoff questionnaire");
+    const asClient: APIResponse = await client.request.get(`${API}/forms/${kickoff?.id}/revisions`);
+    expect(asClient.status()).toBe(403);
+    const asOwner: APIResponse = await owner.request.get(`${API}/forms/${kickoff?.id}/revisions`, { headers: ownerHeaders });
+    const body: { revisions: { answers: Record<string, string> }[] } = await asOwner.json();
+    expect(body.revisions.map((r) => r.answers.f1)).toEqual(["Mojoh", "Mojoh Coffee Co"]);
   });
 
   test("long answers fit: 15 paragraphs of 10,000 characters", async () => {
@@ -104,5 +148,54 @@ test.describe.serial("Project forms", () => {
       headers: { "x-csrf-token": await getCsrfTokenFromContext(client.context()) },
     });
     expect(sent.status()).toBe(200);
+  });
+
+  test("the client answers a file question by uploading, and the team downloads it", async () => {
+    const { owner, ownerHeaders, client, projectId } = portal;
+    const created: APIResponse = await owner.request.post(`${API}/forms`, {
+      headers: ownerHeaders,
+      data: { projectId, title: "Logo handover", fields: [{ label: "Current logo", type: "file", required: true }] },
+    });
+    expect(created.status()).toBe(201);
+
+    await client.goto(`${WEB}/portal/projects/${projectId}`);
+    const card = client.getByRole("region", { name: "Logo handover" });
+    await expect(card.getByText("Waiting on you")).toBeVisible({ timeout: 15000 });
+    await card.getByLabel("Current logo").setInputFiles({
+      name: "logo.png",
+      mimeType: "image/png",
+      buffer: Buffer.from("not really a png"),
+    });
+    await expect(card.getByText("logo.png")).toBeVisible();
+    await card.getByRole("button", { name: "Send answers" }).click();
+    await expect(client.getByText("Thanks, your answers were sent")).toBeVisible();
+
+    await owner.goto(`${WEB}/dashboard/projects/${projectId}?tab=forms`);
+    await owner.getByText("Logo handover").click();
+    const download = owner.waitForEvent("download");
+    await owner.getByRole("button", { name: "logo.png" }).click();
+    expect((await download).suggestedFilename()).toBe("logo.png");
+  });
+
+  test("a file answer must be one the client uploaded to the project", async () => {
+    const { owner, ownerHeaders, client, projectId } = portal;
+    const created: APIResponse = await owner.request.post(`${API}/forms`, {
+      headers: ownerHeaders,
+      data: { projectId, title: "Contract scan", fields: [{ label: "Signed contract", type: "file", required: true }] },
+    });
+    const form: { id: string } = await created.json();
+    const sent: APIResponse = await client.request.post(`${API}/forms/${form.id}/submit`, {
+      data: { answers: { f1: "made-up-file-id" } },
+      headers: { "x-csrf-token": await getCsrfTokenFromContext(client.context()) },
+    });
+    expect(sent.status()).toBe(400);
+  });
+
+  test("forms sit on the client's project page, with no Forms tab", async () => {
+    const { client, projectId } = portal;
+    await client.goto(`${WEB}/portal/projects/${projectId}`);
+    await expect(client.getByRole("button", { name: "Updates", exact: true })).toBeVisible({ timeout: 15000 });
+    await expect(client.getByRole("button", { name: "Forms", exact: true })).toHaveCount(0);
+    await expect(client.getByRole("button", { name: /Kickoff questionnaire/ })).toBeVisible();
   });
 });

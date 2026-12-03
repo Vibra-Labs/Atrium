@@ -11,17 +11,16 @@ import { useToast } from "@/components/toast";
 import { Pagination } from "@/components/pagination";
 import {
   Trash2,
-  MessageSquare,
   Paperclip,
   FileText,
   Download,
-  FileCheck,
-  Vote,
   Lock,
   Pencil,
   Sparkles,
   MoreHorizontal,
 } from "lucide-react";
+import { ActivityIcon } from "@/components/activity-icon";
+import { activityActionColors, activityActionLabel } from "@/lib/activity";
 import { linkify } from "@/lib/linkify";
 import { Embeds, type PreviewPrefs } from "@/lib/embeds";
 import { track } from "@/lib/track";
@@ -61,38 +60,6 @@ interface TimelineEntry {
 interface PaginatedResponse<T> {
   data: T[];
   meta: { total: number; page: number; limit: number; totalPages: number };
-}
-
-const actionLabels: Record<string, string> = {
-  accepted: "accepted",
-  declined: "declined",
-  acknowledged: "acknowledged",
-  signed: "signed",
-  voted: "voted on",
-  closed: "closed voting on",
-  version_uploaded: "uploaded a new version of",
-};
-
-const actionColors: Record<string, { bg: string; text: string }> = {
-  accepted: { bg: "#dcfce7", text: "#15803d" },
-  declined: { bg: "#fee2e2", text: "#b91c1c" },
-  acknowledged: { bg: "#dbeafe", text: "#1d4ed8" },
-  signed: { bg: "#ccfbf1", text: "#0f766e" },
-  voted: { bg: "#fef3c7", text: "#92400e" },
-  closed: { bg: "#f3f4f6", text: "#374151" },
-};
-
-function ActivityIcon({ type }: { type?: string }) {
-  switch (type) {
-    case "document_response":
-      return <FileCheck size={14} className="text-blue-500" />;
-    case "decision_vote":
-      return <Vote size={14} className="text-amber-500" />;
-    case "decision_closed":
-      return <Lock size={14} className="text-gray-500" />;
-    default:
-      return <MessageSquare size={14} className="text-[var(--muted-foreground)]" />;
-  }
 }
 
 export function UpdatesSection({
@@ -390,9 +357,9 @@ export function UpdatesSection({
       <div className="divide-y divide-[var(--border)]">
         {timeline.map((entry) => {
           if (entry.kind === "activity") {
-            const colors = actionColors[entry.action || ""] || actionColors.closed;
+            const colors = activityActionColors(entry.action);
             const actorName = entry.actor?.name || "Someone";
-            const label = actionLabels[entry.action || ""] || entry.action;
+            const label = activityActionLabel(entry.action);
 
             return (
               <div

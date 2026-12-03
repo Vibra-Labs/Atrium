@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Post, UseGuards } from "@nestjs/common";
 import type { ProjectForm } from "@atrium/database";
 import { AuthGuard, RolesGuard, Roles, CurrentUser, CurrentOrg, CurrentMember } from "../common";
-import { FormsService } from "./forms.service";
+import { FormsService, type FormRevisions } from "./forms.service";
 import { CreateFormDto, SubmitFormDto } from "./forms.dto";
 
 @Controller("forms")
@@ -17,6 +17,13 @@ export class FormsController {
     @CurrentUser("id") userId: string,
   ): Promise<ProjectForm> {
     return this.forms.create(dto, orgId, userId);
+  }
+
+  /** Every set of answers the form was given. Team only: clients see just their latest answers. */
+  @Get(":id/revisions")
+  @Roles("owner", "admin")
+  revisions(@Param("id") id: string, @CurrentOrg("id") orgId: string): Promise<FormRevisions> {
+    return this.forms.revisions(id, orgId);
   }
 
   @Get("project/:projectId")

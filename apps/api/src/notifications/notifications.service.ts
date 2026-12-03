@@ -31,8 +31,8 @@ import { formatMoney } from "@atrium/shared";
  * `(dashboard)/dashboard/projects/[id]/page.tsx`; an id that no longer exists
  * there is ignored by the page and the visitor lands on Updates.
  */
-type PortalTab = "updates" | "tasks" | "files" | "invoices" | "forms";
-type DashboardTab = PortalTab | "time" | "notes";
+type PortalTab = "updates" | "tasks" | "files" | "invoices";
+type DashboardTab = PortalTab | "time" | "notes" | "forms";
 
 const TASK_STATUS_LABELS: Record<string, string> = {
   open: "Open",
@@ -150,7 +150,8 @@ export class NotificationsService {
     const clients: Array<{ id: string; name: string; email: string }> = await this.getProjectClients(form.projectId);
     if (clients.length === 0) return;
 
-    const link: string = this.portalProjectPath(form.projectId, "forms");
+    // Waiting forms show at the top of the client's project page, so no tab is needed.
+    const link: string = this.portalProjectPath(form.projectId);
     const subject: string = `Please fill in: ${form.title}`;
     this.createInAppAndPush(
       clients.map((c: { id: string }) => c.id),
@@ -182,8 +183,10 @@ export class NotificationsService {
   }
 
   /** A client sent back a project form. In-app and push to the workspace's owners/admins. */
-  notifyFormSubmitted(projectId: string, orgId: string, formTitle: string, clientName: string): void {
-    const title: string = `${clientName} answered "${formTitle}"`;
+  notifyFormSubmitted(projectId: string, orgId: string, formTitle: string, clientName: string, edited: boolean): void {
+    const title: string = edited
+      ? `${clientName} updated their answers to "${formTitle}"`
+      : `${clientName} answered "${formTitle}"`;
     const path: string = this.dashboardProjectPath(projectId, "forms");
     this.integrations.dispatch({
       event: "form.submitted",
@@ -192,7 +195,7 @@ export class NotificationsService {
       actorName: clientName,
       title,
       detail: formTitle,
-      data: { title: formTitle },
+      data: { title: formTitle, edited },
       path,
     });
     this.getOrgAdmins(orgId)

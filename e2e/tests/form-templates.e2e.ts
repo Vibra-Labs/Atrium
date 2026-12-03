@@ -23,9 +23,17 @@ test.describe.serial("Form templates", () => {
     await portal?.close();
   });
 
+  test("templates live in Settings, not the sidebar", async () => {
+    const { owner } = portal;
+    await owner.goto(`${WEB}/dashboard/settings/workspace`);
+    await expect(owner.getByRole("link", { name: "Forms", exact: true })).toHaveCount(0);
+    await owner.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Form templates" }).click();
+    await expect(owner.getByRole("heading", { name: "Form templates" })).toBeVisible({ timeout: 15000 });
+  });
+
   test("the team builds a template for the workspace", async () => {
     const { owner } = portal;
-    await owner.goto(`${WEB}/dashboard/forms`);
+    await owner.goto(`${WEB}/dashboard/settings/forms`);
     await expect(owner.getByRole("heading", { name: "Form templates" })).toBeVisible({ timeout: 15000 });
 
     await owner.getByRole("button", { name: "New template" }).click();
@@ -57,7 +65,7 @@ test.describe.serial("Form templates", () => {
     await owner.getByRole("button", { name: "Create form" }).click();
     await expect(owner.getByText("Form sent to the client")).toBeVisible();
 
-    await client.goto(`${WEB}/portal/projects/${projectId}?tab=forms`);
+    await client.goto(`${WEB}/portal/projects/${projectId}`);
     await expect(client.getByRole("heading", { name: "Brand intake" })).toBeVisible({ timeout: 15000 });
     await expect(client.getByLabel("Launch date")).toBeVisible();
     await expect(client.getByText("Old logo files")).toHaveCount(0);
@@ -65,7 +73,7 @@ test.describe.serial("Form templates", () => {
 
   test("editing the template doesn't change a form already sent", async () => {
     const { owner, ownerHeaders, projectId } = portal;
-    await owner.goto(`${WEB}/dashboard/forms`);
+    await owner.goto(`${WEB}/dashboard/settings/forms`);
     await owner.getByLabel("Edit Brand intake").click();
     await owner.getByLabel("Form title").fill("Brand intake v2");
     await owner.getByRole("button", { name: "Save template" }).click();
@@ -84,7 +92,7 @@ test.describe.serial("Form templates", () => {
     await owner.getByRole("button", { name: "Save as template" }).click();
     await expect(owner.getByText("Saved as a template")).toBeVisible();
 
-    await owner.goto(`${WEB}/dashboard/forms`);
+    await owner.goto(`${WEB}/dashboard/settings/forms`);
     await expect(owner.getByText("Brand intake", { exact: true })).toBeVisible({ timeout: 15000 });
     await expect(owner.getByText("Brand intake v2")).toBeVisible();
   });

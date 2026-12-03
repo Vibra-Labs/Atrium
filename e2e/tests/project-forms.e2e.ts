@@ -198,4 +198,25 @@ test.describe.serial("Project forms", () => {
     await expect(client.getByRole("button", { name: "Forms", exact: true })).toHaveCount(0);
     await expect(client.getByRole("button", { name: /Kickoff questionnaire/ })).toBeVisible();
   });
+
+  test("an archived project's forms can't be answered", async () => {
+    const { owner, ownerHeaders, client, projectId } = portal;
+    const created: APIResponse = await owner.request.post(`${API}/forms`, {
+      headers: ownerHeaders,
+      data: { projectId, title: "Wrap-up survey", fields: [{ label: "How did it go?", type: "text", required: true }] },
+    });
+    const form: { id: string } = await created.json();
+    const archived: APIResponse = await owner.request.post(`${API}/projects/${projectId}/archive`, { headers: ownerHeaders });
+    expect(archived.ok()).toBe(true);
+    try {
+      const sent: APIResponse = await client.request.post(`${API}/forms/${form.id}/submit`, {
+        data: { answers: { f1: "Great" } },
+        headers: { "x-csrf-token": await getCsrfTokenFromContext(client.context()) },
+      });
+      expect(sent.status()).toBe(400);
+      expect((await sent.json()).message).toBe("This project is archived");
+    } finally {
+      await owner.request.post(`${API}/projects/${projectId}/unarchive`, { headers: ownerHeaders });
+    }
+  });
 });

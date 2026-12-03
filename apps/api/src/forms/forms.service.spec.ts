@@ -198,6 +198,18 @@ describe("FormsService", () => {
     );
   });
 
+  it("won't take first answers on an archived project either", async () => {
+    const { service, prisma, notifications } = build({
+      assignment: { id: "pc-1" },
+      project: { id: "proj-1", archivedAt: new Date() },
+    });
+    await expect(service.submit("form-1", { f1: "Mojoh" }, "client-1", "member", "org-1")).rejects.toThrow(
+      "This project is archived",
+    );
+    expect(prisma.projectForm.updateMany).not.toHaveBeenCalled();
+    expect(notifications.notifyFormSubmitted).not.toHaveBeenCalled();
+  });
+
   it("won't change answers on an archived project", async () => {
     const answered = { ...FORM, submittedAt: new Date("2026-12-01"), answers: { f1: "Mojoh" } };
     const { service, prisma } = build({

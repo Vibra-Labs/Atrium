@@ -139,12 +139,13 @@ export class FormsService {
     const previous: Record<string, string> = (form.answers ?? {}) as Record<string, string>;
     await this.assertOwnUploads(fields, cleaned, previous, form.projectId, userId, orgId);
 
+    // An archived project's answers are a closed record: no first answers, no edits.
+    await this.assertNotArchived(form.projectId, orgId);
     const edited: boolean = form.submittedAt !== null;
     if (edited) {
       const changed: string[] = changedQuestions(fields, previous, cleaned);
       // Saving without changing anything would only add noise to the history and the timeline.
       if (changed.length === 0) return { submitted: true };
-      await this.assertNotArchived(form.projectId, orgId);
       await this.prisma.$transaction(async (tx: Prisma.TransactionClient): Promise<void> => {
         const kept: number = await tx.formAnswerRevision.count({ where: { formId } });
         if (kept === 0) {
@@ -288,7 +289,6 @@ export class FormsService {
     };
   }
 
-  /** Answers on an archived project are a closed record. */
   private async assertNotArchived(projectId: string, orgId: string): Promise<void> {
     const project: { archivedAt: Date | null } | null = await this.prisma.project.findFirst({
       where: { id: projectId, organizationId: orgId },

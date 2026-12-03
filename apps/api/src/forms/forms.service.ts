@@ -3,6 +3,7 @@ import type { Prisma, ProjectForm } from "@atrium/database";
 import { PrismaService } from "../prisma/prisma.service";
 import { NotificationsService } from "../notifications/notifications.service";
 import { ActivityService } from "../activity/activity.service";
+import { FilesService } from "../files/files.service";
 import { assertProjectAccess } from "../common/helpers/assert-project-access";
 import { changedQuestions, fileAnswerIds, formTitle, normalizeFields, validateAnswers, type FormField } from "./form-answers";
 import type { CreateFormDto } from "./forms.dto";
@@ -31,9 +32,16 @@ export interface FormRevision {
 export interface FormRevisions {
   revisions: FormRevision[];
   files: AnswerFile[];
+  /** True when older versions were left out: the first revision is then only there to compare against. */
+  truncated: boolean;
 }
 
-/** How many versions the history shows: the newest ones. */
+/** What a save did: `changed` names the edited questions, or is null for the first answers. */
+interface SavedAnswers {
+  changed: string[] | null;
+}
+
+/** How many edits the history shows: the newest ones. */
 const MAX_REVISIONS: number = 100;
 /** The timeline names changed questions; past this it's cut short. */
 const MAX_DETAIL_LENGTH: number = 300;
@@ -50,6 +58,7 @@ export class FormsService {
     private prisma: PrismaService,
     private notifications: NotificationsService,
     private activity: ActivityService,
+    private files: FilesService,
   ) {}
 
   async create(dto: CreateFormDto, orgId: string, userId: string): Promise<ProjectForm> {
@@ -136,17 +145,35 @@ export class FormsService {
 
     const fields: FormField[] = form.fields as unknown as FormField[];
     const cleaned: Record<string, string> = validateAnswers(fields, answers);
-    const previous: Record<string, string> = (form.answers ?? {}) as Record<string, string>;
-    await this.assertOwnUploads(fields, cleaned, previous, form.projectId, userId, orgId);
-
     // An archived project's answers are a closed record: no first answers, no edits.
     await this.assertNotArchived(form.projectId, orgId);
-    const edited: boolean = form.submittedAt !== null;
-    if (edited) {
-      const changed: string[] = changedQuestions(fields, previous, cleaned);
-      // Saving without changing anything would only add noise to the history and the timeline.
-      if (changed.length === 0) return { submitted: true };
-      await this.prisma.$transaction(async (tx: Prisma.TransactionClient): Promise<void> => {
+
+    const saved: SavedAnswers | null = await this.prisma.$transaction(
+      async (tx: Prisma.TransactionClient): Promise<SavedAnswers | null> => {
+        // Lock the form so answers sent at the same moment (a double click, two clients, a stale
+        // tab) are saved one after the other, each compared against what the last one left.
+        const locked: { id: string }[] = await tx.$queryRaw<{ id: string }[]>`
+          SELECT "id" FROM "project_form" WHERE "id" = ${formId} AND "organizationId" = ${orgId} FOR UPDATE`;
+        if (locked.length === 0) throw new NotFoundException("This form was deleted");
+        const current: { answers: Prisma.JsonValue; submittedAt: Date | null; submittedById: string | null } | null =
+          await tx.projectForm.findFirst({
+            where: { id: formId, organizationId: orgId },
+            select: { answers: true, submittedAt: true, submittedById: true },
+          });
+        if (!current) throw new NotFoundException("This form was deleted");
+        const before: Record<string, string> = (current.answers ?? {}) as Record<string, string>;
+        // Checked against the locked answers, so a file another client just dropped isn't "kept".
+        await this.assertFileAnswers(tx, fields, cleaned, before, form.projectId, userId, orgId);
+
+        if (!current.submittedAt) {
+          await this.saveAnswers(tx, formId, orgId, { answers: cleaned, submittedAt: new Date(), submittedById: userId });
+          await this.recordRevision(tx, formId, orgId, cleaned, userId);
+          return { changed: null };
+        }
+
+        const changed: string[] = changedQuestions(fields, before, cleaned);
+        // The same answers again would only add noise to the history and the timeline.
+        if (changed.length === 0) return null;
         const kept: number = await tx.formAnswerRevision.count({ where: { formId } });
         if (kept === 0) {
           // Answered before history was kept: record the original answers first, as they were sent.
@@ -154,41 +181,20 @@ export class FormsService {
             data: {
               formId,
               organizationId: orgId,
-              answers: previous,
-              savedById: form.submittedById ?? userId,
-              createdAt: form.submittedAt ?? undefined,
+              answers: before,
+              savedById: current.submittedById ?? userId,
+              createdAt: current.submittedAt,
             },
           });
         }
-        await this.saveAnswers(tx, formId, orgId, cleaned, userId);
+        await this.saveAnswers(tx, formId, orgId, { answers: cleaned, submittedById: userId });
         await this.recordRevision(tx, formId, orgId, cleaned, userId);
-      });
-      this.logActivity(form, userId, changed);
-    } else {
-      const claimed: boolean = await this.prisma.$transaction(async (tx: Prisma.TransactionClient): Promise<boolean> => {
-        // Claim on submittedAt so only the first send tells the team "answered".
-        const { count }: { count: number } = await tx.projectForm.updateMany({
-          where: { id: formId, organizationId: orgId, submittedAt: null },
-          data: { answers: cleaned, submittedAt: new Date(), submittedById: userId },
-        });
-        if (count === 0) {
-          // Sent twice at once (a double click or a second tab). The team was already told.
-          const stored: { answers: Prisma.JsonValue } | null = await tx.projectForm.findFirst({
-            where: { id: formId, organizationId: orgId },
-            select: { answers: true },
-          });
-          if (!stored) throw new NotFoundException("This form was deleted");
-          const storedAnswers: Record<string, string> = (stored.answers ?? {}) as Record<string, string>;
-          // The same answers again would add a version that looks like an edit.
-          if (changedQuestions(fields, storedAnswers, cleaned).length === 0) return false;
-          await this.saveAnswers(tx, formId, orgId, cleaned, userId);
-        }
-        await this.recordRevision(tx, formId, orgId, cleaned, userId);
-        return count > 0;
-      });
-      if (!claimed) return { submitted: true };
-      this.logActivity(form, userId, null);
-    }
+        return { changed };
+      },
+    );
+    if (!saved) return { submitted: true };
+    const edited: boolean = saved.changed !== null;
+    this.logActivity(form, userId, saved.changed);
 
     // The answers are saved; a failed name lookup mustn't make the client think they weren't.
     const clientName: string = await this.prisma.user
@@ -202,17 +208,16 @@ export class FormsService {
     return { submitted: true };
   }
 
-  /** Replaces a form's answers. The form may have been deleted since the client opened it. */
+  /** Writes the answers. The form is locked, so it can only be missing if it was deleted. */
   private async saveAnswers(
     tx: Prisma.TransactionClient,
     formId: string,
     orgId: string,
-    answers: Record<string, string>,
-    userId: string,
+    data: { answers: Record<string, string>; submittedById: string; submittedAt?: Date },
   ): Promise<void> {
     const { count }: { count: number } = await tx.projectForm.updateMany({
       where: { id: formId, organizationId: orgId },
-      data: { answers, submittedById: userId },
+      data,
     });
     if (count === 0) throw new NotFoundException("This form was deleted");
   }
@@ -256,15 +261,17 @@ export class FormsService {
       await this.prisma.formAnswerRevision.findMany({
         where: { formId, organizationId: orgId },
         orderBy: { createdAt: "desc" },
-        take: MAX_REVISIONS,
+        // One more than shown, so the oldest edit shown still has the answers before it.
+        take: MAX_REVISIONS + 1,
         select: { id: true, answers: true, savedById: true, createdAt: true },
       });
     rows.reverse();
 
     const fields: FormField[] = form.fields as unknown as FormField[];
-    const userIds: string[] = [...new Set(rows.map((r) => r.savedById))];
+    type RevisionRow = (typeof rows)[number];
+    const userIds: string[] = [...new Set(rows.map((r: RevisionRow) => r.savedById))];
     const fileIds: string[] = [
-      ...new Set(rows.flatMap((r) => fileAnswerIds(fields, r.answers as unknown as Record<string, string>))),
+      ...new Set(rows.flatMap((r: RevisionRow) => fileAnswerIds(fields, r.answers as unknown as Record<string, string>))),
     ];
     const [users, files]: [{ id: string; name: string }[], AnswerFile[]] = await Promise.all([
       userIds.length === 0
@@ -277,15 +284,18 @@ export class FormsService {
             select: { id: true, filename: true },
           }),
     ]);
-    const byId: Map<string, { id: string; name: string }> = new Map(users.map((u) => [u.id, u]));
+    const byId: Map<string, { id: string; name: string }> = new Map(
+      users.map((u: { id: string; name: string }) => [u.id, u]),
+    );
     return {
-      revisions: rows.map((r) => ({
+      revisions: rows.map((r: RevisionRow) => ({
         id: r.id,
         answers: r.answers as unknown as Record<string, string>,
         savedAt: r.createdAt,
         savedBy: byId.get(r.savedById) ?? null,
       })),
       files,
+      truncated: rows.length > MAX_REVISIONS,
     };
   }
 
@@ -298,10 +308,11 @@ export class FormsService {
   }
 
   /**
-   * A new file answer must be a file this client uploaded to this project, not any id they know.
-   * Files already in the saved answers are kept, whichever client on the project uploaded them.
+   * File answers must point at files still on the project. A new one must be this client's own
+   * upload; one kept from the saved answers may be another client's on the same project.
    */
-  private async assertOwnUploads(
+  private async assertFileAnswers(
+    tx: Prisma.TransactionClient,
     fields: FormField[],
     answers: Record<string, string>,
     previous: Record<string, string>,
@@ -309,18 +320,55 @@ export class FormsService {
     userId: string,
     orgId: string,
   ): Promise<void> {
-    const kept: Set<string> = new Set(fileAnswerIds(fields, previous));
-    const ids: string[] = fileAnswerIds(fields, answers).filter((id: string) => !kept.has(id));
+    const ids: string[] = fileAnswerIds(fields, answers);
     if (ids.length === 0) return;
-    const found: { id: string }[] = await this.prisma.file.findMany({
-      where: { id: { in: ids }, projectId, organizationId: orgId, uploadedById: userId },
-      select: { id: true },
+    const kept: Set<string> = new Set(fileAnswerIds(fields, previous));
+    const found: { id: string; uploadedById: string }[] = await tx.file.findMany({
+      where: { id: { in: ids }, projectId, organizationId: orgId },
+      select: { id: true, uploadedById: true },
     });
-    const foundIds: Set<string> = new Set(found.map((f: { id: string }) => f.id));
-    const bad: FormField | undefined = fields.find(
-      (f: FormField) => f.type === "file" && ids.includes(answers[f.id]) && !foundIds.has(answers[f.id]),
+    const byId: Map<string, { id: string; uploadedById: string }> = new Map(
+      found.map((f: { id: string; uploadedById: string }) => [f.id, f]),
     );
-    if (bad) throw new BadRequestException(`"${bad.label}" must be a file you uploaded`);
+    for (const field of fields) {
+      const id: string | undefined = field.type === "file" ? answers[field.id] : undefined;
+      if (!id) continue;
+      const file: { id: string; uploadedById: string } | undefined = byId.get(id);
+      if (kept.has(id)) {
+        if (!file) throw new BadRequestException(`The file for "${field.label}" was removed. Upload it again`);
+      } else if (!file || file.uploadedById !== userId) {
+        throw new BadRequestException(`"${field.label}" must be a file you uploaded`);
+      }
+    }
+  }
+
+  /**
+   * Deletes a file a client uploaded for a form but didn't keep: replaced, removed, or the edit
+   * was cancelled. Only their own upload, and only while no answers (current or earlier) use it.
+   */
+  async discardUpload(fileId: string, userId: string, role: string, orgId: string): Promise<void> {
+    if (role !== "member") throw new ForbiddenException("Only clients can discard their form uploads");
+    const file: { id: string; projectId: string } | null = await this.prisma.file.findFirst({
+      where: { id: fileId, organizationId: orgId, uploadedById: userId },
+      select: { id: true, projectId: true },
+    });
+    if (!file) throw new NotFoundException("File not found");
+
+    const [forms, revisions]: [{ answers: Prisma.JsonValue }[], { answers: Prisma.JsonValue }[]] = await Promise.all([
+      this.prisma.projectForm.findMany({
+        where: { projectId: file.projectId, organizationId: orgId },
+        select: { answers: true },
+      }),
+      this.prisma.formAnswerRevision.findMany({
+        where: { organizationId: orgId, form: { projectId: file.projectId } },
+        select: { answers: true },
+      }),
+    ]);
+    const used: boolean = [...forms, ...revisions].some((row: { answers: Prisma.JsonValue }) =>
+      Object.values((row.answers ?? {}) as Record<string, string>).includes(fileId),
+    );
+    if (used) throw new BadRequestException("This file is an answer to a form");
+    await this.files.remove(fileId, orgId);
   }
 
   async remove(id: string, orgId: string): Promise<void> {

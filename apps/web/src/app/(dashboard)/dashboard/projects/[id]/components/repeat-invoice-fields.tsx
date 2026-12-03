@@ -17,7 +17,7 @@ const INPUT_CLASS: string =
   "w-full mt-1 px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)] text-sm";
 
 /** The Repeat options on the create-invoice form: how often, the next day, and automatic sending. */
-export function RepeatInvoiceFields({ value, onChange }: RepeatInvoiceFieldsProps) {
+export function RepeatInvoiceFields({ value, onChange }: RepeatInvoiceFieldsProps): React.ReactElement {
   return (
     <div>
       <label htmlFor="new-invoice-repeat" className="text-sm text-[var(--muted-foreground)]">

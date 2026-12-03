@@ -39,7 +39,7 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import { ActivityIcon } from "@/components/activity-icon";
-import { activityActionColors, activityActionLabel } from "@/lib/activity";
+import { activityActionBadge, activityActionColors, activityActionLabel, type ActionColors } from "@/lib/activity";
 import { deliverableStatus } from "@/lib/deliverable";
 import { linkify } from "@/lib/linkify";
 import { Embeds, type PreviewPrefs } from "@/lib/embeds";
@@ -932,8 +932,8 @@ export default function PortalProjectDetailPage() {
               {updates.map((entry) => {
                 if (entry.kind === "activity") {
                   const actorName = entry.actor?.name || "Someone";
-                  const colors = activityActionColors(entry.action);
-                  const label = activityActionLabel(entry.action);
+                  const colors: ActionColors = activityActionColors(entry.action);
+                  const label: string = activityActionLabel(entry.action);
 
                   return (
                     <div
@@ -963,7 +963,7 @@ export default function PortalProjectDetailPage() {
                               color: colors.text,
                             }}
                           >
-                            {entry.action}
+                            {activityActionBadge(entry.action)}
                           </span>
                           <span className="text-xs text-[var(--muted-foreground)]">
                             {formatRelativeTime(entry.createdAt)}

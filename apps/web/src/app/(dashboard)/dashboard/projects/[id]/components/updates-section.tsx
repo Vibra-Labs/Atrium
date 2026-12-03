@@ -20,7 +20,7 @@ import {
   MoreHorizontal,
 } from "lucide-react";
 import { ActivityIcon } from "@/components/activity-icon";
-import { activityActionColors, activityActionLabel } from "@/lib/activity";
+import { activityActionBadge, activityActionColors, activityActionLabel, type ActionColors } from "@/lib/activity";
 import { linkify } from "@/lib/linkify";
 import { Embeds, type PreviewPrefs } from "@/lib/embeds";
 import { track } from "@/lib/track";
@@ -357,9 +357,9 @@ export function UpdatesSection({
       <div className="divide-y divide-[var(--border)]">
         {timeline.map((entry) => {
           if (entry.kind === "activity") {
-            const colors = activityActionColors(entry.action);
+            const colors: ActionColors = activityActionColors(entry.action);
             const actorName = entry.actor?.name || "Someone";
-            const label = activityActionLabel(entry.action);
+            const label: string = activityActionLabel(entry.action);
 
             return (
               <div
@@ -389,7 +389,7 @@ export function UpdatesSection({
                       className="text-[10px] px-1.5 py-0.5 rounded-full font-medium"
                       style={{ backgroundColor: colors.bg, color: colors.text }}
                     >
-                      {entry.action}
+                      {activityActionBadge(entry.action)}
                     </span>
                     <span className="text-xs text-[var(--muted-foreground)]">
                       {formatRelativeTime(entry.createdAt)}

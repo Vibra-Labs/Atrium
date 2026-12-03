@@ -15,11 +15,17 @@ import {
 interface RevisionsResponse {
   revisions: FormRevision[];
   files: AnswerFile[];
+  /** Older versions were left out. */
+  truncated: boolean;
 }
 
 /** What the client changed after first answering, loaded when the team asks for it. */
 export function FormHistory({ formId, fields }: { formId: string; fields: FormField[] }): React.ReactElement {
-  const [history, setHistory] = useState<{ entries: RevisionEdit[]; files: AnswerFile[] } | null>(null);
+  const [history, setHistory] = useState<{
+    entries: RevisionEdit[];
+    files: AnswerFile[];
+    truncated: boolean;
+  } | null>(null);
   const [open, setOpen] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -32,7 +38,7 @@ export function FormHistory({ formId, fields }: { formId: string; fields: FormFi
     if (history) return;
     try {
       const res: RevisionsResponse = await apiFetch<RevisionsResponse>(`/forms/${formId}/revisions`);
-      setHistory({ entries: revisionChanges(fields, res.revisions), files: res.files });
+      setHistory({ entries: revisionChanges(fields, res.revisions), files: res.files, truncated: res.truncated });
     } catch (err) {
       console.error("Failed to load form history", err);
       setError(err instanceof Error ? err.message : "Couldn't load earlier answers");
@@ -48,6 +54,9 @@ export function FormHistory({ formId, fields }: { formId: string; fields: FormFi
         <div className="mt-2 space-y-3">
           {error && <p className="text-xs text-red-500">{error}</p>}
           {!error && !history && <div className="h-10 bg-[var(--muted)] rounded-lg animate-pulse" />}
+          {history?.truncated && (
+            <p className="text-xs text-[var(--muted-foreground)]">Showing the latest {history.entries.length} changes.</p>
+          )}
           {history?.entries.length === 0 && (
             <p className="text-xs text-[var(--muted-foreground)]">No earlier answers were kept for this form.</p>
           )}

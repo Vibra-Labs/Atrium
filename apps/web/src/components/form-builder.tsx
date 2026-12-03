@@ -57,6 +57,9 @@ export function FormBuilder({
     setSaving(true);
     try {
       await onSubmit(toPayload(title, description, questions));
+    } catch (err) {
+      // Callers show their own error; this keeps a missed one from going unnoticed.
+      console.error("Failed to save the form", err);
     } finally {
       setSaving(false);
     }

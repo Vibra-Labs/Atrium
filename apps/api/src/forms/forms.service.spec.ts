@@ -16,7 +16,8 @@ function build(
     project?: unknown;
     form?: unknown;
     assignment?: unknown;
-    claimCount?: number;
+    /** Rows the FOR UPDATE lock finds: none once the form is deleted. */
+    locked?: unknown[];
     deleteCount?: number;
     files?: unknown[];
     revisionCount?: number;
@@ -24,7 +25,16 @@ function build(
   } = {},
 ) {
   const prisma = {
-    file: { findMany: mock((_a: unknown) => Promise.resolve(opts.files ?? [])) },
+    file: {
+      findMany: mock((_a: unknown) => Promise.resolve(opts.files ?? [])),
+      findFirst: mock((args: { where: { id: string; uploadedById: string } }) =>
+        Promise.resolve(
+          ((opts.files ?? []) as { id: string; uploadedById: string }[]).find(
+            (f) => f.id === args.where.id && f.uploadedById === args.where.uploadedById,
+          ) ?? null,
+        ),
+      ),
+    },
     project: { findFirst: mock((_a: unknown) => Promise.resolve(opts.project === undefined ? { id: "proj-1" } : opts.project)) },
     projectClient: { findFirst: mock((_a: unknown) => Promise.resolve(opts.assignment ?? null)) },
     user: {
@@ -38,19 +48,21 @@ function build(
     },
     projectForm: {
       create: mock((args: { data: Record<string, unknown> }) => Promise.resolve({ id: "form-1", ...args.data })),
-      findMany: mock((_a: unknown) => Promise.resolve([FORM])),
+      findMany: mock((_a: unknown): Promise<unknown[]> => Promise.resolve([FORM])),
       findFirst: mock((_a: unknown) => Promise.resolve(opts.form === undefined ? FORM : opts.form)),
-      updateMany: mock((_a: unknown) => Promise.resolve({ count: opts.claimCount ?? 1 })),
+      updateMany: mock((_a: unknown) => Promise.resolve({ count: 1 })),
       deleteMany: mock((_a: unknown) => Promise.resolve({ count: opts.deleteCount ?? 1 })),
     },
   };
   const notifications = { notifyFormSubmitted: mock((..._a: unknown[]) => {}), notifyFormRequested: mock((_id: string) => {}) };
   const activity = { create: mock((_a: unknown) => Promise.resolve({})) };
+  const files = { remove: mock((_id: string, _org: string) => Promise.resolve()) };
   const withTx = Object.assign(prisma, {
     $transaction: mock(<T>(fn: (tx: unknown) => Promise<T>): Promise<T> => fn(prisma)),
+    $queryRaw: mock((..._a: unknown[]) => Promise.resolve(opts.locked ?? [{ id: "form-1" }])),
   });
-  const service: FormsService = new FormsService(withTx as never, notifications as never, activity as never);
-  return { service, prisma: withTx, notifications, activity };
+  const service: FormsService = new FormsService(withTx as never, notifications as never, activity as never, files as never);
+  return { service, prisma: withTx, notifications, activity, files };
 }
 
 const DTO: CreateFormDto = {
@@ -144,7 +156,7 @@ describe("FormsService", () => {
     const { service, prisma, notifications } = build({ assignment: { id: "pc-1" } });
     await service.submit("form-1", { f1: " Mojoh " }, "client-1", "member", "org-1");
     const [args] = prisma.projectForm.updateMany.mock.calls[0] as unknown as [{ where: unknown; data: Record<string, unknown> }];
-    expect(args.where).toEqual({ id: "form-1", organizationId: "org-1", submittedAt: null });
+    expect(args.where).toEqual({ id: "form-1", organizationId: "org-1" });
     expect(args.data.answers).toEqual({ f1: "Mojoh" });
     expect(args.data.submittedById).toBe("client-1");
     expect(args.data.submittedAt).toBeInstanceOf(Date);
@@ -165,12 +177,19 @@ describe("FormsService", () => {
   });
 
   it("says a form was deleted, not answered, when it goes while the client is sending", async () => {
-    // Found when the client opens it, gone by the time the lost claim is checked.
-    const { service, prisma } = build({ form: null, assignment: { id: "pc-1" }, claimCount: 0 });
-    prisma.projectForm.findFirst.mockResolvedValueOnce(FORM);
+    // Found when the client opens it, gone by the time it's locked to save.
+    const { service, prisma } = build({ assignment: { id: "pc-1" }, locked: [] });
     await expect(service.submit("form-1", { f1: "Mojoh" }, "client-1", "member", "org-1")).rejects.toThrow(
       "This form was deleted",
     );
+    expect(prisma.projectForm.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("locks the form while saving, so answers sent at the same moment are saved one at a time", async () => {
+    const { service, prisma } = build({ assignment: { id: "pc-1" } });
+    await service.submit("form-1", { f1: "Mojoh" }, "client-1", "member", "org-1");
+    const [strings] = prisma.$queryRaw.mock.calls[0] as unknown as [TemplateStringsArray];
+    expect(strings.join("?")).toContain("FOR UPDATE");
   });
 
   it("still counts the answers when the client's name can't be looked up", async () => {
@@ -224,28 +243,43 @@ describe("FormsService", () => {
   });
 
   it("saves nothing more when a double click sends the same answers twice", async () => {
-    const { service, prisma } = build({ assignment: { id: "pc-1" } });
-    prisma.projectForm.updateMany.mockResolvedValueOnce({ count: 0 });
-    // The first send already stored these answers.
+    // Unanswered when the client opened it; by the time the lock is held, the first click saved these.
+    const { service, prisma, notifications } = build({ assignment: { id: "pc-1" } });
     prisma.projectForm.findFirst
       .mockResolvedValueOnce(FORM)
-      .mockResolvedValueOnce({ answers: { f1: "Mojoh" } });
+      .mockResolvedValueOnce({ answers: { f1: "Mojoh" }, submittedAt: new Date(), submittedById: "client-1" });
     await service.submit("form-1", { f1: "Mojoh" }, "client-1", "member", "org-1");
-    expect(prisma.projectForm.updateMany).toHaveBeenCalledTimes(1);
+    expect(prisma.projectForm.updateMany).not.toHaveBeenCalled();
     expect(prisma.formAnswerRevision.create).not.toHaveBeenCalled();
+    expect(notifications.notifyFormSubmitted).not.toHaveBeenCalled();
   });
 
-  it("keeps the later answers when two sends race, telling the team only once", async () => {
-    // The first send claimed it a moment ago (a double click): this one just saves over it.
-    const { service, prisma, notifications } = build({ assignment: { id: "pc-1" } });
-    prisma.projectForm.updateMany.mockResolvedValueOnce({ count: 0 });
+  it("treats different answers from a second client, or a stale tab, as an edit the team is told about", async () => {
+    // Unanswered when this client opened it; another client answered first.
+    const { service, prisma, notifications, activity } = build({ assignment: { id: "pc-1" } });
     prisma.projectForm.findFirst
       .mockResolvedValueOnce(FORM)
-      .mockResolvedValueOnce({ answers: { f1: "From the other tab" } });
-    await service.submit("form-1", { f1: "Mojoh" }, "client-1", "member", "org-1");
-    expect(prisma.projectForm.updateMany).toHaveBeenCalledTimes(2);
+      .mockResolvedValueOnce({ answers: { f1: "Acme" }, submittedAt: new Date(), submittedById: "client-1" });
+    await service.submit("form-1", { f1: "Globex" }, "client-2", "member", "org-1");
+    const [args] = prisma.projectForm.updateMany.mock.calls[0] as unknown as [{ data: Record<string, unknown> }];
+    expect(args.data).toEqual({ answers: { f1: "Globex" }, submittedById: "client-2" });
     expect(prisma.formAnswerRevision.create).toHaveBeenCalledTimes(1);
-    expect(notifications.notifyFormSubmitted).not.toHaveBeenCalled();
+    expect(activity.create).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "form_edited", action: "changed_answers", detail: "Company name" }),
+    );
+    expect(notifications.notifyFormSubmitted).toHaveBeenCalledWith("proj-1", "org-1", "Kickoff questionnaire", "Greg Stenson", true);
+  });
+
+  it("names what changed against the answers saved when the lock is held, not when the form was opened", async () => {
+    const opened = { ...FORM, submittedAt: new Date("2026-12-01"), answers: { f1: "Mojoh" } };
+    const { service, prisma, activity } = build({ assignment: { id: "pc-1" } });
+    prisma.projectForm.findFirst
+      .mockResolvedValueOnce(opened)
+      .mockResolvedValueOnce({ answers: { f1: "Mojoh Co" }, submittedAt: new Date("2026-12-01"), submittedById: "c" });
+    // Another edit already saved "Mojoh Co"; sending "Mojoh Co" again changes nothing.
+    await service.submit("form-1", { f1: "Mojoh Co" }, "client-1", "member", "org-1");
+    expect(prisma.projectForm.updateMany).not.toHaveBeenCalled();
+    expect(activity.create).not.toHaveBeenCalled();
   });
 
   it("refuses answers that don't fit the form", async () => {
@@ -261,22 +295,59 @@ describe("FormsService", () => {
   it("only takes files the client uploaded to this project as file answers", async () => {
     const form = { ...FORM, fields: [{ id: "f1", label: "Logo", type: "file", required: true }] };
     const { service, prisma } = build({ form, assignment: { id: "pc-1" }, files: [] });
-    await expect(service.submit("form-1", { f1: "someone-elses-file" }, "client-1", "member", "org-1")).rejects.toThrow(
+    await expect(service.submit("form-1", { f1: "made-up-file" }, "client-1", "member", "org-1")).rejects.toThrow(
       '"Logo" must be a file you uploaded',
     );
     const [args] = prisma.file.findMany.mock.calls[0] as unknown as [{ where: unknown }];
-    expect(args.where).toEqual({
-      id: { in: ["someone-elses-file"] },
-      projectId: "proj-1",
-      organizationId: "org-1",
-      uploadedById: "client-1",
+    expect(args.where).toEqual({ id: { in: ["made-up-file"] }, projectId: "proj-1", organizationId: "org-1" });
+    expect(prisma.projectForm.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("won't take another person's upload as a new file answer", async () => {
+    const form = { ...FORM, fields: [{ id: "f1", label: "Logo", type: "file", required: true }] };
+    const { service } = build({ form, assignment: { id: "pc-1" }, files: [{ id: "file-1", uploadedById: "someone-else" }] });
+    await expect(service.submit("form-1", { f1: "file-1" }, "client-1", "member", "org-1")).rejects.toThrow(
+      '"Logo" must be a file you uploaded',
+    );
+  });
+
+  it("checks kept files against the answers saved when the lock is held, not when the form was opened", async () => {
+    // Opened with another client's file in the answers; that client dropped it before this save.
+    const fields = [{ id: "f1", label: "Logo", type: "file", required: true }];
+    const opened = { ...FORM, fields, submittedAt: new Date("2026-12-01"), answers: { f1: "their-file" } };
+    const { service, prisma } = build({
+      assignment: { id: "pc-1" },
+      files: [{ id: "their-file", uploadedById: "client-1" }],
     });
+    prisma.projectForm.findFirst
+      .mockResolvedValueOnce(opened)
+      .mockResolvedValueOnce({ answers: { f1: "new-file" }, submittedAt: new Date("2026-12-01"), submittedById: "client-1" });
+    await expect(service.submit("form-1", { f1: "their-file" }, "client-2", "member", "org-1")).rejects.toThrow(
+      '"Logo" must be a file you uploaded',
+    );
+    expect(prisma.projectForm.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("asks for a new upload when a file kept from the saved answers was deleted", async () => {
+    const form = {
+      ...FORM,
+      fields: [
+        { id: "f1", label: "Company name", type: "text", required: true },
+        { id: "f2", label: "Logo", type: "file", required: true },
+      ],
+      submittedAt: new Date("2026-12-01"),
+      answers: { f1: "Mojoh", f2: "deleted-file" },
+    };
+    const { service, prisma } = build({ form, assignment: { id: "pc-1" }, files: [] });
+    await expect(
+      service.submit("form-1", { f1: "Mojoh Co", f2: "deleted-file" }, "client-1", "member", "org-1"),
+    ).rejects.toThrow('The file for "Logo" was removed. Upload it again');
     expect(prisma.projectForm.updateMany).not.toHaveBeenCalled();
   });
 
   it("accepts a file the client uploaded to this project", async () => {
     const form = { ...FORM, fields: [{ id: "f1", label: "Logo", type: "file", required: true }] };
-    const { service } = build({ form, assignment: { id: "pc-1" }, files: [{ id: "file-1" }] });
+    const { service } = build({ form, assignment: { id: "pc-1" }, files: [{ id: "file-1", uploadedById: "client-1" }] });
     await expect(service.submit("form-1", { f1: "file-1" }, "client-1", "member", "org-1")).resolves.toEqual({
       submitted: true,
     });
@@ -289,11 +360,14 @@ describe("FormsService", () => {
       submittedAt: new Date("2026-12-01"),
       answers: { f1: "file-from-first-client" },
     };
-    const { service, prisma } = build({ form, assignment: { id: "pc-1" }, files: [] });
+    const { service } = build({
+      form,
+      assignment: { id: "pc-1" },
+      files: [{ id: "file-from-first-client", uploadedById: "client-1" }],
+    });
     await expect(
       service.submit("form-1", { f1: "file-from-first-client" }, "client-2", "member", "org-1"),
     ).resolves.toEqual({ submitted: true });
-    expect(prisma.file.findMany).not.toHaveBeenCalled();
   });
 
   it("names the files behind file answers, so they can be downloaded", async () => {
@@ -391,6 +465,7 @@ describe("FormsService", () => {
     await expect(service.revisions("form-1", "org-1")).resolves.toEqual({
       revisions: [{ id: "rev-1", answers: { f1: "file-1" }, savedAt, savedBy: { id: "client-1", name: "Greg Stenson" } }],
       files: [{ id: "file-1", filename: "logo.png" }],
+      truncated: false,
     });
     // The newest 100, so a form edited thousands of times can't make this huge.
     const [args] = prisma.formAnswerRevision.findMany.mock.calls[0] as unknown as [
@@ -398,12 +473,50 @@ describe("FormsService", () => {
     ];
     expect(args.where).toEqual({ formId: "form-1", organizationId: "org-1" });
     expect(args.orderBy).toEqual({ createdAt: "desc" });
-    expect(args.take).toBe(100);
+    // One more than shown, so the oldest edit shown still has the answers before it.
+    expect(args.take).toBe(101);
+  });
+
+  it("says when older versions were left out", async () => {
+    const rows = Array.from({ length: 101 }, (_: unknown, i: number) => ({
+      id: `rev-${i}`,
+      answers: { f1: `v${i}` },
+      savedById: "client-1",
+      createdAt: new Date(Date.UTC(2026, 0, 1, 0, i)),
+    }));
+    const { service } = build({ revisions: rows });
+    const result: { revisions: unknown[]; truncated: boolean } = await service.revisions("form-1", "org-1");
+    expect(result.revisions).toHaveLength(101);
+    expect(result.truncated).toBe(true);
   });
 
   it("won't list revisions of a form in another workspace", async () => {
     const { service } = build({ form: null });
     await expect(service.revisions("form-x", "org-1")).rejects.toThrow("Form not found");
+  });
+
+  it("lets a client discard their own upload that no form's answers use", async () => {
+    const { service, prisma, files } = build({ files: [{ id: "file-1", uploadedById: "client-1", projectId: "proj-1" }] });
+    prisma.projectForm.findMany = mock((_a: unknown) => Promise.resolve([]));
+    await service.discardUpload("file-1", "client-1", "member", "org-1");
+    expect(files.remove).toHaveBeenCalledWith("file-1", "org-1");
+  });
+
+  it("won't discard a file a form's saved answers use", async () => {
+    const { service, prisma, files } = build({ files: [{ id: "file-1", uploadedById: "client-1", projectId: "proj-1" }] });
+    prisma.projectForm.findMany = mock((_a: unknown) =>
+      Promise.resolve([{ fields: [{ id: "f1", label: "Logo", type: "file", required: true }], answers: { f1: "file-1" } }]),
+    );
+    await expect(service.discardUpload("file-1", "client-1", "member", "org-1")).rejects.toThrow(
+      "This file is an answer to a form",
+    );
+    expect(files.remove).not.toHaveBeenCalled();
+  });
+
+  it("won't discard someone else's file", async () => {
+    const { service, files } = build({ files: [{ id: "file-1", uploadedById: "someone-else", projectId: "proj-1" }] });
+    await expect(service.discardUpload("file-1", "client-1", "member", "org-1")).rejects.toThrow("File not found");
+    expect(files.remove).not.toHaveBeenCalled();
   });
 
   it("deletes only within the workspace", async () => {

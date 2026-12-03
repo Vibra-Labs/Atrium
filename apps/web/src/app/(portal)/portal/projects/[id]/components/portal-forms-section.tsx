@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, ChevronDown, ChevronRight, Paperclip } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { CheckCircle2, ChevronDown, ChevronRight, Paperclip, X } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { usePreviewMode } from "@/lib/preview-mode";
 import { FormAnswer } from "@/components/form-answer";
@@ -25,17 +25,26 @@ const inputClass: string =
 interface FileInputProps {
   id: string;
   projectId: string;
-  /** The file already given as the answer, when editing. */
-  initial: AnswerFile | null;
+  /** The file currently given as the answer, if any. */
+  file: AnswerFile | null;
   required: boolean;
   disabled: boolean;
-  onUploaded: (file: AnswerFile) => void;
+  onPicked: (file: AnswerFile) => void;
+  onRemoved: () => void;
   onUploading: (uploading: boolean) => void;
 }
 
 /** Uploads the picked file to the project straight away; the answer is the new file's id. */
-function FileInput({ id, projectId, initial, required, disabled, onUploaded, onUploading }: FileInputProps): React.ReactElement {
-  const [file, setFile] = useState<AnswerFile | null>(initial);
+function FileInput({
+  id,
+  projectId,
+  file,
+  required,
+  disabled,
+  onPicked,
+  onRemoved,
+  onUploading,
+}: FileInputProps): React.ReactElement {
   const [uploading, setUploading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -50,8 +59,7 @@ function FileInput({ id, projectId, initial, required, disabled, onUploaded, onU
         method: "POST",
         body,
       });
-      setFile(saved);
-      onUploaded(saved);
+      onPicked(saved);
     } catch (err) {
       console.error("Failed to upload a form file", err);
       setError(err instanceof Error ? err.message : "Couldn't upload the file. Please try again.");
@@ -67,6 +75,16 @@ function FileInput({ id, projectId, initial, required, disabled, onUploaded, onU
         <p className="flex items-center gap-1.5 text-sm">
           <Paperclip size={14} />
           {file.filename}
+          {!disabled && (
+            <button
+              type="button"
+              onClick={onRemoved}
+              aria-label={`Remove ${file.filename}`}
+              className="ml-1 text-[var(--muted-foreground)] hover:text-red-500"
+            >
+              <X size={14} />
+            </button>
+          )}
         </p>
       )}
       <input
@@ -87,23 +105,33 @@ function FileInput({ id, projectId, initial, required, disabled, onUploaded, onU
   );
 }
 
+/** Deletes an upload the client didn't keep as an answer, so it doesn't linger in the project's files. */
+function discardUpload(fileId: string): void {
+  apiFetch(`/forms/uploads/${fileId}`, { method: "DELETE" }).catch((err: unknown) =>
+    console.error("Failed to discard an unused form upload", err),
+  );
+}
+
 function FieldInput({
   formId,
   projectId,
   field,
   value,
-  files,
+  file,
   disabled,
   onChange,
+  onFilePicked,
   onUploading,
 }: {
   formId: string;
   projectId: string;
   field: FormField;
   value: string;
-  files: AnswerFile[];
+  file: AnswerFile | null;
   disabled: boolean;
   onChange: (value: string) => void;
+  /** A new upload for a file question, or null when the client removed it. */
+  onFilePicked: (file: AnswerFile | null) => void;
   onUploading: (uploading: boolean) => void;
 }): React.ReactElement {
   const id: string = `form-${formId}-${field.id}`;
@@ -123,10 +151,11 @@ function FieldInput({
         <FileInput
           id={id}
           projectId={projectId}
-          initial={files.find((f: AnswerFile) => f.id === value) ?? null}
+          file={file}
           required={field.required}
           disabled={disabled}
-          onUploaded={(file: AnswerFile) => onChange(file.id)}
+          onPicked={onFilePicked}
+          onRemoved={() => onFilePicked(null)}
           onUploading={onUploading}
         />
       ) : field.type === "textarea" ? (
@@ -162,20 +191,59 @@ interface OpenFormProps {
   onRefresh: () => void;
 }
 
+/** The saved answers to start an edit from, leaving out files that were removed since. */
+function startingAnswers(form: ProjectForm): Record<string, string> {
+  const answers: Record<string, string> = { ...(form.answers ?? {}) };
+  for (const field of form.fields) {
+    const id: string | undefined = answers[field.id];
+    if (field.type === "file" && id && !form.files.some((f: AnswerFile) => f.id === id)) delete answers[field.id];
+  }
+  return answers;
+}
+
 /** A form waiting on the client (shown first so it isn't missed), or one they're changing. */
 function OpenForm({ form, projectId, onCancel, onSent, onRefresh }: OpenFormProps): React.ReactElement {
   const preview: boolean = !!usePreviewMode().preview;
   const editing: boolean = !!onCancel;
-  const [values, setValues] = useState<Record<string, string>>(form.answers ?? {});
+  const [values, setValues] = useState<Record<string, string>>(() => startingAnswers(form));
+  const [picked, setPicked] = useState<AnswerFile[]>(form.files);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState<boolean>(false);
   const [uploads, setUploads] = useState<number>(0);
+  // Files uploaded while this form is open. Any not sent as an answer are discarded.
+  const sessionUploads: React.MutableRefObject<Set<string>> = useRef<Set<string>>(new Set());
+  const sent: React.MutableRefObject<boolean> = useRef<boolean>(false);
+
+  const discardUnsent = (keep: string[] = []): void => {
+    for (const id of sessionUploads.current) if (!keep.includes(id)) discardUpload(id);
+    sessionUploads.current = new Set();
+  };
+
+  // Leaving without sending (another page, closing the edit) discards what was uploaded meanwhile.
+  useEffect(() => () => {
+    if (!sent.current) discardUnsent();
+  }, []);
+
+  const pickFile = (field: FormField, file: AnswerFile | null): void => {
+    const previous: string | undefined = values[field.id];
+    if (previous && sessionUploads.current.has(previous)) {
+      sessionUploads.current.delete(previous);
+      discardUpload(previous);
+    }
+    if (file) {
+      sessionUploads.current.add(file.id);
+      setPicked((prev: AnswerFile[]) => [...prev, file]);
+    }
+    setValues((prev: Record<string, string>) => ({ ...prev, [field.id]: file?.id ?? "" }));
+  };
 
   const send = async (): Promise<void> => {
     setSending(true);
     setError(null);
     try {
       await apiFetch(`/forms/${form.id}/submit`, { method: "POST", body: JSON.stringify({ answers: values }) });
+      sent.current = true;
+      discardUnsent(Object.values(values));
       onSent();
     } catch (err) {
       console.error("Failed to send form answers", err);
@@ -189,53 +257,67 @@ function OpenForm({ form, projectId, onCancel, onSent, onRefresh }: OpenFormProp
   return (
     <section
       aria-label={form.title}
-      className="p-5 sm:p-6 rounded-2xl bg-[var(--background)] border-2 border-[var(--primary)] space-y-4"
+      className="p-5 sm:p-6 rounded-2xl bg-[var(--background)] border-2 border-[var(--primary)]"
     >
-      <div className="space-y-1">
-        <span className="inline-flex px-2.5 py-0.5 rounded-full bg-[var(--primary)]/10 text-[var(--primary)] text-xs font-semibold">
-          {editing ? "Changing your answers" : "Waiting on you"}
-        </span>
-        <h3 className="text-base font-bold">{form.title}</h3>
-        {form.description && (
-          <p className="text-sm text-[var(--muted-foreground)] whitespace-pre-wrap">{form.description}</p>
+      {/* A real form, so the browser checks required questions before anything is sent. */}
+      <form
+        className="space-y-4"
+        onSubmit={(e: React.FormEvent<HTMLFormElement>) => {
+          e.preventDefault();
+          void send();
+        }}
+      >
+        <div className="space-y-1">
+          <span className="inline-flex px-2.5 py-0.5 rounded-full bg-[var(--primary)]/10 text-[var(--primary)] text-xs font-semibold">
+            {editing ? "Changing your answers" : "Waiting on you"}
+          </span>
+          <h3 className="text-base font-bold">{form.title}</h3>
+          {form.description && (
+            <p className="text-sm text-[var(--muted-foreground)] whitespace-pre-wrap">{form.description}</p>
+          )}
+        </div>
+        {form.fields.map((field: FormField) => (
+          <FieldInput
+            key={field.id}
+            formId={form.id}
+            projectId={projectId}
+            field={field}
+            value={values[field.id] ?? ""}
+            file={picked.find((f: AnswerFile) => f.id === values[field.id]) ?? null}
+            disabled={preview}
+            onChange={(v: string) => setValues((prev: Record<string, string>) => ({ ...prev, [field.id]: v }))}
+            onFilePicked={(file: AnswerFile | null) => pickFile(field, file)}
+            onUploading={(on: boolean) => setUploads((n: number) => n + (on ? 1 : -1))}
+          />
+        ))}
+        {error && (
+          <p role="alert" className="text-sm text-red-500">
+            {error}
+          </p>
         )}
-      </div>
-      {form.fields.map((field: FormField) => (
-        <FieldInput
-          key={field.id}
-          formId={form.id}
-          projectId={projectId}
-          field={field}
-          value={values[field.id] ?? ""}
-          files={form.files}
-          disabled={preview}
-          onChange={(v: string) => setValues((prev: Record<string, string>) => ({ ...prev, [field.id]: v }))}
-          onUploading={(on: boolean) => setUploads((n: number) => n + (on ? 1 : -1))}
-        />
-      ))}
-      {error && (
-        <p role="alert" className="text-sm text-red-500">
-          {error}
-        </p>
-      )}
-      <div className="flex items-center gap-2">
-        <button
-          onClick={() => void send()}
-          disabled={sending || uploads > 0 || preview}
-          className="px-4 py-2 bg-[var(--primary)] text-white rounded-lg text-sm font-semibold hover:opacity-90 disabled:opacity-50"
-        >
-          {sending ? "Sending..." : editing ? "Save changes" : "Send answers"}
-        </button>
-        {onCancel && (
+        <div className="flex items-center gap-2">
           <button
-            onClick={onCancel}
-            disabled={sending}
-            className="px-4 py-2 border border-[var(--border)] rounded-lg text-sm hover:bg-[var(--muted)]"
+            type="submit"
+            disabled={sending || uploads > 0 || preview}
+            className="px-4 py-2 bg-[var(--primary)] text-white rounded-lg text-sm font-semibold hover:opacity-90 disabled:opacity-50"
           >
-            Cancel
+            {sending ? "Sending..." : editing ? "Save changes" : "Send answers"}
           </button>
-        )}
-      </div>
+          {onCancel && (
+            <button
+              type="button"
+              onClick={() => {
+                discardUnsent();
+                onCancel();
+              }}
+              disabled={sending}
+              className="px-4 py-2 border border-[var(--border)] rounded-lg text-sm hover:bg-[var(--muted)]"
+            >
+              Cancel
+            </button>
+          )}
+        </div>
+      </form>
     </section>
   );
 }

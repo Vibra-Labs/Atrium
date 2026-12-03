@@ -19,6 +19,18 @@ export class FormsController {
     return this.forms.create(dto, orgId, userId);
   }
 
+  /** A client throws away an upload they didn't keep as an answer (replaced, removed, cancelled). */
+  @Delete("uploads/:fileId")
+  @HttpCode(204)
+  discardUpload(
+    @Param("fileId") fileId: string,
+    @CurrentUser("id") userId: string,
+    @CurrentMember("role") role: string,
+    @CurrentOrg("id") orgId: string,
+  ): Promise<void> {
+    return this.forms.discardUpload(fileId, userId, role, orgId);
+  }
+
   /** Every set of answers the form was given. Team only: clients see just their latest answers. */
   @Get(":id/revisions")
   @Roles("owner", "admin")

@@ -52,8 +52,11 @@ test.describe.serial("Project forms", () => {
     await client.goto(`${WEB}/portal/projects/${projectId}`);
     await expect(client.getByRole("heading", { name: "Kickoff questionnaire" })).toBeVisible({ timeout: 15000 });
 
+    // The browser stops an empty required answer before anything is sent.
     await client.getByRole("button", { name: "Send answers" }).click();
-    await expect(client.getByText('"Company name" is required')).toBeVisible();
+    const companyName = client.getByLabel("Company name");
+    expect(await companyName.evaluate((el: HTMLInputElement) => el.validity.valueMissing)).toBe(true);
+    await expect(client.getByText("Thanks, your answers were sent")).toHaveCount(0);
 
     await client.getByLabel("Company name").fill("Mojoh");
     await client.getByLabel("Budget").selectOption("Large");
@@ -161,12 +164,20 @@ test.describe.serial("Project forms", () => {
     await client.goto(`${WEB}/portal/projects/${projectId}`);
     const card = client.getByRole("region", { name: "Logo handover" });
     await expect(card.getByText("Waiting on you")).toBeVisible({ timeout: 15000 });
+    // Picking a second file replaces the first, which shouldn't linger in the project's files.
+    await card.getByLabel("Current logo").setInputFiles({
+      name: "logo-draft.png",
+      mimeType: "image/png",
+      buffer: Buffer.from("first try"),
+    });
+    await expect(card.getByText("logo-draft.png")).toBeVisible();
     await card.getByLabel("Current logo").setInputFiles({
       name: "logo.png",
       mimeType: "image/png",
       buffer: Buffer.from("not really a png"),
     });
     await expect(card.getByText("logo.png")).toBeVisible();
+    await expect(card.getByText("logo-draft.png")).toHaveCount(0);
     await card.getByRole("button", { name: "Send answers" }).click();
     await expect(client.getByText("Thanks, your answers were sent")).toBeVisible();
 
@@ -175,6 +186,42 @@ test.describe.serial("Project forms", () => {
     const download = owner.waitForEvent("download");
     await owner.getByRole("button", { name: "logo.png" }).click();
     expect((await download).suggestedFilename()).toBe("logo.png");
+
+    await expect
+      .poll(async () => {
+        const res: APIResponse = await owner.request.get(`${API}/files/project/${projectId}?limit=100`, {
+          headers: ownerHeaders,
+        });
+        const body: { data: { filename: string }[] } = await res.json();
+        return body.data.map((f) => f.filename).filter((n) => n.startsWith("logo"));
+      }, { timeout: 10000 })
+      .toEqual(["logo.png"]);
+  });
+
+  test("when the team deletes a file the answers use, the client has to upload a new one", async () => {
+    const { owner, ownerHeaders, client, projectId } = portal;
+    const list: APIResponse = await owner.request.get(`${API}/forms/project/${projectId}`, { headers: ownerHeaders });
+    const forms: { id: string; title: string; answers: Record<string, string> }[] = await list.json();
+    const handover = forms.find((f) => f.title === "Logo handover");
+    const fileId: string = handover?.answers.f1 ?? "";
+    const removed: APIResponse = await owner.request.delete(`${API}/files/${fileId}`, { headers: ownerHeaders });
+    expect(removed.ok()).toBe(true);
+
+    const resent: APIResponse = await client.request.post(`${API}/forms/${handover?.id}/submit`, {
+      data: { answers: { f1: fileId } },
+      headers: { "x-csrf-token": await getCsrfTokenFromContext(client.context()) },
+    });
+    expect(resent.status()).toBe(400);
+    expect((await resent.json()).message).toBe('The file for "Current logo" was removed. Upload it again');
+
+    await client.goto(`${WEB}/portal/projects/${projectId}`);
+    await client.getByRole("button", { name: /Logo handover/ }).click();
+    await expect(client.getByText("File removed")).toBeVisible({ timeout: 15000 });
+    await client.getByRole("button", { name: "Edit answers" }).click();
+    const card = client.getByRole("region", { name: "Logo handover" });
+    await card.getByRole("button", { name: "Save changes" }).click();
+    const input = card.getByLabel("Current logo");
+    expect(await input.evaluate((el: HTMLInputElement) => el.validity.valueMissing)).toBe(true);
   });
 
   test("a file answer must be one the client uploaded to the project", async () => {

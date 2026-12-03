@@ -64,7 +64,7 @@ export class FormsController {
     @CurrentMember("role") role: string,
     @CurrentOrg("id") orgId: string,
   ): Promise<{ submitted: true }> {
-    return this.forms.submit(id, dto.answers, userId, role, orgId);
+    return this.forms.submit(id, dto.answers, userId, role, orgId, dto.basedOn);
   }
 
   @Delete(":id")

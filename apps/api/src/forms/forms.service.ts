@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import type { Prisma, ProjectForm } from "@atrium/database";
 import { PrismaService } from "../prisma/prisma.service";
 import { NotificationsService } from "../notifications/notifications.service";
@@ -134,6 +134,8 @@ export class FormsService {
     userId: string,
     role: string,
     orgId: string,
+    /** The form's `updatedAt` the client started from. Older portal tabs don't send it. */
+    basedOn?: string,
   ): Promise<{ submitted: true }> {
     const form: ProjectForm | null = await this.prisma.projectForm.findFirst({
       where: { id: formId, organizationId: orgId },
@@ -155,12 +157,23 @@ export class FormsService {
         const locked: { id: string }[] = await tx.$queryRaw<{ id: string }[]>`
           SELECT "id" FROM "project_form" WHERE "id" = ${formId} AND "organizationId" = ${orgId} FOR UPDATE`;
         if (locked.length === 0) throw new NotFoundException("This form was deleted");
-        const current: { answers: Prisma.JsonValue; submittedAt: Date | null; submittedById: string | null } | null =
-          await tx.projectForm.findFirst({
-            where: { id: formId, organizationId: orgId },
-            select: { answers: true, submittedAt: true, submittedById: true },
-          });
+        const current: {
+          answers: Prisma.JsonValue;
+          submittedAt: Date | null;
+          submittedById: string | null;
+          updatedAt: Date;
+        } | null = await tx.projectForm.findFirst({
+          where: { id: formId, organizationId: orgId },
+          select: { answers: true, submittedAt: true, submittedById: true, updatedAt: true },
+        });
         if (!current) throw new NotFoundException("This form was deleted");
+        // Another client on the project saved answers since this one opened the form: saving now
+        // would overwrite theirs without either knowing. The portal reloads and shows them.
+        if (basedOn !== undefined && current.updatedAt.toISOString() !== new Date(basedOn).toISOString()) {
+          throw new ConflictException(
+            "These answers were changed by someone else on your project. Check them and try again",
+          );
+        }
         const before: Record<string, string> = (current.answers ?? {}) as Record<string, string>;
         // Checked against the locked answers, so a file another client just dropped isn't "kept".
         await this.assertFileAnswers(tx, fields, cleaned, before, form.projectId, userId, orgId);
@@ -344,31 +357,40 @@ export class FormsService {
 
   /**
    * Deletes a file a client uploaded for a form but didn't keep: replaced, removed, or the edit
-   * was cancelled. Only their own upload, and only while no answers (current or earlier) use it.
+   * was cancelled. Only their own form upload, on a project they're still on and that isn't
+   * archived, and only while no answers (current or earlier) use it.
    */
   async discardUpload(fileId: string, userId: string, role: string, orgId: string): Promise<void> {
     if (role !== "member") throw new ForbiddenException("Only clients can discard their form uploads");
     const file: { id: string; projectId: string } | null = await this.prisma.file.findFirst({
-      where: { id: fileId, organizationId: orgId, uploadedById: userId },
+      where: { id: fileId, organizationId: orgId, uploadedById: userId, formUpload: true },
       select: { id: true, projectId: true },
     });
     if (!file) throw new NotFoundException("File not found");
+    await assertProjectAccess(this.prisma, file.projectId, userId, role, orgId);
+    await this.assertNotArchived(file.projectId, orgId);
 
-    const [forms, revisions]: [{ answers: Prisma.JsonValue }[], { answers: Prisma.JsonValue }[]] = await Promise.all([
-      this.prisma.projectForm.findMany({
+    await this.prisma.$transaction(async (tx: Prisma.TransactionClient): Promise<void> => {
+      // The same row lock a submit takes: answers being saved right now commit first and are seen
+      // below, and a submit that waits on this one finds the file gone and asks for a new upload.
+      await tx.$queryRaw`
+        SELECT "id" FROM "project_form"
+        WHERE "projectId" = ${file.projectId} AND "organizationId" = ${orgId}
+        ORDER BY "id" FOR UPDATE`;
+      const forms: { answers: Prisma.JsonValue }[] = await tx.projectForm.findMany({
         where: { projectId: file.projectId, organizationId: orgId },
         select: { answers: true },
-      }),
-      this.prisma.formAnswerRevision.findMany({
+      });
+      const revisions: { answers: Prisma.JsonValue }[] = await tx.formAnswerRevision.findMany({
         where: { organizationId: orgId, form: { projectId: file.projectId } },
         select: { answers: true },
-      }),
-    ]);
-    const used: boolean = [...forms, ...revisions].some((row: { answers: Prisma.JsonValue }) =>
-      Object.values((row.answers ?? {}) as Record<string, string>).includes(fileId),
-    );
-    if (used) throw new BadRequestException("This file is an answer to a form");
-    await this.files.remove(fileId, orgId);
+      });
+      const used: boolean = [...forms, ...revisions].some((row: { answers: Prisma.JsonValue }) =>
+        Object.values((row.answers ?? {}) as Record<string, string>).includes(fileId),
+      );
+      if (used) throw new BadRequestException("This file is an answer to a form");
+      await this.files.remove(fileId, orgId);
+    });
   }
 
   async remove(id: string, orgId: string): Promise<void> {

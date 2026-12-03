@@ -55,7 +55,7 @@ function FileInput({
     try {
       const body: FormData = new FormData();
       body.append("file", picked);
-      const saved: AnswerFile = await apiFetch<AnswerFile>(`/files/upload/mine?projectId=${projectId}`, {
+      const saved: AnswerFile = await apiFetch<AnswerFile>(`/files/upload/mine?projectId=${projectId}&forForm=true`, {
         method: "POST",
         body,
       });
@@ -213,6 +213,9 @@ function OpenForm({ form, projectId, onCancel, onSent, onRefresh }: OpenFormProp
   // Files uploaded while this form is open. Any not sent as an answer are discarded.
   const sessionUploads: React.MutableRefObject<Set<string>> = useRef<Set<string>>(new Set());
   const sent: React.MutableRefObject<boolean> = useRef<boolean>(false);
+  // While answers are on their way the uploads may be saved with them, so they're not discarded yet.
+  const inFlight: React.MutableRefObject<boolean> = useRef<boolean>(false);
+  const unmounted: React.MutableRefObject<boolean> = useRef<boolean>(false);
 
   const discardUnsent = (keep: string[] = []): void => {
     for (const id of sessionUploads.current) if (!keep.includes(id)) discardUpload(id);
@@ -220,8 +223,10 @@ function OpenForm({ form, projectId, onCancel, onSent, onRefresh }: OpenFormProp
   };
 
   // Leaving without sending (another page, closing the edit) discards what was uploaded meanwhile.
+  // Leaving mid-send leaves that to the send, once it knows whether the answers were saved.
   useEffect(() => () => {
-    if (!sent.current) discardUnsent();
+    unmounted.current = true;
+    if (!sent.current && !inFlight.current) discardUnsent();
   }, []);
 
   const pickFile = (field: FormField, file: AnswerFile | null): void => {
@@ -240,16 +245,22 @@ function OpenForm({ form, projectId, onCancel, onSent, onRefresh }: OpenFormProp
   const send = async (): Promise<void> => {
     setSending(true);
     setError(null);
+    inFlight.current = true;
     try {
-      await apiFetch(`/forms/${form.id}/submit`, { method: "POST", body: JSON.stringify({ answers: values }) });
+      await apiFetch(`/forms/${form.id}/submit`, {
+        method: "POST",
+        body: JSON.stringify({ answers: values, basedOn: form.updatedAt }),
+      });
       sent.current = true;
       discardUnsent(Object.values(values));
       onSent();
     } catch (err) {
       console.error("Failed to send form answers", err);
+      if (unmounted.current) discardUnsent();
       setError(err instanceof Error ? err.message : "Couldn't send your answers. Please try again.");
       onRefresh();
     } finally {
+      inFlight.current = false;
       setSending(false);
     }
   };
@@ -340,6 +351,11 @@ function AnsweredForm({
   const [open, setOpen] = useState<boolean>(justSent);
   const [editing, setEditing] = useState<boolean>(false);
 
+  // New answers were saved (by this client or another): an open edit would start from stale ones.
+  useEffect(() => {
+    setEditing(false);
+  }, [form.updatedAt]);
+
   if (editing) {
     return (
       <OpenForm
@@ -421,8 +437,11 @@ export function PortalFormsSection({
 
   const refreshAfterFailedSend = async (form: ProjectForm): Promise<void> => {
     const fresh: ProjectForm[] = await load();
-    if (!fresh.some((f: ProjectForm) => f.id === form.id)) {
+    const now: ProjectForm | undefined = fresh.find((f: ProjectForm) => f.id === form.id);
+    if (!now) {
       setNotice(`"${form.title}" was removed by the team, so there's nothing to send.`);
+    } else if (now.updatedAt !== form.updatedAt) {
+      setNotice(`Someone else on your project just answered "${form.title}". Check their answers, and edit them if needed.`);
     }
   };
 

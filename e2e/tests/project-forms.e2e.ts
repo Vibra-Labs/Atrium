@@ -238,6 +238,54 @@ test.describe.serial("Project forms", () => {
     expect(sent.status()).toBe(400);
   });
 
+  test("a client can discard a form upload, but not a file they shared from the Files tab", async () => {
+    const { owner, ownerHeaders, client, projectId } = portal;
+    const headers: Record<string, string> = { "x-csrf-token": await getCsrfTokenFromContext(client.context()) };
+    const upload = async (name: string, forForm: boolean): Promise<string> => {
+      const res: APIResponse = await client.request.post(
+        `${API}/files/upload/mine?projectId=${projectId}${forForm ? "&forForm=true" : ""}`,
+        { headers, multipart: { file: { name, mimeType: "text/plain", buffer: Buffer.from(name) } } },
+      );
+      expect(res.ok()).toBe(true);
+      return ((await res.json()) as { id: string }).id;
+    };
+
+    const shared: string = await upload("shared-notes.txt", false);
+    const refused: APIResponse = await client.request.delete(`${API}/forms/uploads/${shared}`, { headers });
+    expect(refused.status()).toBe(404);
+    const files: APIResponse = await owner.request.get(`${API}/files/project/${projectId}?limit=100`, {
+      headers: ownerHeaders,
+    });
+    const body: { data: { id: string }[] } = await files.json();
+    expect(body.data.some((f: { id: string }) => f.id === shared)).toBe(true);
+
+    const draft: string = await upload("form-draft.txt", true);
+    const discarded: APIResponse = await client.request.delete(`${API}/forms/uploads/${draft}`, { headers });
+    expect(discarded.status()).toBe(204);
+  });
+
+  test("answers sent from a version of the form someone else has since answered are refused", async () => {
+    const { owner, ownerHeaders, client, projectId } = portal;
+    const headers: Record<string, string> = { "x-csrf-token": await getCsrfTokenFromContext(client.context()) };
+    const created: APIResponse = await owner.request.post(`${API}/forms`, {
+      headers: ownerHeaders,
+      data: { projectId, title: "Budget check", fields: [{ label: "Budget", type: "text", required: false }] },
+    });
+    const form: { id: string; updatedAt: string } = await created.json();
+
+    const first: APIResponse = await client.request.post(`${API}/forms/${form.id}/submit`, {
+      data: { answers: { f1: "Large" }, basedOn: form.updatedAt },
+      headers,
+    });
+    expect(first.status()).toBe(200);
+    // A second tab, opened before the first answers were sent.
+    const stale: APIResponse = await client.request.post(`${API}/forms/${form.id}/submit`, {
+      data: { answers: { f1: "" }, basedOn: form.updatedAt },
+      headers,
+    });
+    expect(stale.status()).toBe(409);
+  });
+
   test("forms sit on the client's project page, with no Forms tab", async () => {
     const { client, projectId } = portal;
     await client.goto(`${WEB}/portal/projects/${projectId}`);

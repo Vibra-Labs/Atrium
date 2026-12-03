@@ -540,6 +540,30 @@ describe("FilesService", () => {
       expect(uploadAsClientCall).toBeDefined();
     });
 
+    it("marks an upload made for a form question, so the client can discard it later", async () => {
+      mockPrisma.projectClient.findFirst.mockReturnValue(
+        Promise.resolve({ id: "pc-1", projectId: "proj-1", userId: "user-client" }),
+      );
+      mockPrisma.project.findFirst.mockReturnValue(
+        Promise.resolve({ id: "proj-1", organizationId: "org-1" }),
+      );
+
+      const result: { formUpload?: boolean } = await service.uploadAsClient(clientFile, "proj-1", "org-1", "user-client", true);
+      expect(result.formUpload).toBe(true);
+    });
+
+    it("leaves a Files tab upload unmarked", async () => {
+      mockPrisma.projectClient.findFirst.mockReturnValue(
+        Promise.resolve({ id: "pc-1", projectId: "proj-1", userId: "user-client" }),
+      );
+      mockPrisma.project.findFirst.mockReturnValue(
+        Promise.resolve({ id: "proj-1", organizationId: "org-1" }),
+      );
+
+      const result: { formUpload?: boolean } = await service.uploadAsClient(clientFile, "proj-1", "org-1", "user-client");
+      expect(result.formUpload).toBe(false);
+    });
+
     it("verifies the project client assignment lookup uses the correct userId and projectId", async () => {
       mockPrisma.projectClient.findFirst.mockReturnValue(
         Promise.resolve({ id: "pc-1", projectId: "proj-1", userId: "user-client" }),

@@ -27,10 +27,13 @@ function build(
   const prisma = {
     file: {
       findMany: mock((_a: unknown) => Promise.resolve(opts.files ?? [])),
-      findFirst: mock((args: { where: { id: string; uploadedById: string } }) =>
+      findFirst: mock((args: { where: { id: string; uploadedById: string; formUpload?: boolean } }) =>
         Promise.resolve(
-          ((opts.files ?? []) as { id: string; uploadedById: string }[]).find(
-            (f) => f.id === args.where.id && f.uploadedById === args.where.uploadedById,
+          ((opts.files ?? []) as { id: string; uploadedById: string; formUpload?: boolean }[]).find(
+            (f) =>
+              f.id === args.where.id &&
+              f.uploadedById === args.where.uploadedById &&
+              (args.where.formUpload === undefined || f.formUpload === args.where.formUpload),
           ) ?? null,
         ),
       ),
@@ -270,6 +273,32 @@ describe("FormsService", () => {
     expect(notifications.notifyFormSubmitted).toHaveBeenCalledWith("proj-1", "org-1", "Kickoff questionnaire", "Greg Stenson", true);
   });
 
+  it("refuses answers based on a version of the form that someone else has since answered", async () => {
+    const opened: Date = new Date("2026-12-01T10:00:00.000Z");
+    const { service, prisma, notifications } = build({ assignment: { id: "pc-1" } });
+    prisma.projectForm.findFirst.mockResolvedValueOnce(FORM).mockResolvedValueOnce({
+      answers: { f1: "Acme" },
+      submittedAt: new Date("2026-12-01T10:05:00.000Z"),
+      submittedById: "client-1",
+      updatedAt: new Date("2026-12-01T10:05:00.000Z"),
+    });
+    await expect(
+      service.submit("form-1", { f1: "Globex" }, "client-2", "member", "org-1", opened.toISOString()),
+    ).rejects.toThrow("changed by someone else");
+    expect(prisma.projectForm.updateMany).not.toHaveBeenCalled();
+    expect(notifications.notifyFormSubmitted).not.toHaveBeenCalled();
+  });
+
+  it("saves answers based on the version of the form that is still current", async () => {
+    const opened: Date = new Date("2026-12-01T10:00:00.000Z");
+    const { service, prisma } = build({ assignment: { id: "pc-1" } });
+    prisma.projectForm.findFirst
+      .mockResolvedValueOnce(FORM)
+      .mockResolvedValueOnce({ answers: null, submittedAt: null, submittedById: null, updatedAt: opened });
+    await service.submit("form-1", { f1: "Globex" }, "client-2", "member", "org-1", opened.toISOString());
+    expect(prisma.projectForm.updateMany).toHaveBeenCalledTimes(1);
+  });
+
   it("names what changed against the answers saved when the lock is held, not when the form was opened", async () => {
     const opened = { ...FORM, submittedAt: new Date("2026-12-01"), answers: { f1: "Mojoh" } };
     const { service, prisma, activity } = build({ assignment: { id: "pc-1" } });
@@ -495,15 +524,56 @@ describe("FormsService", () => {
     await expect(service.revisions("form-x", "org-1")).rejects.toThrow("Form not found");
   });
 
-  it("lets a client discard their own upload that no form's answers use", async () => {
-    const { service, prisma, files } = build({ files: [{ id: "file-1", uploadedById: "client-1", projectId: "proj-1" }] });
+  it("lets a client discard their own unused form upload, checked under the lock a submit takes", async () => {
+    const { service, prisma, files } = build({
+      assignment: { id: "pc-1" },
+      files: [{ id: "file-1", uploadedById: "client-1", projectId: "proj-1", formUpload: true }],
+    });
     prisma.projectForm.findMany = mock((_a: unknown) => Promise.resolve([]));
     await service.discardUpload("file-1", "client-1", "member", "org-1");
+    expect(prisma.$transaction).toHaveBeenCalled();
+    const sql: string = (prisma.$queryRaw.mock.calls[0][0] as string[]).join("?");
+    expect(sql).toContain("FOR UPDATE");
     expect(files.remove).toHaveBeenCalledWith("file-1", "org-1");
   });
 
+  it("won't discard a file the client uploaded from the Files tab", async () => {
+    const { service, files } = build({
+      assignment: { id: "pc-1" },
+      files: [{ id: "file-1", uploadedById: "client-1", projectId: "proj-1", formUpload: false }],
+    });
+    await expect(service.discardUpload("file-1", "client-1", "member", "org-1")).rejects.toThrow("File not found");
+    expect(files.remove).not.toHaveBeenCalled();
+  });
+
+  it("won't discard an upload on a project the client was removed from", async () => {
+    const { service, files } = build({
+      assignment: null,
+      files: [{ id: "file-1", uploadedById: "client-1", projectId: "proj-1", formUpload: true }],
+    });
+    await expect(service.discardUpload("file-1", "client-1", "member", "org-1")).rejects.toThrow(
+      "You do not have access to this project",
+    );
+    expect(files.remove).not.toHaveBeenCalled();
+  });
+
+  it("won't discard an upload on an archived project", async () => {
+    const { service, files } = build({
+      assignment: { id: "pc-1" },
+      project: { id: "proj-1", archivedAt: new Date() },
+      files: [{ id: "file-1", uploadedById: "client-1", projectId: "proj-1", formUpload: true }],
+    });
+    await expect(service.discardUpload("file-1", "client-1", "member", "org-1")).rejects.toThrow(
+      "This project is archived",
+    );
+    expect(files.remove).not.toHaveBeenCalled();
+  });
+
   it("won't discard a file a form's saved answers use", async () => {
-    const { service, prisma, files } = build({ files: [{ id: "file-1", uploadedById: "client-1", projectId: "proj-1" }] });
+    const { service, prisma, files } = build({
+      assignment: { id: "pc-1" },
+      files: [{ id: "file-1", uploadedById: "client-1", projectId: "proj-1", formUpload: true }],
+    });
     prisma.projectForm.findMany = mock((_a: unknown) =>
       Promise.resolve([{ fields: [{ id: "f1", label: "Logo", type: "file", required: true }], answers: { f1: "file-1" } }]),
     );
@@ -514,7 +584,10 @@ describe("FormsService", () => {
   });
 
   it("won't discard someone else's file", async () => {
-    const { service, files } = build({ files: [{ id: "file-1", uploadedById: "someone-else", projectId: "proj-1" }] });
+    const { service, files } = build({
+      assignment: { id: "pc-1" },
+      files: [{ id: "file-1", uploadedById: "someone-else", projectId: "proj-1", formUpload: true }],
+    });
     await expect(service.discardUpload("file-1", "client-1", "member", "org-1")).rejects.toThrow("File not found");
     expect(files.remove).not.toHaveBeenCalled();
   });

@@ -1,8 +1,8 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type APIResponse } from "@playwright/test";
 import { createHmac } from "node:crypto";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { getCsrfToken, getOrCreateProject, getPlanFeatures } from "./helpers";
+import { getCsrfToken, getOrCreateProject, getPlanFeatures, type PlanFeatureMap } from "./helpers";
 
 const API = "http://localhost:3001/api";
 
@@ -171,12 +171,12 @@ test.describe("Integrations", () => {
   });
 
   test("a webhook subscribed to form.sent hears about a new project form", async ({ request }) => {
-    const features = await getPlanFeatures(request);
+    const features: PlanFeatureMap = await getPlanFeatures(request);
     test.skip(!features.integrations, "Integrations need a paid plan on this workspace");
     const headers: Record<string, string> = { "x-csrf-token": getCsrfToken() };
     const projectId: string = await getOrCreateProject(request, "E2E Integrations");
 
-    const created = await request.post(`${API}/integrations`, {
+    const created: APIResponse = await request.post(`${API}/integrations`, {
       data: { type: "webhook", name: `E2E forms ${Date.now()}`, url: capture.url, events: ["form.sent"] },
       headers,
     });
@@ -184,7 +184,7 @@ test.describe("Integrations", () => {
     const destination: { id: string } = await created.json();
 
     const title: string = `Integration form ${Date.now()}`;
-    const form = await request.post(`${API}/forms`, {
+    const form: APIResponse = await request.post(`${API}/forms`, {
       data: { projectId, title, fields: [{ label: "Company", type: "text", required: true }] },
       headers,
     });

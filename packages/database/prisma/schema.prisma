@@ -548,6 +548,8 @@ model File {
   createdAt      DateTime @default(now())
   // Made before a potential contract was won: hidden from clients until shared.
   internal       Boolean  @default(false)
+  // Uploaded by a client for a form question. Only these can be discarded by the client.
+  formUpload     Boolean  @default(false)
   updatedAt      DateTime @default(now()) @updatedAt
 
   project          Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)

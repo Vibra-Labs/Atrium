@@ -1,16 +1,23 @@
-import { describe, expect, it, mock } from "bun:test";
+import { describe, expect, it, mock, type Mock } from "bun:test";
 import { NotFoundException } from "@nestjs/common";
 import { FormTemplatesService } from "./form-templates.service";
 import type { FormContentDto } from "./forms.dto";
 
 const TEMPLATE = { id: "tpl-1", title: "Kickoff", description: null, fields: [], organizationId: "org-1" };
 
-function build(opts: { count?: number } = {}) {
-  const prisma = {
+type QueryMock = Mock<(args: unknown) => Promise<unknown>>;
+
+interface Built {
+  service: FormTemplatesService;
+  prisma: { formTemplate: Record<"findMany" | "findFirst" | "create" | "updateMany" | "deleteMany", QueryMock> };
+}
+
+function build(opts: { count?: number } = {}): Built {
+  const prisma: Built["prisma"] = {
     formTemplate: {
       findMany: mock((_a: unknown) => Promise.resolve([TEMPLATE])),
       findFirst: mock((_a: unknown) => Promise.resolve(TEMPLATE)),
-      create: mock((args: { data: Record<string, unknown> }) => Promise.resolve({ id: "tpl-1", ...args.data })),
+      create: mock((args: unknown) => Promise.resolve({ id: "tpl-1", ...(args as { data: Record<string, unknown> }).data })),
       updateMany: mock((_a: unknown) => Promise.resolve({ count: opts.count ?? 1 })),
       deleteMany: mock((_a: unknown) => Promise.resolve({ count: opts.count ?? 1 })),
     },

@@ -5,6 +5,7 @@ import {
   IsArray,
   IsBoolean,
   IsIn,
+  IsISO8601,
   IsNotEmpty,
   IsObject,
   IsOptional,
@@ -65,4 +66,9 @@ export class SubmitFormDto {
   // Checked against the form's own questions in the service.
   @IsObject()
   answers!: Record<string, unknown>;
+
+  /** The form's `updatedAt` when the client opened it. If the form changed since, the send is refused. */
+  @IsISO8601()
+  @IsOptional()
+  basedOn?: string;
 }

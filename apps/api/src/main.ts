@@ -80,7 +80,7 @@ import { NestFactory } from "@nestjs/core";
 import { AppModule } from "./app.module";
 import { ValidationPipe } from "@nestjs/common";
 import type { CorsOptionsDelegate } from "@nestjs/common/interfaces/external/cors-options.interface";
-import type { Request } from "express";
+import { json, type NextFunction, type Request, type RequestHandler, type Response } from "express";
 import { isPublicOAuthPath } from "./common/helpers/public-oauth-cors";
 import { Logger } from "nestjs-pino";
 import type { NestExpressApplication } from "@nestjs/platform-express";
@@ -96,8 +96,12 @@ async function bootstrap() {
   });
   app.useLogger(app.get(Logger));
   // Express's 100kb default is too small for a long client form: up to 50 answers of 10,000
-  // characters each, which is about 2mb of JSON in the worst case (multi-byte text).
-  app.useBodyParser("json", { limit: "2mb" });
+  // characters each, which is about 2mb of JSON in the worst case (multi-byte text). Only the
+  // forms routes (all signed in) get the bigger limit; the default parser skips what's parsed here.
+  // Wrapped because Nest skips its own JSON parser when a middleware named `jsonParser` is
+  // already registered, which would leave every other route without a parsed body.
+  const formsJsonParser: RequestHandler = json({ limit: "2mb" });
+  app.use("/api/forms", (req: Request, res: Response, next: NextFunction) => formsJsonParser(req, res, next));
 
   // Trust reverse proxies (Cloud Run, Firebase Hosting, Caddy) so that
   // req.protocol reflects the original HTTPS and cookies set correctly.

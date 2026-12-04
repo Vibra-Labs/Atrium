@@ -193,26 +193,28 @@ test.describe.serial("Project forms", () => {
       data: { projectId, title: "Logo handover", fields: [{ label: "Current logo", type: "file", required: true }] },
     });
     expect(created.status()).toBe(201);
+    const handover: { id: string } = await created.json();
 
-    await client.goto(`${WEB}/portal/projects/${projectId}`);
-    const card = client.getByRole("region", { name: "Logo handover" });
-    await expect(card.getByText("Waiting on you")).toBeVisible({ timeout: 15000 });
+    await client.goto(formPage(projectId, handover.id));
+    const page = client.getByRole("dialog", { name: "Logo handover" });
+    await page.getByRole("button", { name: "Start" }).click({ timeout: 15000 });
     // Picking a second file replaces the first, which shouldn't linger in the project's files.
-    await card.getByLabel("Current logo").setInputFiles({
+    await page.getByLabel("Current logo").setInputFiles({
       name: "logo-draft.png",
       mimeType: "image/png",
       buffer: Buffer.from("first try"),
     });
-    await expect(card.getByText("logo-draft.png")).toBeVisible();
-    await card.getByLabel("Current logo").setInputFiles({
+    await expect(page.getByText("logo-draft.png")).toBeVisible();
+    await page.getByLabel("Current logo").setInputFiles({
       name: "logo.png",
       mimeType: "image/png",
       buffer: Buffer.from("not really a png"),
     });
-    await expect(card.getByText("logo.png")).toBeVisible();
-    await expect(card.getByText("logo-draft.png")).toHaveCount(0);
-    await card.getByRole("button", { name: "Send answers" }).click();
-    await expect(client.getByText("Thanks, your answers were sent")).toBeVisible();
+    await expect(page.getByText("logo.png")).toBeVisible();
+    await expect(page.getByText("logo-draft.png")).toHaveCount(0);
+    await page.getByRole("button", { name: "OK" }).click();
+    await page.getByRole("region", { name: "Review your answers" }).getByRole("button", { name: "Send answers" }).click();
+    await expect(page.getByText(/has your answers\.$/)).toBeVisible();
 
     await owner.goto(`${WEB}/dashboard/projects/${projectId}?tab=forms`);
     await owner.getByText("Logo handover").click();
@@ -399,6 +401,89 @@ test.describe.serial("Project forms", () => {
     await page.getByRole("button", { name: "Skip" }).click();
     await expect(page.getByRole("region", { name: "Review your answers" }).getByRole("button", { name: "Send answers" })).toBeDisabled();
     await owner.evaluate(() => window.sessionStorage.removeItem("atrium:previewAs"));
+  });
+
+  test("someone else's answers arrive while the client is on review", async () => {
+    const { owner, ownerHeaders, client, projectId } = portal;
+    const headers: Record<string, string> = { "x-csrf-token": await getCsrfTokenFromContext(client.context()) };
+    const id: string = await createForm("Size check", [{ label: "Team size", type: "text", required: true }]);
+    await client.goto(formPage(projectId, id));
+    const page = client.getByRole("dialog", { name: "Size check" });
+    await page.getByRole("button", { name: "Start" }).click({ timeout: 15000 });
+    await page.getByLabel("Team size").fill("Large");
+    await page.getByRole("button", { name: "OK" }).click();
+    const review = page.getByRole("region", { name: "Review your answers" });
+    await expect(review.getByText("Large", { exact: true })).toBeVisible();
+
+    // Another client on the project answers first.
+    const list: APIResponse = await owner.request.get(`${API}/forms/project/${projectId}`, { headers: ownerHeaders });
+    const opened: { updatedAt: string } | undefined = ((await list.json()) as { id: string; updatedAt: string }[]).find(
+      (f: { id: string }) => f.id === id,
+    );
+    const first: APIResponse = await client.request.post(`${API}/forms/${id}/submit`, {
+      data: { answers: { f1: "Small" }, basedOn: opened?.updatedAt },
+      headers,
+    });
+    expect(first.status()).toBe(200);
+
+    await review.getByRole("button", { name: "Send answers" }).click();
+    await expect(
+      review.getByText("Someone else on your project sent answers to this just now. Sending yours will replace them."),
+    ).toBeVisible();
+    await expect(review.getByText("Large", { exact: true })).toBeVisible();
+    await review.getByRole("button", { name: "See their answers" }).click();
+    await expect(review.getByText("Small", { exact: true })).toBeVisible();
+    await review.getByRole("button", { name: /^Send/ }).click();
+    await expect(page.getByText(/has your answers\.$|Your changes were sent/)).toBeVisible();
+
+    const after: APIResponse = await owner.request.get(`${API}/forms/project/${projectId}`, { headers: ownerHeaders });
+    const saved: { answers: Record<string, string> } | undefined = (
+      (await after.json()) as { id: string; answers: Record<string, string> }[]
+    ).find((f: { id: string }) => f.id === id);
+    expect(saved?.answers.f1).toBe("Large");
+  });
+
+  test("a draft resumed after someone else answered still gets the warning", async () => {
+    const { client, projectId } = portal;
+    const headers: Record<string, string> = { "x-csrf-token": await getCsrfTokenFromContext(client.context()) };
+    const id: string = await createForm("Resume check", [{ label: "Colour", type: "text", required: true }]);
+    await client.goto(formPage(projectId, id));
+    const page = client.getByRole("dialog", { name: "Resume check" });
+    await page.getByRole("button", { name: "Start" }).click({ timeout: 15000 });
+    await page.getByLabel("Colour").fill("Teal");
+    await page.getByRole("button", { name: "OK" }).click();
+    const review = page.getByRole("region", { name: "Review your answers" });
+    await expect(review.getByText("Teal", { exact: true })).toBeVisible();
+
+    await client.reload();
+    await expect(review.getByText("Teal", { exact: true })).toBeVisible({ timeout: 15000 });
+    const sent: APIResponse = await client.request.post(`${API}/forms/${id}/submit`, {
+      data: { answers: { f1: "Red" } },
+      headers,
+    });
+    expect(sent.status()).toBe(200);
+    await review.getByRole("button", { name: "Send answers" }).click();
+    await expect(review.getByText(/Sending yours will replace them/)).toBeVisible();
+  });
+
+  test("Close discards an upload that wasn't sent", async () => {
+    const { owner, ownerHeaders, client, projectId } = portal;
+    const id: string = await createForm("Close upload", [{ label: "Brief", type: "file", required: true }]);
+    await client.goto(formPage(projectId, id));
+    const page = client.getByRole("dialog", { name: "Close upload" });
+    await page.getByRole("button", { name: "Start" }).click({ timeout: 15000 });
+    await page.getByLabel("Brief").setInputFiles({ name: "abandoned-brief.txt", mimeType: "text/plain", buffer: Buffer.from("x") });
+    await expect(page.getByText("abandoned-brief.txt")).toBeVisible();
+    await page.getByRole("link", { name: "Close" }).click();
+    await client.waitForURL(`${WEB}/portal/projects/${projectId}`);
+
+    await expect
+      .poll(async () => {
+        const res: APIResponse = await owner.request.get(`${API}/files/project/${projectId}?limit=100`, { headers: ownerHeaders });
+        const body: { data: { filename: string }[] } = await res.json();
+        return body.data.some((f: { filename: string }) => f.filename === "abandoned-brief.txt");
+      }, { timeout: 10000 })
+      .toBe(false);
   });
 
   test("forms sit on the client's project page, with no Forms tab", async () => {

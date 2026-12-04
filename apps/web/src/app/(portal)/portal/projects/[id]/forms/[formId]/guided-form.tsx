@@ -3,7 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { CheckCircle2 } from "lucide-react";
-import { apiFetch } from "@/lib/api";
+import { ApiError, apiFetch } from "@/lib/api";
+import { FormAnswer } from "@/components/form-answer";
+import { discardFormUpload, UploadTracker } from "@/lib/form-uploads";
 import { usePreviewMode } from "@/lib/preview-mode";
 import { useSession } from "@/lib/session-context";
 import { usePortalBrand } from "@/lib/portal-brand";
@@ -51,8 +53,13 @@ export function GuidedForm({ form, projectId, editing: editRequested }: GuidedFo
     () => draft?.answers ?? (editing ? startingAnswers(form) : {}),
   );
   const [step, setStep] = useState<Step>(() => draft?.step ?? (editing ? { kind: "review" } : { kind: "welcome" }));
-  const [basedOn] = useState<string>(() => draft?.basedOn ?? form.updatedAt);
-  const [picked] = useState<AnswerFile[]>(() => draft?.picked ?? form.files);
+  const [basedOn, setBasedOn] = useState<string>(() => draft?.basedOn ?? form.updatedAt);
+  const [picked, setPicked] = useState<AnswerFile[]>(() => draft?.picked ?? form.files);
+  const [uploads] = useState<UploadTracker>(() => new UploadTracker(discardFormUpload, draft?.uploads));
+  const [uploading, setUploading] = useState<number>(0);
+  // Answers another client sent while this one was filling the form in.
+  const [theirs, setTheirs] = useState<Pick<PortalForm, "answers" | "files"> | null>(null);
+  const [showTheirs, setShowTheirs] = useState<boolean>(false);
   // Once the client has seen the review, each changed answer goes back to it.
   const [reviewed, setReviewed] = useState<boolean>(() => step.kind === "review");
   // Counts tries at an empty required answer, so the shake replays each time.
@@ -60,21 +67,26 @@ export function GuidedForm({ form, projectId, editing: editRequested }: GuidedFo
   const [sending, setSending] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const pickTimer: React.MutableRefObject<ReturnType<typeof setTimeout> | null> = useRef(null);
+  const leaveTimer: React.MutableRefObject<ReturnType<typeof setTimeout> | null> = useRef(null);
 
   // A refresh picks up here; the thank-you screen is the end, so it isn't kept.
   useEffect(() => {
     if (step.kind === "thanks") return;
-    saveDraft(window.sessionStorage, form.id, { answers, step, uploads: [], picked, basedOn });
-  }, [form.id, answers, step, picked, basedOn]);
+    saveDraft(window.sessionStorage, form.id, { answers, step, uploads: uploads.ids(), picked, basedOn });
+  }, [form.id, answers, step, picked, basedOn, uploads]);
 
-  // Leaving (Close, Back, another page) keeps nothing.
-  useEffect(
-    () => () => {
+  // Leaving (Close, Back, another page) keeps nothing: the draft goes, and uploads not sent are
+  // discarded. Deferred a tick so React's development remount (mount, unmount, mount) doesn't count.
+  useEffect(() => {
+    if (leaveTimer.current) clearTimeout(leaveTimer.current);
+    return () => {
       if (pickTimer.current) clearTimeout(pickTimer.current);
-      clearDraft(window.sessionStorage, form.id);
-    },
-    [form.id],
-  );
+      leaveTimer.current = setTimeout(() => {
+        uploads.leave();
+        clearDraft(window.sessionStorage, form.id);
+      }, 0);
+    };
+  }, [form.id, uploads]);
 
   const go = (next: Step): void => {
     setMissing(0);
@@ -83,6 +95,7 @@ export function GuidedForm({ form, projectId, editing: editRequested }: GuidedFo
   };
 
   const advance = (index: number, value?: string): void => {
+    if (uploading > 0) return;
     const field: FormField = fields[index];
     if (!preview && missingRequired(field, value ?? answers[field.id])) {
       setMissing((n: number) => n + 1);
@@ -100,6 +113,16 @@ export function GuidedForm({ form, projectId, editing: editRequested }: GuidedFo
     setAnswers((prev: Record<string, string>) => ({ ...prev, [field.id]: value }));
   };
 
+  const fileAnswered = (field: FormField, file: AnswerFile | null): void => {
+    uploads.replace(answers[field.id]);
+    if (file) {
+      uploads.add(file.id);
+      setPicked((prev: AnswerFile[]) => [...prev, file]);
+    }
+    setMissing(0);
+    setAnswer(field, file?.id ?? "");
+  };
+
   const pick = (index: number, option: string): void => {
     setAnswer(fields[index], option);
     if (pickTimer.current) clearTimeout(pickTimer.current);
@@ -107,7 +130,8 @@ export function GuidedForm({ form, projectId, editing: editRequested }: GuidedFo
   };
 
   const skip = (index: number): void => {
-    setAnswer(fields[index], "");
+    if (fields[index].type === "file") fileAnswered(fields[index], null);
+    else setAnswer(fields[index], "");
     go(reviewed || index === fields.length - 1 ? { kind: "review" } : { kind: "question", index: index + 1 });
   };
 
@@ -138,15 +162,37 @@ export function GuidedForm({ form, projectId, editing: editRequested }: GuidedFo
     }
     setSending(true);
     setError(null);
+    uploads.beginSend();
     try {
       await apiFetch(`/forms/${form.id}/submit`, { method: "POST", body: JSON.stringify({ answers, basedOn }) });
+      uploads.sendSucceeded(Object.values(answers));
       clearDraft(window.sessionStorage, form.id);
       go({ kind: "thanks" });
     } catch (err) {
       console.error("Failed to send form answers", err);
-      setError(err instanceof Error ? err.message : "Couldn't send your answers. Please try again.");
+      uploads.sendFailed();
+      if (err instanceof ApiError && err.status === 409) await showConflict();
+      else setError(err instanceof Error ? err.message : "Couldn't send your answers. Please try again.");
     } finally {
       setSending(false);
+    }
+  };
+
+  /** Someone else answered first: keep this client's answers, show theirs, and let a second send replace them. */
+  const showConflict = async (): Promise<void> => {
+    try {
+      const forms: PortalForm[] = await apiFetch<PortalForm[]>(`/forms/mine/${projectId}`);
+      const fresh: PortalForm | undefined = forms.find((f: PortalForm) => f.id === form.id);
+      if (!fresh) {
+        setError(`This form was removed by ${orgName}`);
+        return;
+      }
+      setBasedOn(fresh.updatedAt);
+      setTheirs({ answers: fresh.answers, files: fresh.files });
+      setShowTheirs(false);
+    } catch (err) {
+      console.error("Failed to reload the form after a conflict", err);
+      setError("Couldn't send your answers. Please try again.");
     }
   };
 
@@ -212,6 +258,31 @@ export function GuidedForm({ form, projectId, editing: editRequested }: GuidedFo
             sending={sending}
             disabled={preview}
             error={error}
+            banner={
+              theirs && (
+                <div role="status" className="rounded-xl border border-amber-400/60 bg-amber-500/10 p-4 space-y-3 text-sm">
+                  <p>Someone else on your project sent answers to this just now. Sending yours will replace them.</p>
+                  <button
+                    type="button"
+                    aria-expanded={showTheirs}
+                    onClick={() => setShowTheirs((open: boolean) => !open)}
+                    className="font-semibold text-[var(--primary)] hover:underline"
+                  >
+                    See their answers
+                  </button>
+                  {showTheirs && (
+                    <dl className="space-y-2">
+                      {fields.map((f: FormField) => (
+                        <div key={f.id}>
+                          <dt className="text-xs text-[var(--muted-foreground)]">{f.label}</dt>
+                          <FormAnswer field={f} value={theirs.answers?.[f.id]} files={theirs.files} emptyText="No answer" />
+                        </div>
+                      ))}
+                    </dl>
+                  )}
+                </div>
+              )
+            }
             onEdit={(index: number) => go({ kind: "question", index })}
             onSend={() => void send()}
           />
@@ -256,6 +327,11 @@ export function GuidedForm({ form, projectId, editing: editRequested }: GuidedFo
             setAnswer(field, value);
           }}
           onPicked={(option: string) => pick(index, option)}
+          projectId={projectId}
+          file={picked.find((f: AnswerFile) => f.id === answers[field.id]) ?? null}
+          onUploaded={(file: AnswerFile) => fileAnswered(field, file)}
+          onRemoved={() => fileAnswered(field, null)}
+          onUploading={(on: boolean) => setUploading((n: number) => n + (on ? 1 : -1))}
         />
         {missing > 0 && (
           <p key={missing} role="alert" className={`${styles.shake} text-sm text-red-500`}>
@@ -266,7 +342,8 @@ export function GuidedForm({ form, projectId, editing: editRequested }: GuidedFo
           <button
             type="button"
             onClick={() => advance(index)}
-            className="px-6 py-3 rounded-xl bg-[var(--primary)] text-white font-semibold hover:opacity-90"
+            disabled={uploading > 0}
+            className="px-6 py-3 rounded-xl bg-[var(--primary)] text-white font-semibold hover:opacity-90 disabled:opacity-50"
           >
             OK
           </button>

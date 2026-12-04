@@ -1057,7 +1057,7 @@ describe("deliverable notifications", () => {
 describe("form request notifications", () => {
   const FORM = { projectForm: { findUnique: mock((): Promise<unknown> => Promise.resolve({ title: "Kickoff questionnaire", projectId: "proj-1", organizationId: "org-1" })) } };
 
-  test("emails each client on the project a link to the project in their portal", async () => {
+  test("emails each client a link straight to the form", async () => {
     const { mail, service } = build(FORM);
 
     service.notifyFormRequested("form-1");
@@ -1069,7 +1069,7 @@ describe("form request notifications", () => {
       expect.objectContaining({
         formTitle: "Kickoff questionnaire",
         projectName: "Test Project",
-        portalUrl: "http://localhost:3000/portal/projects/proj-1",
+        portalUrl: "http://localhost:3000/portal/projects/proj-1/forms/form-1",
       }),
     );
   });

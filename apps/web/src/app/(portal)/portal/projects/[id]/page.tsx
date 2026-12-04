@@ -743,7 +743,7 @@ export default function PortalProjectDetailPage() {
         {/* Left Column (2 cols) */}
         <div className="lg:col-span-2 space-y-6 min-w-0">
           {/* Forms waiting on the client come first; answered ones stay as one line each. */}
-          <PortalFormsSection projectId={id} onSent={loadProject} />
+          <PortalFormsSection projectId={id} />
 
           {/* Actionable "Needs your review" Deliverable Highlight */}
           {highlightedReviewItem && (

@@ -150,8 +150,8 @@ export class NotificationsService {
     const clients: Array<{ id: string; name: string; email: string }> = await this.getProjectClients(form.projectId);
     if (clients.length === 0) return;
 
-    // Waiting forms show at the top of the client's project page, so no tab is needed.
-    const link: string = this.portalProjectPath(form.projectId);
+    // Straight to the form, which the client fills in full screen.
+    const link: string = `${this.portalProjectPath(form.projectId)}/forms/${formId}`;
     const subject: string = `Please fill in: ${form.title}`;
     this.createInAppAndPush(
       clients.map((c: { id: string }) => c.id),

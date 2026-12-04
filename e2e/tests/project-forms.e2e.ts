@@ -68,7 +68,17 @@ test.describe.serial("Project forms", () => {
         const body: { data: { title: string; link: string | null }[] } = await res.json();
         return body.data.find((n) => n.title === "Please fill in: Kickoff questionnaire")?.link;
       }, { timeout: 10000 })
-      .toBe(`/portal/projects/${portal.projectId}`);
+      .toBe(`/portal/projects/${portal.projectId}/forms/${await formId("Kickoff questionnaire")}`);
+  });
+
+  test("the waiting card on the project page opens the form", async () => {
+    const { client, projectId } = portal;
+    await client.goto(`${WEB}/portal/projects/${projectId}`);
+    const card = client.getByRole("region", { name: "Kickoff questionnaire" });
+    await expect(card.getByText("Waiting on you")).toBeVisible({ timeout: 15000 });
+    await expect(card.getByText("2 questions · about 2 min")).toBeVisible();
+    await card.getByRole("link", { name: "Start" }).click();
+    await expect(client.getByRole("dialog", { name: "Kickoff questionnaire" }).getByRole("button", { name: "Start" })).toBeVisible();
   });
 
   test("the client answers it one question at a time, from the keyboard", async () => {
@@ -111,11 +121,16 @@ test.describe.serial("Project forms", () => {
     const { owner, client, projectId } = portal;
     await client.goto(`${WEB}/portal/projects/${projectId}`);
     await client.getByRole("button", { name: /Kickoff questionnaire/ }).click();
-    await client.getByRole("button", { name: "Edit answers" }).click();
-    await expect(client.getByLabel("Company name")).toHaveValue("Mojoh");
+    await client.getByRole("link", { name: "Edit answers" }).click();
+    const review = client.getByRole("region", { name: "Review your answers" });
+    await expect(review.getByText("Mojoh", { exact: true })).toBeVisible({ timeout: 15000 });
+    await review.getByRole("button", { name: "Change Company name" }).click();
     await client.getByLabel("Company name").fill("Mojoh Coffee Co");
-    await client.getByRole("button", { name: "Save changes" }).click();
-    await expect(client.getByText("Thanks, your answers were sent")).toBeVisible();
+    await client.keyboard.press("Enter");
+    await review.getByRole("button", { name: "Send changes" }).click();
+    await expect(client.getByText("Your changes were sent")).toBeVisible();
+    await client.getByRole("link", { name: "Back to the project" }).click();
+    await client.getByRole("button", { name: /Kickoff questionnaire/ }).click();
     await expect(client.getByText("Mojoh Coffee Co")).toBeVisible();
 
     await expect
@@ -252,11 +267,12 @@ test.describe.serial("Project forms", () => {
     await client.goto(`${WEB}/portal/projects/${projectId}`);
     await client.getByRole("button", { name: /Logo handover/ }).click();
     await expect(client.getByText("File removed")).toBeVisible({ timeout: 15000 });
-    await client.getByRole("button", { name: "Edit answers" }).click();
-    const card = client.getByRole("region", { name: "Logo handover" });
-    await card.getByRole("button", { name: "Save changes" }).click();
-    const input = card.getByLabel("Current logo");
-    expect(await input.evaluate((el: HTMLInputElement) => el.validity.valueMissing)).toBe(true);
+    await client.getByRole("link", { name: "Edit answers" }).click();
+    const review = client.getByRole("region", { name: "Review your answers" });
+    await expect(review.getByText("Skipped")).toBeVisible({ timeout: 15000 });
+    await review.getByRole("button", { name: "Send changes" }).click();
+    await expect(client.getByText("This one's required")).toBeVisible();
+    await expect(client.getByLabel("Current logo")).toBeAttached();
   });
 
   test("a file answer must be one the client uploaded to the project", async () => {

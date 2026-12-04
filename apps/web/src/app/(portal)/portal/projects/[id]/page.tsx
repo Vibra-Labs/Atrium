@@ -38,6 +38,8 @@ import {
   CreditCard,
   CheckCircle2,
 } from "lucide-react";
+import { ActivityIcon } from "@/components/activity-icon";
+import { activityActionBadge, activityActionColors, activityActionLabel, type ActionColors } from "@/lib/activity";
 import { deliverableStatus } from "@/lib/deliverable";
 import { linkify } from "@/lib/linkify";
 import { Embeds, type PreviewPrefs } from "@/lib/embeds";
@@ -56,6 +58,7 @@ import { usePreviewMode } from "@/lib/preview-mode";
 import { initials } from "@/lib/initials";
 import { PortalDeliverableReview, type PortalDeliverable } from "./components/portal-deliverable-review";
 import { PortalInvoicesSection } from "./components/portal-invoices-section";
+import { PortalFormsSection } from "./components/portal-forms-section";
 import { projectPhases } from "./phases";
 
 interface FileRecord {
@@ -739,6 +742,9 @@ export default function PortalProjectDetailPage() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
         {/* Left Column (2 cols) */}
         <div className="lg:col-span-2 space-y-6 min-w-0">
+          {/* Forms waiting on the client come first; answered ones stay as one line each. */}
+          <PortalFormsSection projectId={id} />
+
           {/* Actionable "Needs your review" Deliverable Highlight */}
           {highlightedReviewItem && (
             <section
@@ -926,32 +932,8 @@ export default function PortalProjectDetailPage() {
               {updates.map((entry) => {
                 if (entry.kind === "activity") {
                   const actorName = entry.actor?.name || "Someone";
-                  const actionLabels: Record<string, string> = {
-                    accepted: "accepted",
-                    declined: "declined",
-                    acknowledged: "acknowledged",
-                    signed: "signed",
-                    voted: "voted on",
-                    closed: "closed voting on",
-                    version_uploaded: "uploaded a new version of",
-                  };
-                  const actionBg: Record<string, string> = {
-                    accepted: "#dcfce7",
-                    declined: "#fee2e2",
-                    acknowledged: "#dbeafe",
-                    signed: "#ccfbf1",
-                    voted: "#fef3c7",
-                    closed: "#f3f4f6",
-                  };
-                  const actionFg: Record<string, string> = {
-                    accepted: "#15803d",
-                    declined: "#b91c1c",
-                    acknowledged: "#1d4ed8",
-                    signed: "#0f766e",
-                    voted: "#92400e",
-                    closed: "#374151",
-                  };
-                  const label = actionLabels[entry.action || ""] || entry.action;
+                  const colors: ActionColors = activityActionColors(entry.action);
+                  const label: string = activityActionLabel(entry.action);
 
                   return (
                     <div
@@ -960,9 +942,7 @@ export default function PortalProjectDetailPage() {
                       className="flex items-start gap-3 px-4 py-3 border border-[var(--border)] rounded-lg bg-[var(--muted)]/30"
                     >
                       <div className="mt-0.5">
-                        {entry.type === "document_response" && <FileCheck size={14} className="text-blue-500" />}
-                        {entry.type === "decision_vote" && <Vote size={14} className="text-amber-500" />}
-                        {entry.type === "decision_closed" && <Lock size={14} className="text-gray-500" />}
+                        <ActivityIcon type={entry.type} />
                       </div>
                       <div className="flex-1 min-w-0">
                         <p className="text-sm">
@@ -979,11 +959,11 @@ export default function PortalProjectDetailPage() {
                           <span
                             className="text-[10px] px-1.5 py-0.5 rounded-full font-medium"
                             style={{
-                              backgroundColor: actionBg[entry.action || ""] || "#f3f4f6",
-                              color: actionFg[entry.action || ""] || "#374151",
+                              backgroundColor: colors.bg,
+                              color: colors.text,
                             }}
                           >
-                            {entry.action}
+                            {activityActionBadge(entry.action)}
                           </span>
                           <span className="text-xs text-[var(--muted-foreground)]">
                             {formatRelativeTime(entry.createdAt)}

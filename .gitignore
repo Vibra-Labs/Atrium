@@ -28,3 +28,4 @@ docs/superpowers/
 # Local data and outreach exports
 atrium_signups*.csv
 marketing_email*.html
+.superpowers/

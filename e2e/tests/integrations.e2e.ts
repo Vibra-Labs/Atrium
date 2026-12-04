@@ -1,8 +1,8 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type APIResponse } from "@playwright/test";
 import { createHmac } from "node:crypto";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { getCsrfToken, getOrCreateProject, getPlanFeatures } from "./helpers";
+import { getCsrfToken, getOrCreateProject, getPlanFeatures, type PlanFeatureMap } from "./helpers";
 
 const API = "http://localhost:3001/api";
 
@@ -168,5 +168,33 @@ test.describe("Integrations", () => {
     await page.getByRole("button", { name: "Delete", exact: true }).last().click();
     await expect(page.getByText("Integration deleted")).toBeVisible();
     await expect(page.getByTestId("integration-row").filter({ hasText: name })).toHaveCount(0);
+  });
+
+  test("a webhook subscribed to form.sent hears about a new project form", async ({ request }) => {
+    const features: PlanFeatureMap = await getPlanFeatures(request);
+    test.skip(!features.integrations, "Integrations need a paid plan on this workspace");
+    const headers: Record<string, string> = { "x-csrf-token": getCsrfToken() };
+    const projectId: string = await getOrCreateProject(request, "E2E Integrations");
+
+    const created: APIResponse = await request.post(`${API}/integrations`, {
+      data: { type: "webhook", name: `E2E forms ${Date.now()}`, url: capture.url, events: ["form.sent"] },
+      headers,
+    });
+    expect(created.status()).toBe(201);
+    const destination: { id: string } = await created.json();
+
+    const title: string = `Integration form ${Date.now()}`;
+    const form: APIResponse = await request.post(`${API}/forms`, {
+      data: { projectId, title, fields: [{ label: "Company", type: "text", required: true }] },
+      headers,
+    });
+    expect(form.status()).toBe(201);
+
+    await expect
+      .poll(() => capture.received.find((c) => c.json.event === "form.sent" && c.json.detail === title), { timeout: 15_000 })
+      .toBeDefined();
+    expect(capture.received.find((c) => c.json.detail === title)!.json.project?.id).toBe(projectId);
+
+    await request.delete(`${API}/integrations/${destination.id}`, { headers });
   });
 });

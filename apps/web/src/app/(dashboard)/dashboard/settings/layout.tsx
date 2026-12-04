@@ -11,6 +11,7 @@ interface Section {
 const SECTIONS: Section[] = [
   { href: "/dashboard/settings/workspace", label: "General" },
   { href: "/dashboard/settings/branding", label: "Branding" },
+  { href: "/dashboard/settings/forms", label: "Form templates" },
   { href: "/dashboard/settings/team", label: "Team" },
   { href: "/dashboard/settings/billing", label: "Billing & Payments" },
   { href: "/dashboard/settings/integrations", label: "Integrations" },

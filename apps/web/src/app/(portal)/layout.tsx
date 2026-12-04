@@ -15,6 +15,7 @@ import { serverFetch } from "@/lib/server-api";
 import { twoFactorGatePage } from "@/lib/two-factor-gate";
 import { logoSrc as buildLogoSrc } from "@/lib/logo-src";
 import { SessionProvider } from "@/lib/session-context";
+import { PortalBrandProvider } from "@/lib/portal-brand";
 
 async function getBranding() {
   try {
@@ -98,6 +99,7 @@ export default async function PortalLayout({
       >
       <NotificationProvider>
       <PreviewModeProvider>
+      <PortalBrandProvider value={{ orgName: orgName || "Atrium", logoSrc, hideLogo: Boolean(branding?.hideLogo) }}>
         <div
           style={
             {
@@ -146,6 +148,7 @@ export default async function PortalLayout({
             </footer>
           )}
         </div>
+      </PortalBrandProvider>
       </PreviewModeProvider>
       </NotificationProvider>
       </SessionProvider>

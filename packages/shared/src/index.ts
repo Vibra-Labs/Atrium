@@ -230,6 +230,13 @@ export const INTEGRATION_EVENT_GROUPS = [
     ],
   },
   {
+    label: "Forms",
+    events: [
+      { id: "form.sent", label: "Form sent to clients" },
+      { id: "form.submitted", label: "Client answered a form" },
+    ],
+  },
+  {
     label: "Invoices",
     events: [
       { id: "invoice.sent", label: "Invoice sent" },
@@ -364,4 +371,42 @@ export function lifetimeSeatLabel(maxSeats: number, remaining: number): string {
   if (remaining <= 0) return "Sold out";
   if (maxSeats - remaining < LIFETIME_COUNTER_THRESHOLD) return `Limited to ${maxSeats} seats`;
   return `${remaining} of ${maxSeats} seats remaining`;
+}
+
+/**
+ * Kinds of entry in a project's activity timeline (activity_log.type).
+ * The column is plain text so new kinds need no migration: add them here and the
+ * API and both timelines must handle them before they typecheck.
+ */
+export const ACTIVITY_TYPES = [
+  "document_response",
+  "decision_vote",
+  "decision_closed",
+  "form_answered",
+  "form_edited",
+] as const;
+
+export type ActivityType = (typeof ACTIVITY_TYPES)[number];
+
+export function isActivityType(value: string): value is ActivityType {
+  return (ACTIVITY_TYPES as readonly string[]).includes(value);
+}
+
+/** What happened (activity_log.action), worded as the timeline shows it: "<who> <label> <what>". */
+export const ACTIVITY_ACTIONS = {
+  accepted: "accepted",
+  declined: "declined",
+  acknowledged: "acknowledged",
+  signed: "signed",
+  voted: "voted on",
+  closed: "closed voting on",
+  version_uploaded: "uploaded a new version of",
+  answered: "answered",
+  changed_answers: "changed their answers to",
+} as const;
+
+export type ActivityAction = keyof typeof ACTIVITY_ACTIONS;
+
+export function isActivityAction(value: string): value is ActivityAction {
+  return Object.prototype.hasOwnProperty.call(ACTIVITY_ACTIONS, value);
 }

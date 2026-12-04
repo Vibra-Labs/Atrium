@@ -59,11 +59,13 @@ export class FilesController {
   uploadMine(
     @UploadedFile() file: TempUploadedFile,
     @Query("projectId") projectId: string,
+    // Set by the portal's form questions, so the client can later discard an upload they didn't keep.
+    @Query("forForm") forForm: string | undefined,
     @CurrentOrg("id") orgId: string,
     @CurrentUser("id") userId: string,
   ) {
     if (!file) throw new BadRequestException("No file provided");
-    return this.filesService.uploadAsClient(file, projectId, orgId, userId);
+    return this.filesService.uploadAsClient(file, projectId, orgId, userId, forForm === "true");
   }
 
   @Get("project/:projectId")

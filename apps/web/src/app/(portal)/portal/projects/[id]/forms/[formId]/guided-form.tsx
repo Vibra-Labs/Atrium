@@ -1,0 +1,308 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { CheckCircle2 } from "lucide-react";
+import { apiFetch } from "@/lib/api";
+import { usePreviewMode } from "@/lib/preview-mode";
+import { useSession } from "@/lib/session-context";
+import { usePortalBrand } from "@/lib/portal-brand";
+import type { AnswerFile, FormField } from "@/lib/form-builder";
+import {
+  clearDraft,
+  continueKey,
+  estimateMinutes,
+  firstName,
+  loadDraft,
+  missingRequired,
+  optionForKey,
+  saveDraft,
+  startingAnswers,
+  type FormDraft,
+  type PortalForm,
+  type Step,
+} from "@/lib/guided-form";
+import { FormShell } from "./form-shell";
+import { QuestionInput } from "./question-input";
+import { ReviewScreen } from "./review-screen";
+import styles from "./guided-form.module.css";
+
+/** A choice shows as picked for a moment before the next question. */
+const PICK_DELAY_MS: number = 250;
+
+interface GuidedFormProps {
+  form: PortalForm;
+  projectId: string;
+  /** Opened to change answers already sent: starts on the review screen. */
+  editing: boolean;
+}
+
+/** A form, one question at a time: welcome, questions, review, thank you. */
+export function GuidedForm({ form, projectId, editing: editRequested }: GuidedFormProps): React.ReactElement {
+  const preview: boolean = !!usePreviewMode().preview;
+  const { userName } = useSession();
+  const { orgName } = usePortalBrand();
+  // An answered form opened from an old link is an edit too, never an empty flow.
+  const editing: boolean = editRequested || !!form.submittedAt;
+  const fields: FormField[] = form.fields;
+
+  const [draft] = useState<FormDraft | null>(() => loadDraft(window.sessionStorage, form.id));
+  const [answers, setAnswers] = useState<Record<string, string>>(
+    () => draft?.answers ?? (editing ? startingAnswers(form) : {}),
+  );
+  const [step, setStep] = useState<Step>(() => draft?.step ?? (editing ? { kind: "review" } : { kind: "welcome" }));
+  const [basedOn] = useState<string>(() => draft?.basedOn ?? form.updatedAt);
+  const [picked] = useState<AnswerFile[]>(() => draft?.picked ?? form.files);
+  // Once the client has seen the review, each changed answer goes back to it.
+  const [reviewed, setReviewed] = useState<boolean>(() => step.kind === "review");
+  // Counts tries at an empty required answer, so the shake replays each time.
+  const [missing, setMissing] = useState<number>(0);
+  const [sending, setSending] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
+  const pickTimer: React.MutableRefObject<ReturnType<typeof setTimeout> | null> = useRef(null);
+
+  // A refresh picks up here; the thank-you screen is the end, so it isn't kept.
+  useEffect(() => {
+    if (step.kind === "thanks") return;
+    saveDraft(window.sessionStorage, form.id, { answers, step, uploads: [], picked, basedOn });
+  }, [form.id, answers, step, picked, basedOn]);
+
+  // Leaving (Close, Back, another page) keeps nothing.
+  useEffect(
+    () => () => {
+      if (pickTimer.current) clearTimeout(pickTimer.current);
+      clearDraft(window.sessionStorage, form.id);
+    },
+    [form.id],
+  );
+
+  const go = (next: Step): void => {
+    setMissing(0);
+    if (next.kind === "review") setReviewed(true);
+    setStep(next);
+  };
+
+  const advance = (index: number, value?: string): void => {
+    const field: FormField = fields[index];
+    if (!preview && missingRequired(field, value ?? answers[field.id])) {
+      setMissing((n: number) => n + 1);
+      return;
+    }
+    go(reviewed || index === fields.length - 1 ? { kind: "review" } : { kind: "question", index: index + 1 });
+  };
+
+  const back = (index: number): void => {
+    if (index > 0) go({ kind: "question", index: index - 1 });
+    else go(reviewed ? { kind: "review" } : { kind: "welcome" });
+  };
+
+  const setAnswer = (field: FormField, value: string): void => {
+    setAnswers((prev: Record<string, string>) => ({ ...prev, [field.id]: value }));
+  };
+
+  const pick = (index: number, option: string): void => {
+    setAnswer(fields[index], option);
+    if (pickTimer.current) clearTimeout(pickTimer.current);
+    pickTimer.current = setTimeout(() => advance(index, option), PICK_DELAY_MS);
+  };
+
+  const skip = (index: number): void => {
+    setAnswer(fields[index], "");
+    go(reviewed || index === fields.length - 1 ? { kind: "review" } : { kind: "question", index: index + 1 });
+  };
+
+  const onQuestionKey = (index: number, e: React.KeyboardEvent<HTMLDivElement>): void => {
+    const target: HTMLElement = e.target as HTMLElement;
+    // Enter on a button (OK, Skip, Back) does what that button says.
+    if (target.tagName === "BUTTON" && target.getAttribute("role") !== "radio") return;
+    const field: FormField = fields[index];
+    const option: string | null = e.metaKey || e.ctrlKey || e.altKey ? null : optionForKey(field, e.key);
+    if (option !== null) {
+      e.preventDefault();
+      if (!preview) pick(index, option);
+      return;
+    }
+    const action: "continue" | "back" | null = continueKey(field.type, e);
+    if (action === null) return;
+    e.preventDefault();
+    if (action === "continue") advance(index);
+    else back(index);
+  };
+
+  const send = async (): Promise<void> => {
+    const firstMissing: number = fields.findIndex((f: FormField) => missingRequired(f, answers[f.id]));
+    if (firstMissing !== -1) {
+      setStep({ kind: "question", index: firstMissing });
+      setMissing(1);
+      return;
+    }
+    setSending(true);
+    setError(null);
+    try {
+      await apiFetch(`/forms/${form.id}/submit`, { method: "POST", body: JSON.stringify({ answers, basedOn }) });
+      clearDraft(window.sessionStorage, form.id);
+      go({ kind: "thanks" });
+    } catch (err) {
+      console.error("Failed to send form answers", err);
+      setError(err instanceof Error ? err.message : "Couldn't send your answers. Please try again.");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  if (step.kind === "welcome") {
+    const count: number = fields.length;
+    return (
+      <FormShell title={form.title} projectId={projectId} wash>
+        <div className={`${styles.enter} space-y-6`}>
+          <h1 className="font-serif text-4xl sm:text-6xl leading-[1.05]">{form.title}</h1>
+          {form.description && (
+            <p className="text-lg text-[var(--muted-foreground)] whitespace-pre-wrap">{form.description}</p>
+          )}
+          <p className="text-sm text-[var(--muted-foreground)]">
+            {count} {count === 1 ? "question" : "questions"} · about {estimateMinutes(count)} min
+          </p>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              autoFocus
+              onClick={() => go({ kind: "question", index: 0 })}
+              className="px-6 py-3 rounded-xl bg-[var(--primary)] text-white font-semibold hover:opacity-90"
+            >
+              Start <span aria-hidden="true">→</span>
+            </button>
+            <span className="text-xs text-[var(--muted-foreground)]">
+              press <b>Enter ↵</b>
+            </span>
+          </div>
+        </div>
+      </FormShell>
+    );
+  }
+
+  if (step.kind === "thanks") {
+    const first: string = firstName(userName);
+    return (
+      <FormShell title={form.title} projectId={projectId} wash>
+        <div className={`${styles.enter} space-y-6`}>
+          <CheckCircle2 size={56} className="text-[var(--primary)]" />
+          <h1 className="font-serif text-4xl sm:text-5xl leading-tight">
+            {editing ? "Your changes were sent" : `Thanks${first ? `, ${first}` : ""}. ${orgName} has your answers.`}
+          </h1>
+          <Link
+            href={`/portal/projects/${projectId}`}
+            className="inline-block px-6 py-3 rounded-xl border border-[var(--border)] font-semibold hover:bg-[var(--muted)]"
+          >
+            Back to the project
+          </Link>
+        </div>
+      </FormShell>
+    );
+  }
+
+  if (step.kind === "review") {
+    return (
+      <FormShell title={form.title} projectId={projectId} progress={1}>
+        <div className={styles.enter}>
+          <ReviewScreen
+            fields={fields}
+            answers={answers}
+            files={picked}
+            editing={editing}
+            sending={sending}
+            disabled={preview}
+            error={error}
+            onEdit={(index: number) => go({ kind: "question", index })}
+            onSend={() => void send()}
+          />
+        </div>
+      </FormShell>
+    );
+  }
+
+  const index: number = step.index;
+  const field: FormField = fields[index];
+  const inputId: string = `q-${field.id}`;
+  const labelId: string = `q-${field.id}-label`;
+  const Label: "h2" | "label" = field.type === "select" ? "h2" : "label";
+  return (
+    <FormShell title={form.title} projectId={projectId} progress={index / fields.length}>
+      <div key={field.id} className={`${styles.enter} space-y-8`} onKeyDown={(e) => onQuestionKey(index, e)}>
+        <div className="space-y-3">
+          <p aria-live="polite" className="text-xs font-bold tracking-widest uppercase text-[var(--primary)]">
+            Question {index + 1} of {fields.length}
+          </p>
+          <Label
+            id={labelId}
+            {...(Label === "label" ? { htmlFor: inputId } : {})}
+            className="block font-serif text-3xl sm:text-4xl leading-tight"
+          >
+            {field.label}
+            {field.required && (
+              <span aria-hidden="true" className="text-[var(--primary)]">
+                {" "}*
+              </span>
+            )}
+          </Label>
+        </div>
+        <QuestionInput
+          field={field}
+          inputId={inputId}
+          labelId={labelId}
+          value={answers[field.id] ?? ""}
+          disabled={preview}
+          onChange={(value: string) => {
+            setMissing(0);
+            setAnswer(field, value);
+          }}
+          onPicked={(option: string) => pick(index, option)}
+        />
+        {missing > 0 && (
+          <p key={missing} role="alert" className={`${styles.shake} text-sm text-red-500`}>
+            This one&apos;s required
+          </p>
+        )}
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={() => advance(index)}
+            className="px-6 py-3 rounded-xl bg-[var(--primary)] text-white font-semibold hover:opacity-90"
+          >
+            OK
+          </button>
+          {!field.required && (
+            <button
+              type="button"
+              onClick={() => skip(index)}
+              className="px-4 py-3 rounded-xl text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--muted)]"
+            >
+              Skip
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => back(index)}
+            className="px-4 py-3 rounded-xl text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--muted)]"
+          >
+            Back
+          </button>
+          <span className="text-xs text-[var(--muted-foreground)]">
+            {field.type === "textarea" ? (
+              <>
+                press <b>Cmd/Ctrl + Enter ↵</b>
+              </>
+            ) : field.type === "select" ? (
+              <>
+                press a <b>letter</b> to pick
+              </>
+            ) : (
+              <>
+                press <b>Enter ↵</b>
+              </>
+            )}
+          </span>
+        </div>
+      </div>
+    </FormShell>
+  );
+}

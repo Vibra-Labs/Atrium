@@ -6,8 +6,32 @@ import type { APIResponse } from "@playwright/test";
 const API = "http://localhost:3001/api";
 const WEB = "http://localhost:3000";
 
+function formPage(projectId: string, formId: string, edit: boolean = false): string {
+  return `${WEB}/portal/projects/${projectId}/forms/${formId}${edit ? "?edit=1" : ""}`;
+}
+
 test.describe.serial("Project forms", () => {
   let portal: PortalClientProject;
+
+  /** The id of the project's form with this title, looked up as the team. */
+  async function formId(title: string): Promise<string> {
+    const res: APIResponse = await portal.owner.request.get(`${API}/forms/project/${portal.projectId}`, {
+      headers: portal.ownerHeaders,
+    });
+    const forms: { id: string; title: string }[] = await res.json();
+    const form: { id: string } | undefined = forms.find((f: { title: string }) => f.title === title);
+    if (!form) throw new Error(`No form called ${title}`);
+    return form.id;
+  }
+
+  async function createForm(title: string, fields: Record<string, unknown>[]): Promise<string> {
+    const created: APIResponse = await portal.owner.request.post(`${API}/forms`, {
+      headers: portal.ownerHeaders,
+      data: { projectId: portal.projectId, title, fields },
+    });
+    expect(created.status()).toBe(201);
+    return ((await created.json()) as { id: string }).id;
+  }
 
   test.beforeAll(async ({ browser }) => {
     portal = await createPortalClientProject(browser, "forms", "Forms E2E");
@@ -47,22 +71,31 @@ test.describe.serial("Project forms", () => {
       .toBe(`/portal/projects/${portal.projectId}`);
   });
 
-  test("the client answers it in the portal", async () => {
+  test("the client answers it one question at a time, from the keyboard", async () => {
     const { client, projectId } = portal;
-    await client.goto(`${WEB}/portal/projects/${projectId}`);
-    await expect(client.getByRole("heading", { name: "Kickoff questionnaire" })).toBeVisible({ timeout: 15000 });
+    await client.goto(formPage(projectId, await formId("Kickoff questionnaire")));
+    const page = client.getByRole("dialog", { name: "Kickoff questionnaire" });
+    await expect(page.getByRole("heading", { name: "Kickoff questionnaire" })).toBeVisible({ timeout: 15000 });
+    await expect(page.getByText("2 questions · about 2 min")).toBeVisible();
 
-    // The browser stops an empty required answer before anything is sent.
-    await client.getByRole("button", { name: "Send answers" }).click();
-    const companyName = client.getByLabel("Company name");
-    expect(await companyName.evaluate((el: HTMLInputElement) => el.validity.valueMissing)).toBe(true);
-    await expect(client.getByText("Thanks, your answers were sent")).toHaveCount(0);
+    await client.keyboard.press("Enter");
+    await expect(page.getByText("Question 1 of 2")).toBeVisible();
+    await client.keyboard.press("Enter");
+    await expect(page.getByText("This one's required")).toBeVisible();
+    await client.keyboard.type("Mojo");
+    await client.keyboard.press("Enter");
+    await expect(page.getByText("Question 2 of 2")).toBeVisible();
+    await client.keyboard.press("b");
 
-    await client.getByLabel("Company name").fill("Mojoh");
-    await client.getByLabel("Budget").selectOption("Large");
-    await client.getByRole("button", { name: "Send answers" }).click();
-    await expect(client.getByText("Thanks, your answers were sent")).toBeVisible();
-    await expect(client.getByRole("button", { name: "Send answers" })).toHaveCount(0);
+    const review = page.getByRole("region", { name: "Review your answers" });
+    await expect(review.getByText("Mojo", { exact: true })).toBeVisible();
+    await expect(review.getByText("Large", { exact: true })).toBeVisible();
+    await review.getByRole("button", { name: "Change Company name" }).click();
+    await page.getByLabel("Company name").fill("Mojoh");
+    await client.keyboard.press("Enter");
+    await expect(review.getByText("Mojoh", { exact: true })).toBeVisible();
+    await review.getByRole("button", { name: "Send answers" }).click();
+    await expect(page.getByText(/^Thanks, .+\. .+ has your answers\.$/)).toBeVisible();
   });
 
   test("the team sees the answers", async () => {
@@ -286,6 +319,88 @@ test.describe.serial("Project forms", () => {
     expect(stale.status()).toBe(409);
   });
 
+  test("an optional question can be skipped, and shows as skipped", async () => {
+    const { owner, ownerHeaders, client, projectId } = portal;
+    const id: string = await createForm("Nice to know", [
+      { label: "Favourite colour", type: "text", required: false },
+      { label: "Anything else?", type: "textarea", required: false },
+    ]);
+    await client.goto(formPage(projectId, id));
+    const page = client.getByRole("dialog", { name: "Nice to know" });
+    await page.getByRole("button", { name: "Start" }).click({ timeout: 15000 });
+    await page.getByRole("button", { name: "Skip" }).click();
+    await expect(page.getByText("Question 2 of 2")).toBeVisible();
+    await page.getByRole("button", { name: "Skip" }).click();
+    const review = page.getByRole("region", { name: "Review your answers" });
+    await expect(review.getByText("Skipped")).toHaveCount(2);
+    await review.getByRole("button", { name: "Send answers" }).click();
+    await expect(page.getByText(/has your answers\.$/)).toBeVisible();
+
+    const list: APIResponse = await owner.request.get(`${API}/forms/project/${projectId}`, { headers: ownerHeaders });
+    const forms: { id: string; submittedAt: string | null }[] = await list.json();
+    expect(forms.find((f: { id: string }) => f.id === id)?.submittedAt).toBeTruthy();
+  });
+
+  test("a refresh picks up where the client was", async () => {
+    const { client, projectId } = portal;
+    const id: string = await createForm("Refresh check", [
+      { label: "First thing", type: "text", required: true },
+      { label: "Second thing", type: "text", required: true },
+    ]);
+    await client.goto(formPage(projectId, id));
+    const page = client.getByRole("dialog", { name: "Refresh check" });
+    await page.getByRole("button", { name: "Start" }).click({ timeout: 15000 });
+    await page.getByLabel("First thing").fill("Kept");
+    await page.getByRole("button", { name: "OK" }).click();
+    await expect(page.getByText("Question 2 of 2")).toBeVisible();
+
+    await client.reload();
+    await expect(page.getByText("Question 2 of 2")).toBeVisible({ timeout: 15000 });
+    await page.getByRole("button", { name: "Back" }).click();
+    await expect(page.getByLabel("First thing")).toHaveValue("Kept");
+  });
+
+  test("Close leaves without keeping anything", async () => {
+    const { client, projectId } = portal;
+    const id: string = await createForm("Close check", [{ label: "Only thing", type: "text", required: true }]);
+    await client.goto(formPage(projectId, id));
+    const page = client.getByRole("dialog", { name: "Close check" });
+    await page.getByRole("button", { name: "Start" }).click({ timeout: 15000 });
+    await page.getByLabel("Only thing").fill("Dropped");
+    await page.getByRole("link", { name: "Close" }).click();
+    await client.waitForURL(`${WEB}/portal/projects/${projectId}`);
+
+    await client.goto(formPage(projectId, id));
+    await page.getByRole("button", { name: "Start" }).click({ timeout: 15000 });
+    await expect(page.getByLabel("Only thing")).toHaveValue("");
+  });
+
+  test("a choice question with more options than letters", async () => {
+    const { client, projectId } = portal;
+    const options: string[] = Array.from({ length: 30 }, (_: unknown, i: number) => `Option ${i + 1}`);
+    const id: string = await createForm("Long list", [{ label: "Pick one", type: "select", required: true, options }]);
+    await client.goto(formPage(projectId, id));
+    const page = client.getByRole("dialog", { name: "Long list" });
+    await page.getByRole("button", { name: "Start" }).click({ timeout: 15000 });
+    await page.getByRole("radio", { name: "Option 30" }).click();
+    const review = page.getByRole("region", { name: "Review your answers" });
+    await expect(review.getByText("Option 30", { exact: true })).toBeVisible();
+  });
+
+  test("the team previewing as a client can step through but not send", async () => {
+    const { owner, client, projectId } = portal;
+    const id: string = await createForm("Preview check", [{ label: "Anything", type: "text", required: false }]);
+    const me: APIResponse = await client.request.get(`${API}/auth/get-session`);
+    const clientId: string = ((await me.json()) as { user: { id: string } }).user.id;
+    await owner.goto(`${formPage(projectId, id)}?previewAs=${clientId}`);
+    const page = owner.getByRole("dialog", { name: "Preview check" });
+    await page.getByRole("button", { name: "Start" }).click({ timeout: 15000 });
+    await expect(page.getByLabel("Anything")).toBeDisabled();
+    await page.getByRole("button", { name: "Skip" }).click();
+    await expect(page.getByRole("region", { name: "Review your answers" }).getByRole("button", { name: "Send answers" })).toBeDisabled();
+    await owner.evaluate(() => window.sessionStorage.removeItem("atrium:previewAs"));
+  });
+
   test("forms sit on the client's project page, with no Forms tab", async () => {
     const { client, projectId } = portal;
     await client.goto(`${WEB}/portal/projects/${projectId}`);
@@ -304,6 +419,8 @@ test.describe.serial("Project forms", () => {
     const archived: APIResponse = await owner.request.post(`${API}/projects/${projectId}/archive`, { headers: ownerHeaders });
     expect(archived.ok()).toBe(true);
     try {
+      await client.goto(formPage(projectId, form.id));
+      await expect(client.getByText("This project is closed")).toBeVisible({ timeout: 15000 });
       const sent: APIResponse = await client.request.post(`${API}/forms/${form.id}/submit`, {
         data: { answers: { f1: "Great" } },
         headers: { "x-csrf-token": await getCsrfTokenFromContext(client.context()) },

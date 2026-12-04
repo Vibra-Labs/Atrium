@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { createPortalClientProject, getCsrfTokenFromContext } from "./helpers";
 import type { PortalClientProject } from "./helpers";
-import type { APIResponse } from "@playwright/test";
+import type { APIResponse, BrowserContext, Page } from "@playwright/test";
 
 const API = "http://localhost:3001/api";
 const WEB = "http://localhost:3000";
@@ -577,6 +577,33 @@ test.describe.serial("Project forms", () => {
     await expect(review.getByRole("button", { name: "Send answers" })).toBeVisible();
     await client.waitForTimeout(500);
     await expect(page.getByText(/has your answers\.$/)).toHaveCount(0);
+  });
+
+  test("keyboard hints show with a keyboard, not on a touch phone", async ({ browser }) => {
+    const { client, projectId } = portal;
+    const id: string = await createForm("Hint check", [{ label: "Name", type: "text", required: true }]);
+    await client.goto(formPage(projectId, id));
+    const desk = client.getByRole("dialog", { name: "Hint check" });
+    await expect(desk.getByText("press Enter ↵")).toBeVisible({ timeout: 15000 });
+
+    const phone: BrowserContext = await browser.newContext({
+      storageState: await client.context().storageState(),
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+    });
+    try {
+      const page: Page = await phone.newPage();
+      await page.goto(formPage(projectId, id));
+      const dialog = page.getByRole("dialog", { name: "Hint check" });
+      await expect(dialog.getByRole("button", { name: "Start" })).toBeVisible({ timeout: 15000 });
+      await expect(dialog.getByText("press Enter ↵")).toBeHidden();
+      await dialog.getByRole("button", { name: "Start" }).click();
+      await expect(dialog.getByText("Question 1 of 1")).toBeVisible();
+      await expect(dialog.getByText("press Enter ↵")).toBeHidden();
+    } finally {
+      await phone.close();
+    }
   });
 
   test("forms sit on the client's project page, with no Forms tab", async () => {

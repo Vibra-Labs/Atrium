@@ -52,3 +52,10 @@
     transition: none;
   }
 }
+
+/* Keyboard hints mean nothing on a touch screen with no keyboard. */
+@media (hover: none) and (pointer: coarse) {
+  .keyHint {
+    display: none;
+  }
+}

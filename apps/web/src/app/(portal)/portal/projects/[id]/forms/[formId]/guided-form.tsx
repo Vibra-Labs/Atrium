@@ -231,7 +231,7 @@ export function GuidedForm({ form, projectId, editing: editRequested }: GuidedFo
             >
               Start <span aria-hidden="true">→</span>
             </button>
-            <span className="text-xs text-[var(--muted-foreground)]">
+            <span className={`${styles.keyHint} text-xs text-[var(--muted-foreground)]`}>
               press <b>Enter ↵</b>
             </span>
           </div>
@@ -384,7 +384,7 @@ export function GuidedForm({ form, projectId, editing: editRequested }: GuidedFo
           >
             Back
           </button>
-          <span className="text-xs text-[var(--muted-foreground)]">
+          <span className={`${styles.keyHint} text-xs text-[var(--muted-foreground)]`}>
             {field.type === "textarea" ? (
               <>
                 press <b>Cmd/Ctrl + Enter ↵</b>

@@ -1,6 +1,10 @@
 import { describe, expect, it } from "bun:test";
 import {
+  clearDraft,
   continueKey,
+  loadDraft,
+  saveDraft,
+  type FormDraft,
   estimateMinutes,
   firstName,
   missingRequired,
@@ -99,5 +103,51 @@ describe("guided form", () => {
     expect(firstName("Greg Stenson")).toBe("Greg");
     expect(firstName("  Greg ")).toBe("Greg");
     expect(firstName("")).toBe("");
+  });
+});
+
+type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+function memoryStorage(): Store {
+  const items: Map<string, string> = new Map();
+  return {
+    getItem: (k: string): string | null => items.get(k) ?? null,
+    setItem: (k: string, v: string): void => void items.set(k, v),
+    removeItem: (k: string): void => void items.delete(k),
+  };
+}
+
+const DRAFT: FormDraft = {
+  answers: { f1: "Mojoh" },
+  step: { kind: "question", index: 2 },
+  uploads: ["file-9"],
+  picked: [{ id: "file-9", filename: "logo.png" }],
+  basedOn: "2026-12-01T10:00:00.000Z",
+};
+
+describe("guided form drafts", () => {
+  it("gives back the draft it saved, with the form version it started from", () => {
+    const storage: Store = memoryStorage();
+    saveDraft(storage, "form-1", DRAFT);
+    expect(loadDraft(storage, "form-1")).toEqual(DRAFT);
+  });
+
+  it("keeps each form's draft apart", () => {
+    const storage: Store = memoryStorage();
+    saveDraft(storage, "form-1", DRAFT);
+    expect(loadDraft(storage, "form-2")).toBeNull();
+  });
+
+  it("ignores a draft it can't read", () => {
+    const storage: Store = memoryStorage();
+    storage.setItem("atrium:form-draft:form-1", "{");
+    expect(loadDraft(storage, "form-1")).toBeNull();
+  });
+
+  it("forgets a cleared draft", () => {
+    const storage: Store = memoryStorage();
+    saveDraft(storage, "form-1", DRAFT);
+    clearDraft(storage, "form-1");
+    expect(loadDraft(storage, "form-1")).toBeNull();
   });
 });

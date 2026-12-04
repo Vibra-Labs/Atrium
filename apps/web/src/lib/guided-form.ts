@@ -79,3 +79,38 @@ export function continueKey(fieldType: FieldType, e: KeyPress): "continue" | "ba
 export function firstName(fullName: string): string {
   return fullName.trim().split(/\s+/)[0] ?? "";
 }
+
+/** A form in progress, kept for the tab so a refresh picks up where the client was. */
+export interface FormDraft {
+  answers: Record<string, string>;
+  step: Step;
+  /** Files uploaded while filling it in, not yet sent. */
+  uploads: string[];
+  /** Names of files picked as answers, for showing them again. */
+  picked: AnswerFile[];
+  /** The form's updatedAt when the client started, so a resumed draft can't silently overwrite newer answers. */
+  basedOn: string;
+}
+
+function draftKey(formId: string): string {
+  return `atrium:form-draft:${formId}`;
+}
+
+export function loadDraft(storage: Pick<Storage, "getItem">, formId: string): FormDraft | null {
+  const raw: string | null = storage.getItem(draftKey(formId));
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as FormDraft;
+  } catch (err) {
+    console.error("Ignoring a form draft that couldn't be read", err);
+    return null;
+  }
+}
+
+export function saveDraft(storage: Pick<Storage, "setItem">, formId: string, draft: FormDraft): void {
+  storage.setItem(draftKey(formId), JSON.stringify(draft));
+}
+
+export function clearDraft(storage: Pick<Storage, "removeItem">, formId: string): void {
+  storage.removeItem(draftKey(formId));
+}

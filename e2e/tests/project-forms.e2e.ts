@@ -502,6 +502,83 @@ test.describe.serial("Project forms", () => {
       .toBe(false);
   });
 
+  test("an upload still running blocks Skip and Back, and Close discards it once it lands", async () => {
+    const { owner, ownerHeaders, client, projectId } = portal;
+    const id: string = await createForm("Slow upload", [{ label: "Moodboard", type: "file", required: false }]);
+    let release: () => void = () => {};
+    const gate: Promise<void> = new Promise<void>((resolve: () => void) => {
+      release = resolve;
+    });
+    await client.route("**/api/files/upload/mine**", async (route) => {
+      await gate;
+      await route.continue();
+    });
+    try {
+      await client.goto(formPage(projectId, id));
+      const page = client.getByRole("dialog", { name: "Slow upload" });
+      await page.getByRole("button", { name: "Start" }).click({ timeout: 15000 });
+      await page.getByLabel("Moodboard").setInputFiles({ name: "late-moodboard.txt", mimeType: "text/plain", buffer: Buffer.from("x") });
+      await expect(page.getByText("Uploading…")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Skip" })).toBeDisabled();
+      await expect(page.getByRole("button", { name: "Back" })).toBeDisabled();
+      await page.getByRole("link", { name: "Close" }).click();
+      await client.waitForURL(`${WEB}/portal/projects/${projectId}`);
+      release();
+      await expect
+        .poll(async () => {
+          const res: APIResponse = await owner.request.get(`${API}/files/project/${projectId}?limit=100`, { headers: ownerHeaders });
+          const body: { data: { filename: string }[] } = await res.json();
+          return body.data.some((f: { filename: string }) => f.filename === "late-moodboard.txt");
+        }, { timeout: 10000, intervals: [1000] })
+        .toBe(false);
+    } finally {
+      release();
+      await client.unroute("**/api/files/upload/mine**");
+    }
+  });
+
+  test("a form deleted while the client is on review says it was removed", async () => {
+    const { owner, ownerHeaders, client, projectId } = portal;
+    const id: string = await createForm("Gone soon", [{ label: "Anything", type: "text", required: true }]);
+    await client.goto(formPage(projectId, id));
+    const page = client.getByRole("dialog", { name: "Gone soon" });
+    await page.getByRole("button", { name: "Start" }).click({ timeout: 15000 });
+    await page.getByLabel("Anything").fill("Hello");
+    await page.getByRole("button", { name: "OK" }).click();
+    const removed: APIResponse = await owner.request.delete(`${API}/forms/${id}`, { headers: ownerHeaders });
+    expect(removed.status()).toBe(204);
+    await page.getByRole("region", { name: "Review your answers" }).getByRole("button", { name: "Send answers" }).click();
+    await expect(client.getByRole("heading", { name: /^This form was removed by / })).toBeVisible();
+  });
+
+  test("Enter on the focused choice picks it", async () => {
+    const { client, projectId } = portal;
+    const id: string = await createForm("Enter pick", [
+      { label: "Size", type: "select", required: true, options: ["Small", "Large"] },
+    ]);
+    await client.goto(formPage(projectId, id));
+    const page = client.getByRole("dialog", { name: "Enter pick" });
+    await page.getByRole("button", { name: "Start" }).click({ timeout: 15000 });
+    await expect(page.getByRole("radio", { name: "Small" })).toBeFocused();
+    await client.keyboard.press("Enter");
+    await expect(page.getByRole("region", { name: "Review your answers" }).getByText("Small", { exact: true })).toBeVisible();
+  });
+
+  test("a double Enter on the last question stops at the review", async () => {
+    const { client, projectId } = portal;
+    const id: string = await createForm("Double enter", [{ label: "Name", type: "text", required: true }]);
+    await client.goto(formPage(projectId, id));
+    const page = client.getByRole("dialog", { name: "Double enter" });
+    await page.getByRole("button", { name: "Start" }).click({ timeout: 15000 });
+    await page.getByLabel("Name").fill("Greg");
+    await client.keyboard.press("Enter");
+    await client.keyboard.press("Enter");
+    const review = page.getByRole("region", { name: "Review your answers" });
+    await expect(review.getByRole("button", { name: "Send answers" })).toBeVisible();
+    await client.waitForTimeout(500);
+    await expect(page.getByText(/has your answers\.$/)).toHaveCount(0);
+  });
+
   test("forms sit on the client's project page, with no Forms tab", async () => {
     const { client, projectId } = portal;
     await client.goto(`${WEB}/portal/projects/${projectId}`);

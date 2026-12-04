@@ -68,8 +68,9 @@ interface KeyPress {
  */
 export function continueKey(fieldType: FieldType, e: KeyPress): "continue" | "back" | null {
   if (e.key === "Enter") {
-    if (e.shiftKey) return "back";
+    // In a paragraph, Enter and Shift+Enter both add a line.
     if (fieldType === "textarea") return e.metaKey || e.ctrlKey ? "continue" : null;
+    if (e.shiftKey) return "back";
     return "continue";
   }
   if (e.key === "ArrowUp" && (fieldType === "text" || fieldType === "file")) return "back";

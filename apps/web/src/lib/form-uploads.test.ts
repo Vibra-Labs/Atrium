@@ -84,6 +84,14 @@ describe("UploadTracker", () => {
     expect(uploads.ids()).toEqual([]);
   });
 
+  it("discards an upload that finishes after the client left", () => {
+    const { uploads, discard } = tracker();
+    uploads.leave();
+    uploads.add("late");
+    expect(discarded(discard)).toEqual(["late"]);
+    expect(uploads.ids()).toEqual([]);
+  });
+
   it("picks up the uploads of a resumed draft", () => {
     const { uploads, discard } = tracker(["x"]);
     uploads.leave();

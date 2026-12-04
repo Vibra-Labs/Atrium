@@ -38,6 +38,11 @@ export class UploadTracker {
   }
 
   add(fileId: string): void {
+    // An upload that lands after the client left (and no send is waiting on it) isn't kept.
+    if (this.left && !this.inFlight) {
+      this.discard(fileId);
+      return;
+    }
     this.uploads.add(fileId);
   }
 

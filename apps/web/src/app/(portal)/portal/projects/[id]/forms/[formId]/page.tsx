@@ -1,12 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { ApiError, apiFetch } from "@/lib/api";
 import { usePortalBrand } from "@/lib/portal-brand";
 import type { PortalForm } from "@/lib/guided-form";
-import { FormShell } from "./form-shell";
+import { FormMessage, FormShell } from "./form-shell";
 import { GuidedForm } from "./guided-form";
 
 type Loaded =
@@ -60,19 +59,6 @@ export default function FormPage(): React.ReactElement {
         : loaded.kind === "failed"
           ? "Couldn't load this form. Please try again."
           : null;
-  return (
-    <FormShell title="Form" projectId={projectId} wash>
-      {message && (
-        <div className="space-y-6">
-          <h1 className="font-serif text-3xl sm:text-4xl">{message}</h1>
-          <Link
-            href={`/portal/projects/${projectId}`}
-            className="inline-block px-6 py-3 rounded-xl border border-[var(--border)] font-semibold hover:bg-[var(--muted)]"
-          >
-            Back to the project
-          </Link>
-        </div>
-      )}
-    </FormShell>
-  );
+  if (message) return <FormMessage projectId={projectId} message={message} />;
+  return <FormShell title="Form" projectId={projectId} wash>{null}</FormShell>;
 }

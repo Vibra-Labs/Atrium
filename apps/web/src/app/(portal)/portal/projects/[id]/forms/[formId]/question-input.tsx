@@ -174,6 +174,7 @@ export function QuestionInput({
               type="button"
               role="radio"
               aria-checked={checked}
+              data-option={option}
               disabled={disabled}
               autoFocus={checked || (!value && i === 0)}
               onClick={() => onPicked(option)}

@@ -12,11 +12,20 @@ interface FormShellProps {
   progress?: number;
   /** The agency-colour wash behind the welcome and thank-you screens. */
   wash?: boolean;
+  /** Read out by screen readers when it changes, e.g. "Question 2 of 8". */
+  announce?: string;
   children: React.ReactNode;
 }
 
 /** The full-screen frame of a guided form: the agency's logo and name, a progress bar, and a way out. */
-export function FormShell({ title, projectId, progress, wash = false, children }: FormShellProps): React.ReactElement {
+export function FormShell({
+  title,
+  projectId,
+  progress,
+  wash = false,
+  announce = "",
+  children,
+}: FormShellProps): React.ReactElement {
   const brand: PortalBrand = usePortalBrand();
   return (
     <div
@@ -47,7 +56,28 @@ export function FormShell({ title, projectId, progress, wash = false, children }
           />
         </div>
       )}
+      {/* One region for the whole flow: screen readers announce changes, not regions that appear. */}
+      <p aria-live="polite" className="sr-only">
+        {announce}
+      </p>
       <main className="max-w-2xl mx-auto px-5 sm:px-8 pt-[10vh] pb-16">{children}</main>
     </div>
+  );
+}
+
+/** A full-screen message in place of the form (closed, removed, failed), with a way back. */
+export function FormMessage({ projectId, message }: { projectId: string; message: string }): React.ReactElement {
+  return (
+    <FormShell title="Form" projectId={projectId} wash>
+      <div className="space-y-6">
+        <h1 className="font-serif text-3xl sm:text-4xl">{message}</h1>
+        <Link
+          href={`/portal/projects/${projectId}`}
+          className="inline-block px-6 py-3 rounded-xl border border-[var(--border)] font-semibold hover:bg-[var(--muted)]"
+        >
+          Back to the project
+        </Link>
+      </div>
+    </FormShell>
   );
 }

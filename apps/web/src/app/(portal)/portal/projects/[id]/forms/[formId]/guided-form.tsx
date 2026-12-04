@@ -24,7 +24,7 @@ import {
   type PortalForm,
   type Step,
 } from "@/lib/guided-form";
-import { FormShell } from "./form-shell";
+import { FormMessage, FormShell } from "./form-shell";
 import { QuestionInput } from "./question-input";
 import { ReviewScreen } from "./review-screen";
 import styles from "./guided-form.module.css";
@@ -60,6 +60,8 @@ export function GuidedForm({ form, projectId, editing: editRequested }: GuidedFo
   // Answers another client sent while this one was filling the form in.
   const [theirs, setTheirs] = useState<Pick<PortalForm, "answers" | "files"> | null>(null);
   const [showTheirs, setShowTheirs] = useState<boolean>(false);
+  // The team deleted the form while the client had it open.
+  const [removed, setRemoved] = useState<boolean>(false);
   // Once the client has seen the review, each changed answer goes back to it.
   const [reviewed, setReviewed] = useState<boolean>(() => step.kind === "review");
   // Counts tries at an empty required answer, so the shake replays each time.
@@ -105,6 +107,8 @@ export function GuidedForm({ form, projectId, editing: editRequested }: GuidedFo
   };
 
   const back = (index: number): void => {
+    // A file still uploading would land on a question the client already left.
+    if (uploading > 0) return;
     if (index > 0) go({ kind: "question", index: index - 1 });
     else go(reviewed ? { kind: "review" } : { kind: "welcome" });
   };
@@ -140,6 +144,13 @@ export function GuidedForm({ form, projectId, editing: editRequested }: GuidedFo
     // Enter on a button (OK, Skip, Back) does what that button says.
     if (target.tagName === "BUTTON" && target.getAttribute("role") !== "radio") return;
     const field: FormField = fields[index];
+    // Enter on a focused choice picks that choice.
+    const focusedOption: string | null = target.getAttribute("role") === "radio" ? target.dataset.option ?? null : null;
+    if (focusedOption !== null && e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      if (!preview) pick(index, focusedOption);
+      return;
+    }
     const option: string | null = e.metaKey || e.ctrlKey || e.altKey ? null : optionForKey(field, e.key);
     if (option !== null) {
       e.preventDefault();
@@ -171,7 +182,8 @@ export function GuidedForm({ form, projectId, editing: editRequested }: GuidedFo
     } catch (err) {
       console.error("Failed to send form answers", err);
       uploads.sendFailed();
-      if (err instanceof ApiError && err.status === 409) await showConflict();
+      if (err instanceof ApiError && err.status === 404) setRemoved(true);
+      else if (err instanceof ApiError && err.status === 409) await showConflict();
       else setError(err instanceof Error ? err.message : "Couldn't send your answers. Please try again.");
     } finally {
       setSending(false);
@@ -184,7 +196,7 @@ export function GuidedForm({ form, projectId, editing: editRequested }: GuidedFo
       const forms: PortalForm[] = await apiFetch<PortalForm[]>(`/forms/mine/${projectId}`);
       const fresh: PortalForm | undefined = forms.find((f: PortalForm) => f.id === form.id);
       if (!fresh) {
-        setError(`This form was removed by ${orgName}`);
+        setRemoved(true);
         return;
       }
       setBasedOn(fresh.updatedAt);
@@ -195,6 +207,8 @@ export function GuidedForm({ form, projectId, editing: editRequested }: GuidedFo
       setError("Couldn't send your answers. Please try again.");
     }
   };
+
+  if (removed) return <FormMessage projectId={projectId} message={`This form was removed by ${orgName}`} />;
 
   if (step.kind === "welcome") {
     const count: number = fields.length;
@@ -248,7 +262,7 @@ export function GuidedForm({ form, projectId, editing: editRequested }: GuidedFo
 
   if (step.kind === "review") {
     return (
-      <FormShell title={form.title} projectId={projectId} progress={1}>
+      <FormShell title={form.title} projectId={projectId} progress={1} announce="Check your answers before sending">
         <div className={styles.enter}>
           <ReviewScreen
             fields={fields}
@@ -297,10 +311,15 @@ export function GuidedForm({ form, projectId, editing: editRequested }: GuidedFo
   const labelId: string = `q-${field.id}-label`;
   const Label: "h2" | "label" = field.type === "select" ? "h2" : "label";
   return (
-    <FormShell title={form.title} projectId={projectId} progress={index / fields.length}>
+    <FormShell
+      title={form.title}
+      projectId={projectId}
+      progress={index / fields.length}
+      announce={`${index + 1} of ${fields.length}: ${field.label}`}
+    >
       <div key={field.id} className={`${styles.enter} space-y-8`} onKeyDown={(e) => onQuestionKey(index, e)}>
         <div className="space-y-3">
-          <p aria-live="polite" className="text-xs font-bold tracking-widest uppercase text-[var(--primary)]">
+          <p className="text-xs font-bold tracking-widest uppercase text-[var(--primary)]">
             Question {index + 1} of {fields.length}
           </p>
           <Label
@@ -351,6 +370,7 @@ export function GuidedForm({ form, projectId, editing: editRequested }: GuidedFo
             <button
               type="button"
               onClick={() => skip(index)}
+              disabled={uploading > 0}
               className="px-4 py-3 rounded-xl text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--muted)]"
             >
               Skip
@@ -359,6 +379,7 @@ export function GuidedForm({ form, projectId, editing: editRequested }: GuidedFo
           <button
             type="button"
             onClick={() => back(index)}
+            disabled={uploading > 0}
             className="px-4 py-3 rounded-xl text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--muted)]"
           >
             Back

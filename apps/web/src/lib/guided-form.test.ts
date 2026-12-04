@@ -86,6 +86,8 @@ describe("guided form", () => {
     expect(continueKey("textarea", key("Enter"))).toBeNull();
     expect(continueKey("textarea", key("Enter", { metaKey: true }))).toBe("continue");
     expect(continueKey("textarea", key("Enter", { ctrlKey: true }))).toBe("continue");
+    // Shift+Enter is a new line too in a paragraph, not "go back".
+    expect(continueKey("textarea", key("Enter", { shiftKey: true }))).toBeNull();
   });
 
   it("goes back on Shift+Enter, or the up arrow where the input doesn't use it", () => {

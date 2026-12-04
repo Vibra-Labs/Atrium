@@ -35,7 +35,10 @@ export function ReviewScreen({
     <section aria-label="Review your answers" className="space-y-6">
       <div>
         <p className="text-xs font-bold tracking-widest uppercase text-[var(--primary)]">Almost done</p>
-        <h2 className="font-serif text-3xl sm:text-4xl mt-2">Review your answers</h2>
+        {/* Focus lands here, not on Send, so a second Enter from the last question can't send. */}
+        <h2 tabIndex={-1} autoFocus className="font-serif text-3xl sm:text-4xl mt-2 focus:outline-none">
+          Review your answers
+        </h2>
       </div>
       {banner}
       <dl className="divide-y divide-[var(--border)] border-y border-[var(--border)]">
@@ -66,7 +69,6 @@ export function ReviewScreen({
       )}
       <button
         type="button"
-        autoFocus
         onClick={onSend}
         disabled={disabled || sending}
         className="px-6 py-3 rounded-xl bg-[var(--primary)] text-white font-semibold text-base hover:opacity-90 disabled:opacity-50"

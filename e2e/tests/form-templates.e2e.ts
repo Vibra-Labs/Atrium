@@ -65,9 +65,16 @@ test.describe.serial("Form templates", () => {
     await owner.getByRole("button", { name: "Create form" }).click();
     await expect(owner.getByText("Form sent to the client")).toBeVisible();
 
+    // The client opens it from the project page and gets the tailored questions, one at a time.
     await client.goto(`${WEB}/portal/projects/${projectId}`);
-    await expect(client.getByRole("heading", { name: "Brand intake" })).toBeVisible({ timeout: 15000 });
-    await expect(client.getByLabel("Launch date")).toBeVisible();
+    const card = client.getByRole("region", { name: "Brand intake" });
+    await expect(card.getByText("2 questions · about 2 min")).toBeVisible({ timeout: 15000 });
+    await card.getByRole("link", { name: "Start" }).click();
+    const form = client.getByRole("dialog", { name: "Brand intake" });
+    await form.getByRole("button", { name: "Start" }).click();
+    await form.getByLabel("Company name").fill("Mojoh");
+    await form.getByRole("button", { name: "OK" }).click();
+    await expect(form.getByLabel("Launch date")).toBeVisible();
     await expect(client.getByText("Old logo files")).toHaveCount(0);
   });
 

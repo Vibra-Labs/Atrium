@@ -38,7 +38,8 @@ export class WebhookController {
     }
 
     try {
-      const event = this.stripeService.stripe.webhooks.constructEvent(
+      // Async: under Bun, Stripe uses SubtleCrypto, which cannot verify synchronously (#132).
+      const event = await this.stripeService.stripe.webhooks.constructEventAsync(
         rawBody,
         sig,
         webhookSecret,

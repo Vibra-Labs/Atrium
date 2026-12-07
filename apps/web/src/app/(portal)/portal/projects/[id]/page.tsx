@@ -308,7 +308,8 @@ export default function PortalProjectDetailPage() {
         method: "POST",
         body: updateBody(text, null),
       });
-      setQuickReplyText("");
+      // Keep anything typed while the request was in flight.
+      setQuickReplyText((current: string): string => (current.trim() === text ? "" : current));
       // New updates land on page 1; changing the page reloads the list.
       if (updatesPage !== 1) setUpdatesPage(1);
       else loadUpdates();
@@ -1143,8 +1144,11 @@ export default function PortalProjectDetailPage() {
                 id="portal-quick-reply"
                 value={quickReplyText}
                 onChange={(e) => setQuickReplyText(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>): void => {
+                  // Safari reports isComposing=false on the Enter that confirms
+                  // an IME candidate, but gives it keyCode 229.
+                  const composing: boolean = e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229;
+                  if (e.key === "Enter" && !e.shiftKey && !composing) {
                     e.preventDefault();
                     void handleSendQuickReply();
                   }

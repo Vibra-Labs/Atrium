@@ -24,6 +24,7 @@ import { twoFactorGatePage } from "@/lib/two-factor-gate";
 import { logoSrc as buildLogoSrc } from "@/lib/logo-src";
 import { SessionProvider } from "@/lib/session-context";
 import { initials } from "@/lib/initials";
+import { isSentryAlwaysOn } from "@/lib/sentry-config";
 
 async function getSession() {
   try {
@@ -163,7 +164,7 @@ export default async function DashboardLayout({
   // Redirect owners to setup wizard if setup is not completed
   let telemetryEnabled: boolean | null = null;
   let timezoneMissing: boolean = false;
-  const isHostedDeployment = process.env.NEXT_PUBLIC_SENTRY_ENABLED === "true";
+  const isHostedDeployment: boolean = isSentryAlwaysOn(process.env);
   if (role === "owner") {
     if (setupStatus && !setupStatus.completed) {
       redirect("/setup");

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { apiFetch } from "@/lib/api";
@@ -283,6 +283,9 @@ export default function PortalProjectDetailPage() {
   const [latestInvoice, setLatestInvoice] = useState<InvoiceSummary | null>(null);
   const [quickReplyText, setQuickReplyText] = useState("");
   const [sendingQuickReply, setSendingQuickReply] = useState(false);
+  // State updates land after a re-render, so a second Enter in the same frame
+  // would still see `sendingQuickReply` as false and post the reply twice.
+  const sendingQuickReplyRef = useRef<boolean>(false);
 
   useEffect(() => {
     apiFetch<PaginatedResponse<InvoiceSummary>>(`/invoices/mine?projectId=${id}&limit=5`)
@@ -295,20 +298,26 @@ export default function PortalProjectDetailPage() {
       .catch(() => {});
   }, [id]);
 
-  const handleSendQuickReply = async () => {
-    if (!quickReplyText.trim() || sendingQuickReply) return;
+  const handleSendQuickReply = async (): Promise<void> => {
+    const text: string = quickReplyText.trim();
+    if (!text || sendingQuickReplyRef.current) return;
+    sendingQuickReplyRef.current = true;
     setSendingQuickReply(true);
     try {
-      await apiFetch("/updates", {
+      await apiFetch(`/updates?projectId=${id}`, {
         method: "POST",
-        body: JSON.stringify({ projectId: id, content: quickReplyText.trim() }),
+        body: updateBody(text, null),
       });
       setQuickReplyText("");
-      loadUpdates();
+      // New updates land on page 1; changing the page reloads the list.
+      if (updatesPage !== 1) setUpdatesPage(1);
+      else loadUpdates();
       toast.success("Reply sent");
-    } catch {
-      toast.error("Failed to post reply");
+    } catch (err) {
+      console.error("Quick reply failed", err);
+      toast.error(err instanceof Error ? err.message : "Failed to post reply");
     } finally {
+      sendingQuickReplyRef.current = false;
       setSendingQuickReply(false);
     }
   };
@@ -1135,12 +1144,13 @@ export default function PortalProjectDetailPage() {
                 value={quickReplyText}
                 onChange={(e) => setQuickReplyText(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
+                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                     e.preventDefault();
-                    handleSendQuickReply();
+                    void handleSendQuickReply();
                   }
                 }}
                 placeholder={`Reply to ${agencyName}...`}
+                maxLength={5000}
                 className="flex-1 min-w-0 px-3.5 py-2.5 text-sm rounded-lg border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] placeholder:text-[var(--muted-foreground)] outline-none focus:ring-1 focus:ring-[var(--primary)]"
               />
               <button

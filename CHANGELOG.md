@@ -2,6 +2,35 @@
 
 All notable changes to Atrium will be documented in this file.
 
+## [1.16.2] — 2026-12-07
+
+### Added
+
+- **Repeating invoices** — An itemized invoice can repeat weekly, monthly, quarterly or yearly, for retainers and other regular work. Each period Atrium issues a copy with the same items, project, notes and payment terms. Pick the date of the next invoice, and copies stay on that day of the month, so an invoice set for the 31st stays at month-end. A copy can be sent to the project's clients automatically or left as a draft; when it's left as a draft, or can't be sent, owners and admins are told a draft is waiting. Cancel the invoice or choose "Stop repeating" to end the schedule.
+
+### Fixed
+
+- **Uploads in Docker now survive recreating the container (#133).** The images saved local uploads to `/app/apps/api/uploads`, inside the container, rather than the `/app/uploads` volume, so files were lost on every update or recreate. The images now set `UPLOAD_DIR=/app/uploads`. If you use local storage, follow the upgrade step below **before** you pull.
+- **Stripe webhooks work again (#132).** Under Bun, which the Docker image runs on, every Stripe event was rejected as having a bad signature, even correctly signed ones. Invoices paid online were never marked paid, went overdue and kept their Pay button, so a client could pay twice. Both the billing and the Connect webhooks now verify events correctly.
+- **Portal quick reply (#129).** A client's reply from the project page was refused by the API. It now posts, shows up at the top of the feed even from a later page, and is sent only once on a fast double Enter. Text typed while the reply is sending is kept, and pressing Enter to confirm a word in a Japanese, Chinese or Korean keyboard no longer sends the reply early.
+- **Self-hosted installs no longer send browser errors to Atrium's Sentry (#131).** The published image was built with error reporting switched on, so browser errors from staff and portal clients on every self-hosted install went to the hosted Sentry project, whatever the consent banner or the Error Reporting setting said. Self-hosted owners also never saw the consent banner. Reporting is now decided when the server starts, and stays off until the owner opts in.
+
+### Changed
+
+- **Always-on error reporting is set at runtime with `SENTRY_ENABLED=true`.** It replaces `NEXT_PUBLIC_SENTRY_ENABLED`, which only took effect at build time and has been removed. Only hosted deployments need it; self-hosted installs leave it unset.
+
+### Upgrading
+
+- **Local storage in Docker:** copy your files into the volume while the old container is still running, then pull the new image:
+
+  ```bash
+  docker compose exec atrium sh -c 'cp -a /app/apps/api/uploads/. /app/uploads/'
+  ```
+
+  Files uploaded before your last update or recreate are already gone. Installs that set `UPLOAD_DIR` themselves, or use S3, MinIO or R2, are not affected. See [docs/docker.md](docs/docker.md#upgrading-from-1161-or-earlier-with-local-storage).
+- **If you set `NEXT_PUBLIC_SENTRY_ENABLED=true`**, set `SENTRY_ENABLED=true` instead.
+- New invoice columns for repeating invoices are created by `prisma db push`, which the Docker image runs on start.
+
 ## [1.16.0] — 2026-11-19
 
 ### Added

@@ -229,6 +229,7 @@ That's all you need. Everything below is optional.
 | Variable | Default | Description |
 |---|---|---|
 | `STORAGE_PROVIDER` | `local` | File storage backend: `local`, `s3`, `minio`, or `r2` |
+| `UPLOAD_DIR` | `/app/uploads` | Directory for local file storage. If you change it, mount a volume at the new path, or uploads are saved inside the container and lost when it's recreated |
 | `S3_ENDPOINT` | -- | S3-compatible endpoint URL |
 | `S3_REGION` | `us-east-1` | S3 region |
 | `S3_BUCKET` | `atrium` | S3 bucket name |
@@ -266,6 +267,24 @@ Running the web app and API as separate containers? See [Required for split depl
 |---|---|
 | `/var/lib/postgresql/data` | Built-in PostgreSQL data (not needed with external DB) |
 | `/app/uploads` | Uploaded files (not needed with S3/MinIO/R2 storage) |
+
+### Upgrading from 1.16.x or earlier with local storage
+
+Images up to 1.16.x saved uploads to `/app/apps/api/uploads`, inside the
+container, instead of the `/app/uploads` volume, so they were lost whenever the
+container was recreated. Newer images set `UPLOAD_DIR=/app/uploads`.
+
+If you use local storage, copy your files into the volume **before** you pull
+the new image, while the old container is still running:
+
+```bash
+docker compose exec atrium sh -c 'cp -a /app/apps/api/uploads/. /app/uploads/'
+```
+
+Use your service or container name in place of `atrium`. Files uploaded before
+your last update or recreate are already gone, and will return an error when
+downloaded. Installs that set `UPLOAD_DIR` themselves, or use S3, MinIO or R2,
+are not affected.
 
 ## Platform Guides
 

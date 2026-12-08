@@ -73,6 +73,8 @@ RUN chmod +x /app/unified-entrypoint.sh
 
 # Create uploads dir (fallback for local storage)
 RUN mkdir -p /app/uploads && chown -R bun:bun /app
+# Absolute: the default ./uploads resolves under apps/api, outside the volume (#133).
+ENV UPLOAD_DIR=/app/uploads
 
 USER bun
 EXPOSE 8080

@@ -268,9 +268,9 @@ Running the web app and API as separate containers? See [Required for split depl
 | `/var/lib/postgresql/data` | Built-in PostgreSQL data (not needed with external DB) |
 | `/app/uploads` | Uploaded files (not needed with S3/MinIO/R2 storage) |
 
-### Upgrading from 1.16.x or earlier with local storage
+### Upgrading from 1.16.1 or earlier with local storage
 
-Images up to 1.16.x saved uploads to `/app/apps/api/uploads`, inside the
+Images up to 1.16.1 saved uploads to `/app/apps/api/uploads`, inside the
 container, instead of the `/app/uploads` volume, so they were lost whenever the
 container was recreated. Newer images set `UPLOAD_DIR=/app/uploads`.
 

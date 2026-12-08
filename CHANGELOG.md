@@ -2,6 +2,24 @@
 
 All notable changes to Atrium will be documented in this file.
 
+## [1.17.0] — 2026-12-07
+
+### Added
+
+- **Client intake forms** — Send a project's clients a questionnaire and get their answers in Atrium. Owners and admins build a form on the project's Forms tab, with short answer, paragraph, choice, date and file upload questions, and can mark questions optional. Available on every plan.
+- **Form templates** — Save forms you send often in Settings → Form templates, then start a project's form from one and tailor it for that client.
+- **A guided form for clients** — Clients answer one question at a time on a full-screen page, linked from the project page and the email. A draft survives a refresh, and uploads show their progress. Clients can change their answers until the project is archived, and are warned if someone else changed an answer in the meantime.
+- **Answers and history** — See each client's answers, download uploaded files, and look back through earlier answers after a client changes them.
+- **Notifications for forms** — Clients are emailed and notified when a form is waiting. Your team is notified in-app and by push when a form is answered or changed, and Slack, Discord and signed webhooks receive new `form.sent` and `form.submitted` events.
+
+### Changed
+
+- Forms are hidden on open potential contracts, and archived projects don't accept answers.
+
+### Upgrading
+
+New tables (`project_form`, `form_template`, `form_answer_revision`) and a defaulted `formUpload` column on files are created by `prisma db push`, which the Docker image runs on start. Nothing existing is changed.
+
 ## [1.16.2] — 2026-12-07
 
 ### Added

@@ -125,7 +125,7 @@ environment:
 | `DIRECT_URL` | No | — | Non-pooled connection used for schema sync, when `DATABASE_URL` points at a pooler such as PgBouncer |
 | `ALLOW_SIGNUPS` | No | `true` | Set to `false` to close public signup; invited users can still join |
 | `STORAGE_PROVIDER` | No | `local` | File storage: `local`, `s3`, `minio`, or `r2` |
-| `UPLOAD_DIR` | No | `./uploads` | Directory for local file storage |
+| `UPLOAD_DIR` | No | `/app/uploads` | Directory for local file storage. If you change it, mount a volume at the new path, or uploads are saved inside the container and lost when it's recreated |
 | `S3_ENDPOINT` | No | — | S3-compatible endpoint URL |
 | `S3_REGION` | No | `us-east-1` | S3 region |
 | `S3_BUCKET` | No | `atrium` | S3 bucket name |

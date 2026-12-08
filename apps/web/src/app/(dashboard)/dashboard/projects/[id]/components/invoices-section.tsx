@@ -13,6 +13,8 @@ import { track } from "@/lib/track";
 import { downloadFile, downloadCsv } from "@/lib/download";
 import { GenerateFromTimeModal } from "./generate-from-time-modal";
 import { PdfViewerModal } from "@/components/pdf-viewer-modal";
+import { EMPTY_REPEAT, REPEAT_LABEL, repeatRequest, type Recurrence, type RepeatDraft } from "@/lib/repeat-invoice";
+import { RepeatInvoiceFields } from "./repeat-invoice-fields";
 
 interface LineItem {
   id?: string;
@@ -39,52 +41,6 @@ interface InvoiceListItem {
   recurrence?: Recurrence | null;
   nextIssueAt?: string | null;
   autoSend?: boolean;
-}
-
-type Recurrence = "weekly" | "monthly" | "quarterly" | "yearly";
-
-const REPEAT_OPTIONS: { value: Recurrence | ""; label: string }[] = [
-  { value: "", label: "Does not repeat" },
-  { value: "weekly", label: "Every week" },
-  { value: "monthly", label: "Every month" },
-  { value: "quarterly", label: "Every 3 months" },
-  { value: "yearly", label: "Every year" },
-];
-
-const REPEAT_LABEL: Record<Recurrence, string> = {
-  weekly: "Repeats weekly",
-  monthly: "Repeats monthly",
-  quarterly: "Repeats quarterly",
-  yearly: "Repeats yearly",
-};
-
-const REPEAT_MONTHS: Record<Exclude<Recurrence, "weekly">, number> = { monthly: 1, quarterly: 3, yearly: 12 };
-
-/** A local date as YYYY-MM-DD, the format a date input uses. */
-function toDateInput(d: Date): string {
-  const pad = (n: number): string => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
-
-/** Tomorrow: the earliest next invoice, since the one being created covers today. */
-function tomorrowDateInput(): string {
-  const d: Date = new Date();
-  d.setDate(d.getDate() + 1);
-  return toDateInput(d);
-}
-
-/** One period from today: the default day for the next invoice. */
-function defaultNextInvoice(recurrence: Recurrence): string {
-  const d: Date = new Date();
-  if (recurrence === "weekly") {
-    d.setDate(d.getDate() + 7);
-  } else {
-    const day: number = d.getDate();
-    d.setDate(1);
-    d.setMonth(d.getMonth() + REPEAT_MONTHS[recurrence]);
-    d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()));
-  }
-  return toDateInput(d);
 }
 
 interface InvoiceStats {
@@ -158,11 +114,7 @@ export function InvoicesSection({
   // Create form state
   const [newDueDate, setNewDueDate] = useState("");
   const [newNotes, setNewNotes] = useState("");
-  const [newRecurrence, setNewRecurrence] = useState<Recurrence | "">("");
-  const [newNextIssueOn, setNewNextIssueOn] = useState<string>("");
-  // Only a date the user picked is sent; left alone, the server works it out from the workspace's date.
-  const [newNextIssuePicked, setNewNextIssuePicked] = useState<boolean>(false);
-  const [newAutoSend, setNewAutoSend] = useState<boolean>(false);
+  const [newRepeat, setNewRepeat] = useState<RepeatDraft>(EMPTY_REPEAT);
   const [newLineItems, setNewLineItems] = useState<LineItem[]>([
     { description: "", quantity: 1, unitPrice: 0 },
   ]);
@@ -218,11 +170,19 @@ export function InvoicesSection({
   const hasCreateDirtyState = () =>
     newDueDate !== "" ||
     newNotes !== "" ||
-    newRecurrence !== "" ||
+    newRepeat.recurrence !== "" ||
     newLineItems.some((li) => li.description.trim() || li.unitPrice > 0);
 
   const hasUploadDirtyState = () =>
     uploadFile !== null || uploadAmount !== "" || uploadDueDate !== "" || uploadNotes !== "";
+
+  const resetCreateForm = (): void => {
+    setShowCreate(false);
+    setNewDueDate("");
+    setNewNotes("");
+    setNewRepeat(EMPTY_REPEAT);
+    setNewLineItems([{ description: "", quantity: 1, unitPrice: 0 }]);
+  };
 
   const handleCloseCreate = async () => {
     if (hasCreateDirtyState()) {
@@ -234,14 +194,7 @@ export function InvoicesSection({
       });
       if (!ok) return;
     }
-    setShowCreate(false);
-    setNewDueDate("");
-    setNewNotes("");
-    setNewRecurrence("");
-    setNewNextIssueOn("");
-    setNewNextIssuePicked(false);
-    setNewAutoSend(false);
-    setNewLineItems([{ description: "", quantity: 1, unitPrice: 0 }]);
+    resetCreateForm();
   };
 
   const handleCloseUpload = async () => {
@@ -278,11 +231,7 @@ export function InvoicesSection({
           projectId,
           dueDate: newDueDate || undefined,
           notes: newNotes || undefined,
-          recurrence: newRecurrence || undefined,
-          // Left at the default, the server picks the day from the workspace's date and keeps
-          // today's day of the month, so a schedule started on the 31st stays at month-end.
-          nextIssueOn: newRecurrence && newNextIssuePicked && newNextIssueOn ? newNextIssueOn : undefined,
-          autoSend: newRecurrence ? newAutoSend : undefined,
+          ...repeatRequest(newRepeat),
           lineItems: newLineItems.filter((li) => li.description.trim()),
         }),
       });
@@ -299,15 +248,7 @@ export function InvoicesSection({
         }
       }
       track("invoice_created", { amount: newTotal });
-      setShowCreate(false);
-      setNewDueDate("");
-      setNewNotes("");
-      setNewRecurrence("");
-      setNewNextIssueOn("");
-      setNewNextIssuePicked(false);
-    setNewNextIssuePicked(false);
-      setNewAutoSend(false);
-      setNewLineItems([{ description: "", quantity: 1, unitPrice: 0 }]);
+      resetCreateForm();
       loadInvoices();
       if (!sendImmediately || sent) {
         success(sent ? "Invoice sent to client" : "Invoice saved as draft");
@@ -660,61 +601,7 @@ export function InvoicesSection({
               />
             </div>
 
-            <div>
-              <label htmlFor="new-invoice-repeat" className="text-sm text-[var(--muted-foreground)]">
-                Repeat
-              </label>
-              <select
-                id="new-invoice-repeat"
-                value={newRecurrence}
-                onChange={(e) => {
-                  const value: Recurrence | "" = e.target.value as Recurrence | "";
-                  setNewRecurrence(value);
-                  setNewNextIssueOn(value ? defaultNextInvoice(value) : "");
-                  setNewNextIssuePicked(false);
-                }}
-                className="w-full mt-1 px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)] text-sm"
-              >
-                {REPEAT_OPTIONS.map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.label}
-                  </option>
-                ))}
-              </select>
-              {newRecurrence && (
-                <div className="mt-2 space-y-2">
-                  <div>
-                    <label htmlFor="new-invoice-next-on" className="text-sm text-[var(--muted-foreground)]">
-                      Next invoice on
-                    </label>
-                    <input
-                      id="new-invoice-next-on"
-                      type="date"
-                      min={tomorrowDateInput()}
-                      value={newNextIssueOn}
-                      onChange={(e) => {
-                        setNewNextIssueOn(e.target.value);
-                        setNewNextIssuePicked(true);
-                      }}
-                      className="w-full mt-1 px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)] text-sm"
-                    />
-                  </div>
-                  <label className="flex items-center gap-2 text-sm">
-                    <input
-                      type="checkbox"
-                      checked={newAutoSend}
-                      onChange={(e) => setNewAutoSend(e.target.checked)}
-                    />
-                    Send automatically
-                  </label>
-                  <p className="text-xs text-[var(--muted-foreground)]">
-                    {newAutoSend
-                      ? "This invoice covers this period. After that, each period a new invoice with the same items is sent to this project's clients."
-                      : "This invoice covers this period. After that, each period a new draft invoice with the same items is created, and you're told it's ready to review and send."}
-                  </p>
-                </div>
-              )}
-            </div>
+            <RepeatInvoiceFields value={newRepeat} onChange={setNewRepeat} />
 
             <div>
               <label className="text-sm text-[var(--muted-foreground)] mb-2 block">Line Items</label>
@@ -1030,20 +917,20 @@ export function InvoicesSection({
                         PDF
                       </button>
                       {inv.recurrence && !isArchived && (
-                        <button
-                          onClick={() => void handleStopRepeating(inv.id)}
-                          className="text-xs text-[var(--primary)] hover:underline"
-                        >
-                          Stop repeating
-                        </button>
-                      )}
-                      {inv.recurrence && !isArchived && (
-                        <button
-                          onClick={() => void handleSetAutoSend(inv.id, !inv.autoSend)}
-                          className="text-xs text-[var(--primary)] hover:underline"
-                        >
-                          {inv.autoSend ? "Stop sending automatically" : "Send automatically"}
-                        </button>
+                        <>
+                          <button
+                            onClick={() => void handleStopRepeating(inv.id)}
+                            className="text-xs text-[var(--primary)] hover:underline"
+                          >
+                            Stop repeating
+                          </button>
+                          <button
+                            onClick={() => void handleSetAutoSend(inv.id, !inv.autoSend)}
+                            className="text-xs text-[var(--primary)] hover:underline"
+                          >
+                            {inv.autoSend ? "Stop sending automatically" : "Send automatically"}
+                          </button>
+                        </>
                       )}
                       {isDraft && !isArchived && !isEditing && (
                         <button

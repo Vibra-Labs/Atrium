@@ -31,8 +31,6 @@ ARG NEXT_PUBLIC_API_URL=
 ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
 ARG NEXT_PUBLIC_SENTRY_DSN=
 ENV NEXT_PUBLIC_SENTRY_DSN=${NEXT_PUBLIC_SENTRY_DSN}
-ARG NEXT_PUBLIC_SENTRY_ENABLED=false
-ENV NEXT_PUBLIC_SENTRY_ENABLED=${NEXT_PUBLIC_SENTRY_ENABLED}
 ARG SENTRY_AUTH_TOKEN=
 RUN bun run --filter @atrium/web build
 
@@ -75,6 +73,8 @@ RUN chmod +x /app/unified-entrypoint.sh
 
 # Create uploads dir (fallback for local storage)
 RUN mkdir -p /app/uploads && chown -R bun:bun /app
+# Absolute: the default ./uploads resolves under apps/api, outside the volume (#133).
+ENV UPLOAD_DIR=/app/uploads
 
 USER bun
 EXPOSE 8080

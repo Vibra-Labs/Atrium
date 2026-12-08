@@ -21,7 +21,7 @@ That's all you need. Everything below is optional.
 | Variable | Default | Description |
 |---|---|---|
 | `STORAGE_PROVIDER` | `local` | File storage backend: `local`, `s3`, `minio`, `r2` |
-| `UPLOAD_DIR` | `./uploads` | Local upload directory (when using local storage) |
+| `UPLOAD_DIR` | `./uploads` (`/app/uploads` in the Docker images) | Local upload directory (when using local storage). In Docker, mount a volume at this path, or uploads are lost when the container is recreated |
 | `S3_ENDPOINT` | -- | S3-compatible endpoint (for MinIO/R2) |
 | `S3_REGION` | `us-east-1` | AWS region |
 | `S3_BUCKET` | `atrium` | Bucket name |

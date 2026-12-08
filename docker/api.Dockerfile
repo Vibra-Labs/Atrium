@@ -33,6 +33,8 @@ COPY docker/api-entrypoint.sh /app/api-entrypoint.sh
 RUN chmod +x /app/api-entrypoint.sh
 
 RUN mkdir -p /app/uploads && chown -R bun:bun /app
+# Absolute: the default ./uploads resolves under apps/api, outside the volume (#133).
+ENV UPLOAD_DIR=/app/uploads
 USER bun
 WORKDIR /app/apps/api
 EXPOSE 3001

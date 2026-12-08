@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { connection } from "next/server";
 import { Providers } from "./providers";
 import { Trackers } from "@/components/trackers";
+import { isSentryAlwaysOn, SENTRY_ENABLED_ATTRIBUTE } from "@/lib/sentry-config";
 // @ts-expect-error — raw string import via webpack asset/source
 import changelogRaw from "../../CHANGELOG.md";
 import "./globals.css";
@@ -17,13 +19,19 @@ export const metadata: Metadata = {
   icons: { icon: "/icon-64.png" },
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: {
   children: React.ReactNode;
-}) {
+}): Promise<React.ReactElement> {
+  // Per request, so the marker below comes from the running server's env.
+  await connection();
+  const sentryAttrs: Record<string, string> = isSentryAlwaysOn(process.env)
+    ? { [SENTRY_ENABLED_ATTRIBUTE]: "true" }
+    : {};
+
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en" suppressHydrationWarning {...sentryAttrs}>
       <head>
         <Trackers />
       </head>

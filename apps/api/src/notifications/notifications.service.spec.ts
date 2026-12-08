@@ -149,7 +149,7 @@ describe("NotificationsService", () => {
       setTimeout(resolve, 50);
     });
 
-    service.notifyProjectUpdate("proj-1", "We finished the homepage");
+    service.notifyProjectUpdate("proj-1", "We finished the homepage", { updateId: "upd-1", authorId: "user-1" });
 
     await sendPromise;
 
@@ -164,7 +164,7 @@ describe("NotificationsService", () => {
   test("notifyProjectUpdate creates in-app notifications", async () => {
     const done = new Promise<void>((resolve) => setTimeout(resolve, 50));
 
-    service.notifyProjectUpdate("proj-1", "We finished the homepage");
+    service.notifyProjectUpdate("proj-1", "We finished the homepage", { updateId: "upd-1", authorId: "user-1" });
 
     await done;
 
@@ -174,7 +174,7 @@ describe("NotificationsService", () => {
   test("notifyProjectUpdate sends push notifications", async () => {
     const done = new Promise<void>((resolve) => setTimeout(resolve, 50));
 
-    service.notifyProjectUpdate("proj-1", "We finished the homepage");
+    service.notifyProjectUpdate("proj-1", "We finished the homepage", { updateId: "upd-1", authorId: "user-1" });
 
     await done;
 
@@ -186,7 +186,7 @@ describe("NotificationsService", () => {
 
     const done = new Promise<void>((resolve) => setTimeout(resolve, 50));
 
-    service.notifyProjectUpdate("nonexistent", "Update content");
+    service.notifyProjectUpdate("nonexistent", "Update content", { updateId: "upd-1", authorId: "user-1" });
 
     await done;
 
@@ -199,7 +199,7 @@ describe("NotificationsService", () => {
 
     const done = new Promise<void>((resolve) => setTimeout(resolve, 50));
 
-    service.notifyProjectUpdate("proj-1", "Update content");
+    service.notifyProjectUpdate("proj-1", "Update content", { updateId: "upd-1", authorId: "user-1" });
 
     await done;
 
@@ -212,7 +212,7 @@ describe("NotificationsService", () => {
     const done = new Promise<void>((resolve) => setTimeout(resolve, 50));
 
     // Must not throw synchronously
-    expect(() => service.notifyProjectUpdate("proj-1", "Update")).not.toThrow();
+    expect(() => service.notifyProjectUpdate("proj-1", "Update", { updateId: "upd-1", authorId: "user-1" })).not.toThrow();
 
     await done;
     // Logger should have warned
@@ -224,7 +224,7 @@ describe("NotificationsService", () => {
   test("notifyTaskCreated sends emails with task title to all clients", async () => {
     const done = new Promise<void>((resolve) => setTimeout(resolve, 50));
 
-    service.notifyTaskCreated("proj-1", "Design homepage hero section");
+    service.notifyTaskCreated("proj-1", "Design homepage hero section", { taskId: "task-1", actorId: "user-1" });
 
     await done;
 
@@ -238,7 +238,7 @@ describe("NotificationsService", () => {
     const done = new Promise<void>((resolve) => setTimeout(resolve, 50));
 
     const dueDate = new Date("2025-06-15");
-    service.notifyTaskCreated("proj-1", "Deploy to production", dueDate);
+    service.notifyTaskCreated("proj-1", "Deploy to production", { taskId: "task-1", actorId: "user-1" }, dueDate);
 
     await done;
 
@@ -251,7 +251,7 @@ describe("NotificationsService", () => {
     const done = new Promise<void>((resolve) => setTimeout(resolve, 50));
 
     expect(() =>
-      service.notifyTaskCreated("proj-1", "New task", new Date()),
+      service.notifyTaskCreated("proj-1", "New task", { taskId: "task-1", actorId: "user-1" }, new Date()),
     ).not.toThrow();
 
     await done;
@@ -403,7 +403,7 @@ describe("NotificationsService", () => {
   test("notifyProjectUpdate passes correct in-app notification data", async () => {
     const done = new Promise<void>((resolve) => setTimeout(resolve, 50));
 
-    service.notifyProjectUpdate("proj-1", "Short update");
+    service.notifyProjectUpdate("proj-1", "Short update", { updateId: "upd-1", authorId: "user-1" });
 
     await done;
 
@@ -423,7 +423,7 @@ describe("NotificationsService", () => {
     const done = new Promise<void>((resolve) => setTimeout(resolve, 50));
     const longContent = "A".repeat(150);
 
-    service.notifyProjectUpdate("proj-1", longContent);
+    service.notifyProjectUpdate("proj-1", longContent, { updateId: "upd-1", authorId: "user-1" });
 
     await done;
 
@@ -434,7 +434,7 @@ describe("NotificationsService", () => {
   test("notifyProjectUpdate passes correct push payload", async () => {
     const done = new Promise<void>((resolve) => setTimeout(resolve, 50));
 
-    service.notifyProjectUpdate("proj-1", "Push test");
+    service.notifyProjectUpdate("proj-1", "Push test", { updateId: "upd-1", authorId: "user-1" });
 
     await done;
 
@@ -452,7 +452,7 @@ describe("NotificationsService", () => {
   test("notifyTaskCreated creates in-app notifications with task title as message", async () => {
     const done = new Promise<void>((resolve) => setTimeout(resolve, 50));
 
-    service.notifyTaskCreated("proj-1", "Design hero section");
+    service.notifyTaskCreated("proj-1", "Design hero section", { taskId: "task-1", actorId: "user-1" });
 
     await done;
 
@@ -603,7 +603,7 @@ describe("NotificationsService", () => {
   test("notifyTaskAssigned points the assignee at the tasks tab", async () => {
     const done = new Promise<void>((resolve) => setTimeout(resolve, 50));
 
-    service.notifyTaskAssigned("Design hero", "proj-1", "org-1", "member-1");
+    service.notifyTaskAssigned("Design hero", "proj-1", "org-1", "member-1", { taskId: "task-1", actorId: "user-1" });
 
     await done;
 
@@ -619,7 +619,7 @@ describe("NotificationsService", () => {
     };
     const done = new Promise<void>((resolve) => setTimeout(resolve, 50));
 
-    service.notifyClientRequestCreated("proj-1", "org-1", "New request", "Alice");
+    service.notifyClientRequestCreated("proj-1", "org-1", "New request", "Alice", { taskId: "task-1", actorId: "client-1" });
 
     await done;
 
@@ -646,7 +646,7 @@ describe("NotificationsService", () => {
       "client-1",
       "member",
       "Client comment content",
-      "update",
+      "update", { commentId: "c-1", targetId: "target-1" },
     );
 
     expect(inApp.createMany).toHaveBeenCalledTimes(1);
@@ -662,13 +662,13 @@ describe("NotificationsService", () => {
   });
 
   test("notifyComment does not notify clients about a comment on an internal update", async () => {
-    await service.notifyComment("proj-1", "org-1", "user-1", "admin", "Margin is thin", "update", undefined, true);
+    await service.notifyComment("proj-1", "org-1", "user-1", "admin", "Margin is thin", "update", { commentId: "c-1", targetId: "target-1" }, undefined, true);
     expect(inApp.createMany).not.toHaveBeenCalled();
   });
 
   test("notifyComment does not notify clients about a comment on an internal task", async () => {
     await service.notifyComment(
-      "proj-1", "org-1", "user-1", "admin", "Internal note", "task",
+      "proj-1", "org-1", "user-1", "admin", "Internal note", "task", { commentId: "c-1", targetId: "target-1" },
       { requestedById: null, assigneeId: null }, true,
     );
     expect(inApp.createMany).not.toHaveBeenCalled();
@@ -681,7 +681,7 @@ describe("NotificationsService", () => {
       "user-1", // admin who is also in the client list
       "admin",
       "Admin reply",
-      "update",
+      "update", { commentId: "c-1", targetId: "target-1" },
     );
 
     expect(inApp.createMany).toHaveBeenCalledTimes(1);
@@ -707,7 +707,7 @@ describe("NotificationsService", () => {
       "admin-1",
       "admin",
       "Admin reply on task",
-      "task",
+      "task", { commentId: "c-1", targetId: "target-1" },
       { requestedById: "client-1", assigneeId: null },
     );
 
@@ -728,7 +728,7 @@ describe("NotificationsService", () => {
       "admin-1",
       "admin",
       "Reply on agency-owned task",
-      "task",
+      "task", { commentId: "c-1", targetId: "target-1" },
       { requestedById: null, assigneeId: null },
     );
 
@@ -754,7 +754,7 @@ describe("NotificationsService", () => {
       "client-1",
       "member",
       "Client comment on task",
-      "task",
+      "task", { commentId: "c-1", targetId: "target-1" },
       { requestedById: "client-1", assigneeId: "admin-1" },
     );
 
@@ -778,7 +778,7 @@ describe("NotificationsService", () => {
       "user-1",
       "admin",
       "Comment",
-      "update",
+      "update", { commentId: "c-1", targetId: "target-1" },
     );
 
     expect(inApp.createMany).not.toHaveBeenCalled();
@@ -793,7 +793,7 @@ describe("NotificationsService", () => {
       "user-1",
       "admin",
       longContent,
-      "update",
+      "update", { commentId: "c-1", targetId: "target-1" },
     );
 
     const createCall = inApp.createMany.mock.calls[0][0] as Record<string, unknown>[];
@@ -807,7 +807,7 @@ describe("NotificationsService", () => {
 
     const done = new Promise<void>((resolve) => setTimeout(resolve, 50));
 
-    service.notifyProjectUpdate("proj-1", "Update despite in-app failure");
+    service.notifyProjectUpdate("proj-1", "Update despite in-app failure", { updateId: "upd-1", authorId: "user-1" });
 
     await done;
 
@@ -820,7 +820,7 @@ describe("NotificationsService", () => {
 
     const done = new Promise<void>((resolve) => setTimeout(resolve, 50));
 
-    service.notifyProjectUpdate("proj-1", "Update despite push failure");
+    service.notifyProjectUpdate("proj-1", "Update despite push failure", { updateId: "upd-1", authorId: "user-1" });
 
     await done;
 
@@ -832,13 +832,15 @@ describe("NotificationsService", () => {
     prisma.projectClient.findMany.mockImplementation(() => Promise.resolve([]));
     const done = new Promise<void>((resolve) => setTimeout(resolve, 50));
 
-    service.notifyProjectUpdate("proj-1", "Homepage shipped");
+    service.notifyProjectUpdate("proj-1", "Homepage shipped", { updateId: "upd-1", authorId: "user-1" });
 
     await done;
 
     expect(dispatched(dispatcher, "project.update_posted")).toMatchObject({
       organizationId: "org-1",
       projectId: "proj-1",
+      actorId: "user-1",
+      data: { updateId: "upd-1" },
       title: "New update on Test Project",
       detail: "Homepage shipped",
       path: "/dashboard/projects/proj-1",
@@ -870,12 +872,14 @@ describe("NotificationsService", () => {
   test("notifyClientRequestCreated dispatches with the client as actor", () => {
     (prisma as any).member = { findMany: mock((): Promise<unknown[]> => Promise.resolve([])) };
 
-    service.notifyClientRequestCreated("proj-1", "org-1", "Add a pricing page", "Alice");
+    service.notifyClientRequestCreated("proj-1", "org-1", "Add a pricing page", "Alice", { taskId: "task-1", actorId: "client-1" });
 
     expect(dispatched(dispatcher, "client_request.created")).toMatchObject({
       organizationId: "org-1",
       projectId: "proj-1",
+      actorId: "client-1",
       actorName: "Alice",
+      data: { taskId: "task-1", taskTitle: "Add a pricing page" },
       detail: "Add a pricing page",
       path: "/dashboard/projects/proj-1?tab=tasks",
     });
@@ -924,11 +928,34 @@ describe("NotificationsService", () => {
   });
 
   test("notifyTaskStatusChanged dispatches the readable status", () => {
-    service.notifyTaskStatusChanged("t1", "Logo", "proj-1", "org-1", "in_progress", null, null);
+    service.notifyTaskStatusChanged("t1", "Logo", "proj-1", "org-1", "in_progress", null, null, "user-1");
 
     expect(dispatched(dispatcher, "task.status_changed")).toMatchObject({
       title: '"Logo" is now In Progress',
+      actorId: "user-1",
       data: { taskId: "t1", status: "in_progress" },
+    });
+  });
+
+  test("notifyTaskCreated dispatches task.created with the task id and creator", async () => {
+    prisma.projectClient.findMany.mockImplementation(() => Promise.resolve([]));
+    service.notifyTaskCreated("proj-1", "Logo", { taskId: "task-1", actorId: "user-1" });
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(dispatched(dispatcher, "task.created")).toMatchObject({
+      actorId: "user-1",
+      data: { taskId: "task-1", taskTitle: "Logo" },
+    });
+  });
+
+  test("notifyTaskAssigned dispatches task.assigned with the task id and who assigned it", async () => {
+    (prisma as any).member = { findMany: mock((): Promise<unknown[]> => Promise.resolve([])) };
+    service.notifyTaskAssigned("Logo", "proj-1", "org-1", "member-1", { taskId: "task-1", actorId: "user-1" });
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(dispatched(dispatcher, "task.assigned")).toMatchObject({
+      actorId: "user-1",
+      data: { taskId: "task-1", taskTitle: "Logo", assignee: { id: "member-1" } },
     });
   });
 
@@ -947,12 +974,12 @@ describe("NotificationsService", () => {
     (prisma as any).member = { findMany: mock((): Promise<unknown> => Promise.resolve([{ userId: "admin-1" }])) };
     const long = "x".repeat(300);
 
-    await service.notifyComment("proj-1", "org-1", "client-1", "member", long, "update");
+    await service.notifyComment("proj-1", "org-1", "client-1", "member", long, "update", { commentId: "c-1", targetId: "target-1" });
 
     expect(dispatched(dispatcher, "comment.created")).toMatchObject({
       actorId: "client-1",
       detail: long,
-      data: { targetType: "update", fromClient: true },
+      data: { targetType: "update", fromClient: true, commentId: "c-1", targetId: "target-1" },
     });
   });
 });

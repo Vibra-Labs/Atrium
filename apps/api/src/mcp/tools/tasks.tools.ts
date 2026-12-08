@@ -28,7 +28,7 @@ export function taskTools(deps: { tasks: TasksService }): McpTool[] {
       }),
       handler: async (input, actor) => {
         const { projectId, ...dto } = input;
-        return tasks.create(dto, projectId, actor.organization.id);
+        return tasks.create(dto, projectId, actor.organization.id, actor.user.id);
       },
     }),
     defineTool({
@@ -45,7 +45,7 @@ export function taskTools(deps: { tasks: TasksService }): McpTool[] {
       }),
       handler: async (input, actor) => {
         const { taskId, ...dto } = input;
-        return tasks.update(taskId, dto, actor.organization.id);
+        return tasks.update(taskId, dto, actor.organization.id, actor.user.id);
       },
     }),
     defineTool({

@@ -8,7 +8,7 @@ const payload: IntegrationPayload = {
   createdAt: "2026-10-15T12:00:00.000Z",
   workspace: { id: "org1", name: "Acme Studio" },
   project: { id: "p1", name: "Website <redesign>" },
-  actor: { id: "u1", name: "Jane & Co" },
+  actor: { id: "u1", name: "Jane & Co", role: "owner" },
   title: "New comment on Website <redesign>",
   detail: "Looks great <!channel> @everyone",
   data: { targetType: "task" },

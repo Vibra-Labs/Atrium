@@ -38,6 +38,8 @@ Sentry is configured with `sendDefaultPii: false` (the default), which strips co
 
 If you are using the Atrium-hosted service (run by the maintainers), error reporting is always active and consent is not requested. This is necessary to operate a reliable service.
 
+The hosted service turns this on with `SENTRY_ENABLED=true`, a runtime environment variable on the container. The published `vibralabs/atrium` image is the same one self-hosters run, and it doesn't set it, so a self-hosted install, including its users' browsers, sends nothing until the owner opts in.
+
 ## Disabling at the infrastructure level
 
 Self-hosters who prefer to guarantee no data ever leaves their environment can omit the `SENTRY_DSN` and `NEXT_PUBLIC_SENTRY_DSN` environment variables entirely. Without a DSN configured, Sentry is not initialized and no data is ever sent, regardless of the in-app setting.

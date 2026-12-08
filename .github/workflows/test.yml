@@ -121,8 +121,9 @@ jobs:
         run: docker build -f docker/unified.Dockerfile -t atrium:smoke .
 
       - name: Start container on a remapped port
-        run: |
+        run: &start-container |
           docker run -d --name atrium -p 9000:8080 \
+            -v atrium-uploads:/app/uploads -v atrium-db:/var/lib/postgresql/data \
             -e WEB_URL=http://localhost:9000 \
             -e BETTER_AUTH_SECRET=ci-smoke-secret-that-is-at-least-32-chars \
             atrium:smoke
@@ -140,6 +141,22 @@ jobs:
         run: bunx playwright test --config=e2e/docker-smoke.config.ts
         env:
           CI: "true"
+
+      # Issue #133: uploads must be in the volume, so they survive the recreate
+      # every image update does.
+      - name: Check the upload is on the volume, then remove the container
+        run: |
+          test "$(docker exec atrium sh -c 'find /app/uploads -type f | wc -l')" -gt 0
+          docker rm -f atrium
+
+      - name: Recreate container on the same volumes
+        run: *start-container
+
+      - name: Uploaded file survives the recreate
+        run: bunx playwright test --config=e2e/docker-smoke.config.ts -g "survives recreating"
+        env:
+          CI: "true"
+          SMOKE_PHASE: after-recreate
 
       - name: Container logs
         if: ${{ failure() }}

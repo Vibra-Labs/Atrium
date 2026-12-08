@@ -18,6 +18,7 @@ import { useSession } from "@/lib/session-context";
 import { formatRelativeTime } from "@/lib/utils";
 import { StatCardSkeleton } from "@/components/skeletons";
 import { initials } from "@/lib/initials";
+import { activityActionLabel } from "@/lib/activity";
 import { projectProgress } from "./progress";
 import { WeeklyUpdatesCard } from "./weekly-updates-card";
 import { ThisWeekCard } from "./this-week-card";
@@ -617,7 +618,7 @@ export default function DashboardPage() {
                       <div className="min-w-0 flex-1">
                         <p className="text-[var(--foreground)] leading-snug">
                           <strong className="font-semibold">{item.actor?.name || "Client"}</strong>{" "}
-                          {item.action === "accepted" ? "approved" : item.action === "declined" ? "requested changes on" : item.action}{" "}
+                          {item.action === "accepted" ? "approved" : item.action === "declined" ? "requested changes on" : activityActionLabel(item.action)}{" "}
                           <strong className="font-semibold">{item.targetTitle}</strong>
                         </p>
                         <p className="text-[var(--muted-foreground)] text-[11px] mt-0.5">

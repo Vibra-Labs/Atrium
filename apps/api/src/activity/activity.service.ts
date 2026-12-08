@@ -1,10 +1,11 @@
 import { Injectable } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { paginationArgs, paginatedResponse } from "../common";
+import type { ActivityAction, ActivityType } from "@atrium/shared";
 
 export interface CreateActivityDto {
-  type: "document_response" | "decision_vote" | "decision_closed";
-  action: string;
+  type: ActivityType;
+  action: ActivityAction;
   actorId: string;
   targetId: string;
   targetTitle: string;

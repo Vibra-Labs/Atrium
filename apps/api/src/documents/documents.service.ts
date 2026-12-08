@@ -25,7 +25,7 @@ import {
 import type { StorageProvider } from "../files/storage/storage.interface";
 import { STORAGE_PROVIDER } from "../files/storage/storage.interface";
 import type { TempUploadedFile } from "../files/files.service";
-import { CreateDocumentDto } from "./documents.dto";
+import { CreateDocumentDto, DOCUMENT_RESPONSE_ACTIONS, type DocumentResponseAction } from "./documents.dto";
 import { NotificationsService } from "../notifications/notifications.service";
 import { ActivityService } from "../activity/activity.service";
 import { DocumentAuditService } from "./document-audit.service";
@@ -49,7 +49,7 @@ export interface PendingApproval {
 const MAX_SIGNABLE_PDF_BYTES = 50 * 1024 * 1024;
 const ALLOWED_SIGNATURE_MIMES = new Set(["image/png", "image/jpeg"]);
 
-const ALLOWED_ACTIONS: Record<string, string[]> = {
+const ALLOWED_ACTIONS: Record<string, readonly DocumentResponseAction[]> = {
   quote: ["accepted", "declined"],
   contract: ["accepted", "declined"],
   proposal: ["accepted", "declined"],
@@ -410,7 +410,7 @@ export class DocumentsService {
     id: string,
     userId: string,
     orgId: string,
-    action: string,
+    action: DocumentResponseAction,
     ipAddress?: string,
     userAgent?: string,
     reason?: string,
@@ -448,7 +448,7 @@ export class DocumentsService {
     }
 
     // Validate action for document type
-    const allowed = ALLOWED_ACTIONS[doc.type] || ["accepted", "declined"];
+    const allowed: readonly DocumentResponseAction[] = ALLOWED_ACTIONS[doc.type] || DOCUMENT_RESPONSE_ACTIONS;
     if (!allowed.includes(action)) {
       throw new BadRequestException(
         `Action "${action}" is not allowed for document type "${doc.type}"`,

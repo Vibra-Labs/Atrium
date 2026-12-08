@@ -1,0 +1,61 @@
+/* Each screen rises into place; nothing else moves. */
+.enter {
+  animation: rise 250ms ease-out both;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* A required question that was left empty. */
+.shake {
+  animation: shake 300ms ease-in-out;
+}
+
+@keyframes shake {
+  0%,
+  100% {
+    transform: none;
+  }
+  25% {
+    transform: translateX(-6px);
+  }
+  75% {
+    transform: translateX(6px);
+  }
+}
+
+.bar {
+  transition: width 250ms ease-out;
+}
+
+/* The welcome screen's wash of the agency colour. */
+.wash {
+  background:
+    radial-gradient(1200px 500px at 85% -10%, color-mix(in srgb, var(--primary) 16%, transparent), transparent 60%),
+    var(--background);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .enter,
+  .shake {
+    animation: none;
+  }
+  .bar {
+    transition: none;
+  }
+}
+
+/* Keyboard hints mean nothing on a touch screen with no keyboard. */
+@media (hover: none) and (pointer: coarse) {
+  .keyHint {
+    display: none;
+  }
+}

@@ -69,6 +69,7 @@ export class FilesService {
     projectId: string,
     organizationId: string,
     uploadedById: string,
+    formUpload: boolean = false,
   ) {
     // Early size check: validate against org-specific limit before any processing
     const maxFileSizeMb = await this.settingsService.getEffectiveMaxFileSize(organizationId);
@@ -107,6 +108,7 @@ export class FilesService {
         projectId,
         organizationId,
         uploadedById,
+        formUpload,
       },
     });
   }
@@ -116,6 +118,7 @@ export class FilesService {
     projectId: string,
     organizationId: string,
     userId: string,
+    formUpload: boolean = false,
   ) {
     // Verify client is assigned to this project
     const assignment = await this.prisma.projectClient.findFirst({
@@ -132,7 +135,7 @@ export class FilesService {
     if (!project) throw new NotFoundException("Project not found");
 
     // Reuse the same upload logic
-    return this.upload(file, projectId, organizationId, userId);
+    return this.upload(file, projectId, organizationId, userId, formUpload);
   }
 
   async findByProject(

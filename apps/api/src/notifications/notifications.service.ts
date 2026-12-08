@@ -11,6 +11,7 @@ import {
   RecurringInvoiceReadyEmail,
   DecisionClosedEmail,
   DocumentUploadedEmail,
+  FormRequestEmail,
   DocumentRespondedEmail,
   DocumentReminderEmail,
   DocumentSigningTurnEmail,
@@ -31,7 +32,7 @@ import { formatMoney } from "@atrium/shared";
  * there is ignored by the page and the visitor lands on Updates.
  */
 type PortalTab = "updates" | "tasks" | "files" | "invoices";
-type DashboardTab = PortalTab | "time" | "notes";
+type DashboardTab = PortalTab | "time" | "notes" | "forms";
 
 const TASK_STATUS_LABELS: Record<string, string> = {
   open: "Open",
@@ -114,6 +115,104 @@ export class NotificationsService {
         "Failed to send task created notifications",
       );
     });
+  }
+
+  /** The team sent a project form: in-app, push and email to the project's clients. */
+  notifyFormRequested(formId: string): void {
+    this.sendFormRequestedNotifications(formId).catch((err: unknown) => {
+      this.logger.error({ err, formId }, "Failed to send form requested notifications");
+    });
+  }
+
+  private async sendFormRequestedNotifications(formId: string): Promise<void> {
+    const form: { title: string; projectId: string; organizationId: string } | null =
+      await this.prisma.projectForm.findUnique({
+        where: { id: formId },
+        select: { title: true, projectId: true, organizationId: true },
+      });
+    if (!form) return;
+    const project: { name: string } | null = await this.prisma.project.findUnique({
+      where: { id: form.projectId },
+      select: { name: true },
+    });
+    if (!project) return;
+
+    this.integrations.dispatch({
+      event: "form.sent",
+      organizationId: form.organizationId,
+      projectId: form.projectId,
+      title: `Form sent on ${project.name}`,
+      detail: form.title,
+      data: { formId, title: form.title },
+      path: this.dashboardProjectPath(form.projectId, "forms"),
+    });
+
+    const clients: Array<{ id: string; name: string; email: string }> = await this.getProjectClients(form.projectId);
+    if (clients.length === 0) return;
+
+    // Straight to the form, which the client fills in full screen.
+    const link: string = `${this.portalProjectPath(form.projectId)}/forms/${formId}`;
+    const subject: string = `Please fill in: ${form.title}`;
+    this.createInAppAndPush(
+      clients.map((c: { id: string }) => c.id),
+      form.organizationId,
+      "form_requested",
+      subject,
+      project.name,
+      link,
+    );
+
+    await Promise.allSettled(
+      clients.map(async (client: { id: string; name: string; email: string }): Promise<void> => {
+        try {
+          const html: string = await render(
+            FormRequestEmail({
+              clientName: client.name,
+              projectName: project.name,
+              formTitle: form.title,
+              portalUrl: `${this.webUrl}${link}`,
+            }),
+          );
+          await this.mail.send(client.email, subject, html, form.organizationId);
+        } catch (err) {
+          Sentry.captureException(err);
+          this.logger.warn({ err, email: client.email, formId }, "Failed to send form request email to client");
+        }
+      }),
+    );
+  }
+
+  /** A client sent back a project form. In-app and push to the workspace's owners/admins. */
+  notifyFormSubmitted(projectId: string, orgId: string, formTitle: string, clientName: string, edited: boolean): void {
+    const title: string = edited
+      ? `${clientName} updated their answers to "${formTitle}"`
+      : `${clientName} answered "${formTitle}"`;
+    const path: string = this.dashboardProjectPath(projectId, "forms");
+    this.integrations.dispatch({
+      event: "form.submitted",
+      organizationId: orgId,
+      projectId,
+      actorName: clientName,
+      title,
+      detail: formTitle,
+      data: { title: formTitle, edited },
+      path,
+    });
+    this.getOrgAdmins(orgId)
+      .then((admins: Array<{ userId: string }>) => {
+        if (admins.length === 0) return;
+        this.createInAppAndPush(
+          admins.map((a: { userId: string }) => a.userId),
+          orgId,
+          "form_submitted",
+          title,
+          "Their answers are on the project's Forms tab.",
+          path,
+        );
+      })
+      .catch((err: unknown) => {
+        this.logger.error({ err, projectId }, "Failed to send form submitted notifications");
+      });
   }
 
   /**

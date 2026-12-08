@@ -79,10 +79,14 @@ export class CreateDocumentDto {
   sendNow?: boolean;
 }
 
+/** How a client can answer a document that asks for approval. */
+export const DOCUMENT_RESPONSE_ACTIONS = ["accepted", "declined"] as const;
+export type DocumentResponseAction = (typeof DOCUMENT_RESPONSE_ACTIONS)[number];
+
 export class RespondDocumentDto {
   @IsString()
-  @IsIn(["accepted", "declined"])
-  action!: string;
+  @IsIn(DOCUMENT_RESPONSE_ACTIONS)
+  action!: DocumentResponseAction;
 
   @IsOptional()
   @IsString()

@@ -148,6 +148,8 @@ model Organization {
   contactsBackfillVersion   Int       @default(0)
   // Set while an API instance runs the contacts backfill for this workspace, so a second instance booting at the same time skips it. Stale after an hour (a crashed run).
   contactsBackfillClaimedAt DateTime?
+  // Where the signup that created this workspace came from: utm_*, ref, src, campaign, rdt_cid. Null for workspaces created before it was recorded or with no source.
+  signupAttribution         Json?
 
   members          Member[]
   invitations      Invitation[]

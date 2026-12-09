@@ -48,9 +48,10 @@ export class TasksController {
     @Body() dto: CreateTaskDto,
     @Query("projectId") projectId: string,
     @CurrentOrg("id") orgId: string,
+    @CurrentUser("id") userId: string,
   ) {
     if (!projectId) throw new BadRequestException("projectId is required");
-    return this.tasksService.create(dto, projectId, orgId);
+    return this.tasksService.create(dto, projectId, orgId, userId);
   }
 
   // Client-facing endpoint — no @Roles, authorization handled in service
@@ -167,8 +168,9 @@ export class TasksController {
     @Param("id") id: string,
     @Body() dto: UpdateTaskDto,
     @CurrentOrg("id") orgId: string,
+    @CurrentUser("id") userId: string,
   ) {
-    return this.tasksService.update(id, dto, orgId);
+    return this.tasksService.update(id, dto, orgId, userId);
   }
 
   @Delete(":id")

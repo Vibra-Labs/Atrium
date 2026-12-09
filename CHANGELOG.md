@@ -2,6 +2,13 @@
 
 All notable changes to Atrium will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- **Who did it, in webhook payloads** — `actor` gains a `role` (`owner`, `admin` or `client`; portal clients are reported as `client`). The actor is now filled in for `project.update_posted`, `task.created`, `task.status_changed`, `task.assigned` and `client_request.created`, so Slack and Discord messages name who posted an update or moved a task. Changes made through the MCP server or an API key are attributed to the key's owner. ([#130](https://github.com/Vibra-Labs/Atrium/issues/130))
+- **Record ids in webhook payloads** — `project.update_posted` carries `data.updateId`; `comment.created` carries `data.commentId` and `data.targetId`; `task.created`, `task.assigned` and `client_request.created` carry `data.taskId`. Nothing existing is renamed or removed.
+
 ## [1.17.0] — 2026-12-07
 
 ### Added

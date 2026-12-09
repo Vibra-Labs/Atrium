@@ -20,7 +20,8 @@ export class TasksService {
     @InjectPinoLogger(TasksService.name) private readonly logger: PinoLogger,
   ) {}
 
-  async create(dto: CreateTaskDto, projectId: string, orgId: string, requestedById?: string) {
+  /** `actorId` is whoever created it, reported to integrations; null when nobody did. */
+  async create(dto: CreateTaskDto, projectId: string, orgId: string, actorId: string | null, requestedById?: string) {
     const project = await this.prisma.project.findFirst({
       where: { id: projectId, organizationId: orgId },
     });
@@ -72,6 +73,7 @@ export class TasksService {
     this.notifications.notifyTaskCreated(
       projectId,
       dto.title,
+      { taskId: task.id, actorId },
       dto.dueDate ? new Date(dto.dueDate) : undefined,
     );
 
@@ -120,6 +122,7 @@ export class TasksService {
       orgId,
       dto.title,
       assignment.user.name,
+      { taskId: task.id, actorId: userId },
     );
 
     return task;
@@ -333,7 +336,8 @@ export class TasksService {
     return updated;
   }
 
-  async update(id: string, dto: UpdateTaskDto, orgId: string) {
+  /** `actorId` is whoever made the change, reported to integrations; null when nobody did. */
+  async update(id: string, dto: UpdateTaskDto, orgId: string, actorId: string | null) {
     const task = await this.prisma.task.findFirst({
       where: { id, organizationId: orgId },
     });
@@ -374,6 +378,7 @@ export class TasksService {
         dto.status,
         task.requestedById,
         updated.assigneeId,
+        actorId,
       );
     }
 
@@ -383,6 +388,7 @@ export class TasksService {
         task.projectId,
         orgId,
         dto.assigneeId,
+        { taskId: task.id, actorId },
       );
     }
 
@@ -415,6 +421,7 @@ export class TasksService {
       "cancelled",
       task.requestedById,
       task.assigneeId,
+      userId,
     );
 
     return updated;

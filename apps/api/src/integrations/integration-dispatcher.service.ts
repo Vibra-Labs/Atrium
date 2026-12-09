@@ -7,7 +7,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { SettingsService } from "../settings/settings.service";
 import { BillingService } from "../billing/billing.service";
 import { AUTO_DISABLE_AFTER, nextStep, type NextStep, type SendResult } from "./delivery-policy";
-import type { IntegrationPayload, PayloadEvent } from "./integration-payload";
+import { actorRole, type IntegrationPayload, type PayloadEvent } from "./integration-payload";
 import { sendDelivery, type SendTarget } from "./integration-sender";
 import type { UrlPolicy } from "./url-guard";
 
@@ -107,7 +107,7 @@ export class IntegrationDispatcher {
   async buildPayload(
     input: Omit<DispatchInput, "event"> & { event: PayloadEvent },
   ): Promise<IntegrationPayload> {
-    const [org, project, actor] = await Promise.all([
+    const [org, project, actor, membership] = await Promise.all([
       this.prisma.organization.findUnique({ where: { id: input.organizationId }, select: { name: true } }),
       input.projectId
         ? this.prisma.project.findUnique({ where: { id: input.projectId }, select: { name: true } })
@@ -115,11 +115,24 @@ export class IntegrationDispatcher {
       input.actorId
         ? this.prisma.user.findUnique({ where: { id: input.actorId }, select: { name: true } })
         : null,
+      input.actorId
+        ? this.prisma.member.findFirst({
+            where: { userId: input.actorId, organizationId: input.organizationId },
+            select: { role: true },
+          })
+        : null,
     ]);
 
     let actorField: IntegrationPayload["actor"] = null;
-    if (input.actorId) actorField = { id: input.actorId, name: actor?.name ?? input.actorName ?? "Someone" };
-    else if (input.actorName) actorField = { id: null, name: input.actorName };
+    if (input.actorId) {
+      actorField = {
+        id: input.actorId,
+        name: actor?.name ?? input.actorName ?? "Someone",
+        role: actorRole(membership?.role),
+      };
+    } else if (input.actorName) {
+      actorField = { id: null, name: input.actorName, role: null };
+    }
 
     return {
       id: `evt_${randomUUID()}`,

@@ -117,7 +117,7 @@ export class UpdatesService {
       },
     });
 
-    this.notifications.notifyProjectUpdate(projectId, dto.content);
+    this.notifications.notifyProjectUpdate(projectId, dto.content, { updateId: update.id, authorId });
 
     return update;
   }

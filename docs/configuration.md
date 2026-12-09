@@ -42,6 +42,9 @@ That's all you need. Everything below is optional.
 |---|---|---|
 | `MCP_OAUTH_ENABLED` | `true` | Allow MCP clients to connect by signing in (OAuth). Requires a public HTTPS URL. API keys work regardless |
 | `BILLING_ENABLED` | -- | Set to `true` to enable billing/plan gates, the Pro trial, trial emails and in-app plan offers (hosted only). Leave unset on self-hosted installs |
+| `REDDIT_ADS_ACCOUNT_ID` | -- | Reddit Ads account id (`a2_...`). With `REDDIT_CONVERSIONS_TOKEN`, reports signups from Reddit to Reddit's Conversions API (hosted only). See [telemetry.md](telemetry.md) |
+| `REDDIT_CONVERSIONS_TOKEN` | -- | Reddit Conversions API access token |
+| `REDDIT_CONVERSIONS_TEST_MODE` | `false` | Set to `true` to send Reddit conversions as test events |
 | `LOG_LEVEL` | `info` | Pino log level |
 
 > **Upgrading from v1.3 or earlier?** `BETTER_AUTH_URL` has been renamed to `API_URL`. The old name still works as a fallback but will be removed in a future release.

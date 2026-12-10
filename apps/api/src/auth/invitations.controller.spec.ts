@@ -7,7 +7,7 @@ import { InvitationsController } from "./invitations.controller";
 function build(summary: unknown = null) {
   const auth = {
     describeInvitation: mock(() => Promise.resolve(summary)),
-    startInviteSignIn: mock(() => Promise.resolve({ url: "http://api.test/verify?token=t" })),
+    startInviteSignIn: mock(() => Promise.resolve({ emailed: true })),
   };
   return { auth, controller: new InvitationsController(auth as never) };
 }
@@ -33,7 +33,7 @@ describe("InvitationsController", () => {
   it("starts the one-click sign-in", async () => {
     const { auth, controller } = build();
 
-    expect(await controller.signIn("inv-1")).toEqual({ url: "http://api.test/verify?token=t" });
+    expect(await controller.signIn("inv-1")).toEqual({ emailed: true });
     expect(auth.startInviteSignIn).toHaveBeenCalledWith("inv-1");
   });
 });

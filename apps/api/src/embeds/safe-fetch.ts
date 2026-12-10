@@ -61,8 +61,26 @@ function isPrivateIPv4(ip: string): boolean {
   return false;
 }
 
+/**
+ * The canonical text form of an IPv6 address, so "0:0::1" compares as "::1".
+ * A mapped IPv4 address comes back as dotted quad ("::ffff:7f00:1" → "::ffff:127.0.0.1").
+ */
+function canonicalIPv6(ip: string): string {
+  let canonical: string;
+  try {
+    canonical = new URL(`http://[${ip}]`).hostname.slice(1, -1);
+  } catch {
+    return ip.toLowerCase(); // e.g. a zone id ("fe80::1%eth0"), which URL rejects
+  }
+  const mappedHex = canonical.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (!mappedHex) return canonical;
+  const high = parseInt(mappedHex[1], 16);
+  const low = parseInt(mappedHex[2], 16);
+  return `::ffff:${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`;
+}
+
 function isPrivateIPv6(ip: string): boolean {
-  const lower = ip.toLowerCase();
+  const lower = canonicalIPv6(ip);
   if (lower === "::1") return true; // loopback
   if (lower === "::") return true; // unspecified
   if (lower.startsWith("fe80:") || lower.startsWith("fe80::")) return true; // link-local

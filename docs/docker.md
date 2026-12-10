@@ -29,7 +29,7 @@ services:
     ports:
       - "8080:8080"
     environment:
-      BETTER_AUTH_SECRET: "change-me-to-a-random-string-at-least-32-chars"
+      BETTER_AUTH_SECRET: "${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET. Generate one with: openssl rand -base64 32}"
       WEB_URL: "http://localhost:8080"
     volumes:
       - atrium-db:/var/lib/postgresql/data
@@ -68,7 +68,7 @@ services:
     environment:
       USE_BUILT_IN_DB: "false"
       DATABASE_URL: "postgresql://user:password@your-db-host:5432/atrium"
-      BETTER_AUTH_SECRET: "change-me-to-a-random-string-at-least-32-chars"
+      BETTER_AUTH_SECRET: "${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET. Generate one with: openssl rand -base64 32}"
       WEB_URL: "http://localhost:8080"
     volumes:
       - atrium-uploads:/app/uploads
@@ -77,6 +77,18 @@ services:
 volumes:
   atrium-uploads:
 ```
+
+## Versions and upgrades
+
+Each release is published as `vibralabs/atrium:X.Y.Z`, with `X.Y` and `X` tags
+that follow the newest patch. `latest` follows `main`. Pin a version in production
+so an upgrade happens when you choose, and so you can go back to the version you
+were running.
+
+On startup the schema sync stops if an upgrade would drop a column or table that
+still holds data: the container exits and the log says so. Back up the database,
+then either pin the previous version or start once with
+`ATRIUM_ACCEPT_DATA_LOSS=true` to apply the change. Remove the variable afterwards.
 
 The database schema is automatically applied on startup. To skip this (e.g. when using a connection pooler like PgBouncer), set `SKIP_DB_PUSH=true` and provide a `DIRECT_URL` pointing to the non-pooled connection.
 
@@ -223,6 +235,7 @@ That's all you need. Everything below is optional.
 | `DATABASE_URL` | auto-generated | PostgreSQL connection string (required when built-in DB is disabled) |
 | `DIRECT_URL` | -- | Direct (non-pooled) database URL for schema sync |
 | `SKIP_DB_PUSH` | `false` | Skip automatic schema sync on startup |
+| `ATRIUM_ACCEPT_DATA_LOSS` | `false` | Let schema sync drop columns or tables that hold data. See [Versions and upgrades](#versions-and-upgrades) |
 
 **File storage**
 

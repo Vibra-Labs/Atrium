@@ -48,7 +48,10 @@ export class HealthController {
     const remoteIp = req.socket.remoteAddress ?? "";
     if (!LOOPBACK.has(remoteIp)) { res.status(403).send(); return; }
     if (!domain) { res.status(400).send(); return; }
-    const org = await this.prisma.organization.findUnique({ where: { customDomain: domain } });
+    // No certificate for a domain until its owner has proven control of it.
+    const org = await this.prisma.organization.findUnique({
+      where: { customDomain: domain, customDomainVerifiedAt: { not: null } },
+    });
     // A workspace that dropped to Free keeps its saved domain but stops serving it.
     const entitled: boolean = org ? await this.billingService.hasFeature(org.id, "custom_domain") : false;
     res.status(entitled ? 200 : 404).send();

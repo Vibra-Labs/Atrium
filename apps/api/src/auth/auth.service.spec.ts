@@ -764,17 +764,20 @@ describe("AuthService", () => {
     });
 
     describe("startInviteSignIn", () => {
-      it("returns a sign-in URL without emailing when the invitee has no account yet", async () => {
+      it("emails the link to a new invitee instead of handing it back to the caller", async () => {
         mockPrisma.invitation.findUnique.mockImplementation(() => Promise.resolve(portalInvite));
         mockPrisma.contact.findFirst.mockImplementation(() => Promise.resolve({ name: "Jane Doe" }));
         const signIn = stubSignInMagicLink();
 
         const result = await service.startInviteSignIn("inv-1");
 
-        expect(result).toEqual({
-          url: expect.stringContaining("http://localhost:3001/api/auth/magic-link/verify?token=tok-1"),
-        });
-        expect(mockMail.send).not.toHaveBeenCalled();
+        expect(result).toEqual({ emailed: true });
+        expect(JSON.stringify(result)).not.toContain("token");
+        expect(mockMail.send).toHaveBeenCalledTimes(1);
+        const [to, , html, organizationId] = mockMail.send.mock.calls[0] as unknown[];
+        expect(to).toBe("jane@acme.com");
+        expect(String(html)).toContain("http://localhost:3000/magic-link?token=tok-1");
+        expect(organizationId).toBe("org-1");
         const body = (signIn.mock.calls[0][0] as SignInCall).body;
         expect(body.email).toBe("jane@acme.com");
         expect(body.name).toBe("Jane Doe");
@@ -791,15 +794,16 @@ describe("AuthService", () => {
         expect((signIn.mock.calls[0][0] as SignInCall).body.name).toBe("jane");
       });
 
-      it("emails a link instead when the invitee already has an account", async () => {
+      it("emails the link when the invitee already has an account, without renaming them", async () => {
         mockPrisma.invitation.findUnique.mockImplementation(() => Promise.resolve(portalInvite));
         mockPrisma.user.findFirst.mockImplementation(() => Promise.resolve({ id: "u-1" }));
-        stubSignInMagicLink();
+        const signIn = stubSignInMagicLink();
 
         const result = await service.startInviteSignIn("inv-1");
 
         expect(result).toEqual({ emailed: true });
         expect(mockMail.send).toHaveBeenCalledTimes(1);
+        expect((signIn.mock.calls[0][0] as SignInCall).body.name).toBeUndefined();
       });
 
       it("refuses a staff invitation, which keeps the password form", async () => {

@@ -88,6 +88,8 @@ export default defineConfig({
       // payments tests into Connect mode.
       env: {
         INTEGRATIONS_ALLOW_PRIVATE_URLS: "true",
+        // enableWorkspaceEmail points SMTP at 127.0.0.1, which a hosted (BILLING_ENABLED) install refuses.
+        SMTP_ALLOW_PRIVATE_HOSTS: "true",
         STRIPE_CONNECT_CLIENT_ID: "",
         // demo.e2e.ts needs demo mode on, against the same workspace global
         // setup seeds — see DEMO_SLUG for why the two must agree.

@@ -81,9 +81,21 @@ else
   DATABASE_URL="$MIGRATION_URL" bun run ./packages/database/scripts/migrate-file-documents.ts || true
   DATABASE_URL="$MIGRATION_URL" bun run ./packages/database/scripts/migrate-task-completed-to-status.ts || true
 
-  # Now push schema with accept-data-loss to drop old columns
+  # Full schema sync. Refuses to drop data unless ATRIUM_ACCEPT_DATA_LOSS=true
   echo "Syncing database schema..."
-  DATABASE_URL="$MIGRATION_URL" ./packages/database/node_modules/.bin/prisma db push --schema=./packages/database/prisma/schema.prisma --skip-generate --accept-data-loss
+  PUSH_FLAGS="--skip-generate"
+  if [ "${ATRIUM_ACCEPT_DATA_LOSS}" = "true" ]; then
+    echo "WARNING: ATRIUM_ACCEPT_DATA_LOSS=true, schema sync may drop columns or tables that hold data."
+    PUSH_FLAGS="$PUSH_FLAGS --accept-data-loss"
+  fi
+  # shellcheck disable=SC2086
+  if ! DATABASE_URL="$MIGRATION_URL" ./packages/database/node_modules/.bin/prisma db push --schema=./packages/database/prisma/schema.prisma $PUSH_FLAGS; then
+    echo "FATAL: Database schema sync failed. If the output above warns about data loss,"
+    echo "this version would drop columns or tables that still hold data. Back up the database,"
+    echo "then either pin the image to the version you were running (vibralabs/atrium:X.Y.Z)"
+    echo "or restart once with ATRIUM_ACCEPT_DATA_LOSS=true to apply the change."
+    exit 1
+  fi
   echo "Database schema synced."
 
   # Apply partial unique index on time_entry (one running entry per user)

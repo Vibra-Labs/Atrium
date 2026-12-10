@@ -1,4 +1,5 @@
-import { existsSync, copyFileSync, readFileSync } from "fs";
+import { existsSync, readFileSync, writeFileSync } from "fs";
+import { randomBytes } from "crypto";
 import { join } from "path";
 import { $ } from "bun";
 
@@ -29,8 +30,11 @@ async function run() {
   const envPath = join(root, ".env");
   const envExamplePath = join(root, ".env.example");
   if (!existsSync(envPath)) {
-    copyFileSync(envExamplePath, envPath);
-    console.log("Created .env from .env.example");
+    // Replace the placeholder secret; the API rejects it in production
+    const secret: string = randomBytes(32).toString("base64");
+    const example: string = readFileSync(envExamplePath, "utf-8");
+    writeFileSync(envPath, example.replace(/^BETTER_AUTH_SECRET=.*$/m, `BETTER_AUTH_SECRET="${secret}"`));
+    console.log("Created .env from .env.example with a generated BETTER_AUTH_SECRET");
   } else {
     console.log(".env already exists, skipping copy");
   }

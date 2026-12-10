@@ -8,6 +8,7 @@ import {
 import { ConfigService } from "@nestjs/config";
 import { createHmac, timingSafeEqual } from "crypto";
 import Stripe from "stripe";
+import type { Prisma } from "@atrium/database";
 import * as Sentry from "@sentry/nestjs";
 import { PrismaService } from "../prisma/prisma.service";
 import { StripeService } from "../billing/stripe.service";
@@ -45,6 +46,14 @@ export class PaymentsService {
   private readonly appOrigin: string;
   private readonly currency: string;
   private readonly hmacSecret: string;
+
+  /** Events the per-org (direct keys) webhook endpoint is registered for. */
+  static readonly WEBHOOK_EVENTS: Stripe.WebhookEndpointCreateParams.EnabledEvent[] = [
+    "checkout.session.completed",
+    "checkout.session.async_payment_succeeded",
+    "checkout.session.async_payment_failed",
+    "checkout.session.expired",
+  ];
 
   private static readonly PAYMENTS_CLEAR_DATA = {
     stripeSecretKey: null,
@@ -215,10 +224,7 @@ export class PaymentsService {
     try {
       const endpoint = await stripe.webhookEndpoints.create({
         url: webhookUrl,
-        enabled_events: [
-          "checkout.session.completed",
-          "checkout.session.expired",
-        ],
+        enabled_events: PaymentsService.WEBHOOK_EVENTS,
       });
       if (!endpoint.secret) {
         throw new Error("Stripe did not return a webhook signing secret");
@@ -472,16 +478,22 @@ export class PaymentsService {
 
     // Reuse existing open session
     if (invoice.stripeCheckoutSessionId) {
+      let existingSession: Stripe.Checkout.Session | null = null;
       try {
-        const existingSession = await config.stripe.checkout.sessions.retrieve(
+        existingSession = await config.stripe.checkout.sessions.retrieve(
           invoice.stripeCheckoutSessionId,
           config.stripeAccount ? { stripeAccount: config.stripeAccount } : undefined,
         );
-        if (existingSession.status === "open" && existingSession.url) {
-          return { url: existingSession.url };
-        }
-      } catch {
+      } catch (err) {
         // Session expired or invalid, create a new one
+        this.logger.warn(`Could not retrieve checkout session for invoice ${invoice.id}`, err);
+      }
+      if (existingSession?.status === "open" && existingSession.url) {
+        return { url: existingSession.url };
+      }
+      // A bank debit (ACH, SEPA, Bacs) was submitted and is still clearing.
+      if (existingSession?.status === "complete" && existingSession.payment_status === "unpaid") {
+        throw new BadRequestException("A payment for this invoice is already processing");
       }
     }
 
@@ -572,11 +584,11 @@ export class PaymentsService {
   async handleWebhookEvent(event: Stripe.Event, verifiedOrgId?: string) {
     switch (event.type) {
       case "checkout.session.completed":
-        await this.handleCheckoutCompleted(
-          event.data.object as unknown as Record<string, unknown>,
-          event.account,
-          verifiedOrgId,
-        );
+      case "checkout.session.async_payment_succeeded":
+        await this.handleCheckoutCompleted(event.data.object, event.account, verifiedOrgId);
+        break;
+      case "checkout.session.async_payment_failed":
+        await this.handleAsyncPaymentFailed(event.data.object, event.account, verifiedOrgId);
         break;
       case "account.application.deauthorized":
         await this.handleAccountDeauthorized(event.account);
@@ -625,45 +637,62 @@ export class PaymentsService {
     this.logger.log(`Checkout session expired for invoice ${metadata.invoiceId}`);
   }
 
-  private async handleCheckoutCompleted(
-    session: Record<string, unknown>,
+  /**
+   * The invoice a checkout webhook refers to, or null when the event is not
+   * for an invoice or did not come from the org's own Stripe account.
+   */
+  private async findWebhookInvoice(
+    session: Stripe.Checkout.Session,
     connectedAccountId?: string,
     verifiedOrgId?: string,
-  ) {
-    const metadata = session.metadata as
-      | { invoiceId?: string; organizationId?: string }
-      | undefined;
-    if (!metadata?.invoiceId || !metadata?.organizationId) return;
+  ): Promise<Prisma.InvoiceGetPayload<{ include: { lineItems: true } }> | null> {
+    const invoiceId: string | undefined = session.metadata?.invoiceId;
+    const organizationId: string | undefined = session.metadata?.organizationId;
+    if (!invoiceId || !organizationId) return null;
 
     // In direct mode, verify metadata orgId matches the org whose webhook secret verified the signature
-    if (verifiedOrgId && metadata.organizationId !== verifiedOrgId) {
+    if (verifiedOrgId && organizationId !== verifiedOrgId) {
       this.logger.warn(
-        `Webhook org mismatch: metadata says ${metadata.organizationId} but webhook secret belongs to ${verifiedOrgId}`,
+        `Webhook org mismatch: metadata says ${organizationId} but webhook secret belongs to ${verifiedOrgId}`,
       );
-      return;
+      return null;
     }
 
     // In Connect mode, verify the connected account matches
     if (connectedAccountId) {
       const settings = await this.prisma.systemSettings.findUnique({
-        where: { organizationId: metadata.organizationId },
+        where: { organizationId },
       });
       if (settings?.stripeConnectAccountId !== connectedAccountId) {
-        this.logger.warn(
-          `Webhook account ${connectedAccountId} does not match org ${metadata.organizationId}`,
-        );
-        return;
+        this.logger.warn(`Webhook account ${connectedAccountId} does not match org ${organizationId}`);
+        return null;
       }
     }
 
-    const invoice = await this.prisma.invoice.findFirst({
-      where: {
-        id: metadata.invoiceId,
-        organizationId: metadata.organizationId,
-      },
+    return this.prisma.invoice.findFirst({
+      where: { id: invoiceId, organizationId },
       include: { lineItems: true },
     });
+  }
+
+  /** Handles checkout.session.completed and checkout.session.async_payment_succeeded. */
+  private async handleCheckoutCompleted(
+    session: Stripe.Checkout.Session,
+    connectedAccountId?: string,
+    verifiedOrgId?: string,
+  ): Promise<void> {
+    const invoice = await this.findWebhookInvoice(session, connectedAccountId, verifiedOrgId);
     if (!invoice) return;
+
+    // Bank debits (ACH, SEPA, Bacs) complete checkout before the money moves.
+    // The invoice is paid when async_payment_succeeded arrives.
+    if (session.payment_status !== "paid") {
+      this.logger.log(
+        `Checkout for invoice ${invoice.invoiceNumber} completed with payment ${session.payment_status}; waiting for it to clear`,
+      );
+      if (verifiedOrgId) await this.ensureAsyncWebhookEvents(verifiedOrgId);
+      return;
+    }
 
     const totalCents = calculateInvoiceTotal(invoice);
 
@@ -673,8 +702,8 @@ export class PaymentsService {
       data: {
         status: "paid",
         paidAt: new Date(),
-        paidAmount: (session.amount_total as number) ?? totalCents,
-        stripePaymentIntentId: (session.payment_intent as string) ?? null,
+        paidAmount: session.amount_total ?? totalCents,
+        stripePaymentIntentId: paymentIntentId(session),
       },
     });
 
@@ -689,4 +718,81 @@ export class PaymentsService {
       this.logger.error("Failed to record invoice paid on contact", err);
     }
   }
+
+  /** A bank debit was rejected after checkout: the invoice stays (or goes back to) unpaid. */
+  private async handleAsyncPaymentFailed(
+    session: Stripe.Checkout.Session,
+    connectedAccountId?: string,
+    verifiedOrgId?: string,
+  ): Promise<void> {
+    const invoice = await this.findWebhookInvoice(session, connectedAccountId, verifiedOrgId);
+    if (!invoice) return;
+
+    // Undo a paid mark this payment made (invoices paid before payment_status was checked).
+    const intentId: string | null = paymentIntentId(session);
+    if (intentId) {
+      const reverted = await this.prisma.invoice.updateMany({
+        where: { id: invoice.id, status: "paid", stripePaymentIntentId: intentId },
+        data: { status: "sent", paidAt: null, paidAmount: null, stripePaymentIntentId: null },
+      });
+      if (reverted.count > 0) {
+        this.logger.warn(`Invoice ${invoice.invoiceNumber} returned to unpaid after its payment failed`);
+      }
+    }
+
+    // Let the client start a new checkout.
+    await this.prisma.invoice.updateMany({
+      where: { id: invoice.id, stripeCheckoutSessionId: session.id },
+      data: { stripeCheckoutSessionId: null },
+    });
+
+    this.logger.warn(`Bank debit payment failed for invoice ${invoice.invoiceNumber}`);
+  }
+
+  /**
+   * Webhook endpoints registered before the async payment events existed only
+   * listen for completed/expired. Add the missing events so a pending bank
+   * debit can still be marked paid when it clears.
+   */
+  private async ensureAsyncWebhookEvents(orgId: string): Promise<void> {
+    try {
+      const settings = await this.prisma.systemSettings.findUnique({
+        where: { organizationId: orgId },
+        select: { stripeSecretKey: true },
+      });
+      if (!settings?.stripeSecretKey) return;
+      const key: string = this.settingsService.decrypt(settings.stripeSecretKey);
+      if (!key) return;
+
+      const stripe: Stripe = this.createStripeClient(key);
+      const webhookUrl = `${this.apiUrl}/api/payments/webhook/${orgId}`;
+      const endpoints = await stripe.webhookEndpoints.list({ limit: 100 });
+      for (const ep of endpoints.data) {
+        if (ep.url !== webhookUrl) continue;
+        const missing = PaymentsService.WEBHOOK_EVENTS.filter((e) => !ep.enabled_events.includes(e));
+        if (missing.length === 0 || ep.enabled_events.includes("*")) continue;
+        await stripe.webhookEndpoints.update(ep.id, {
+          enabled_events: [
+            ...(ep.enabled_events as Stripe.WebhookEndpointUpdateParams.EnabledEvent[]),
+            ...missing,
+          ],
+        });
+        this.logger.log(`Added async payment events to webhook endpoint for org ${orgId}`);
+      }
+    } catch (err) {
+      Sentry.captureException(err);
+      this.logger.error(`Failed to update webhook events for org ${orgId}`, err);
+    }
+  }
+
+  /** Overridable in tests so no request reaches Stripe. */
+  protected createStripeClient(key: string): Stripe {
+    return new Stripe(key);
+  }
+}
+
+function paymentIntentId(session: Stripe.Checkout.Session): string | null {
+  const intent = session.payment_intent;
+  if (!intent) return null;
+  return typeof intent === "string" ? intent : intent.id;
 }

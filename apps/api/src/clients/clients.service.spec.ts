@@ -2,6 +2,7 @@ import { describe, expect, it, mock, beforeEach } from "bun:test";
 import { ClientsService } from "./clients.service";
 import {
   NotFoundException,
+  ConflictException,
   BadRequestException,
   ForbiddenException,
 } from "@nestjs/common";
@@ -503,8 +504,18 @@ describe("ClientsService", () => {
       return { ...m, user: { id: m.userId, email: `${m.userId}@test.com` } };
     }
 
+    /** The member looked up by id in this org, and their membership elsewhere (none by default). */
+    function givenMember(target: unknown, elsewhere: unknown = null): void {
+      const findFirst = mockPrisma.member.findFirst as unknown as {
+        mockImplementation: (fn: (args: { where: { id?: string } }) => Promise<unknown>) => void;
+      };
+      findFirst.mockImplementation((args: { where: { id?: string } }) =>
+        Promise.resolve(args.where.id ? target : elsewhere),
+      );
+    }
+
     it("throws NotFoundException when the member does not exist", async () => {
-      mockPrisma.member.findFirst.mockReturnValue(Promise.resolve(null));
+      givenMember(null);
 
       try {
         await service.generateResetLink(
@@ -525,7 +536,7 @@ describe("ClientsService", () => {
         userId: "user-self",
         role: "admin",
       });
-      mockPrisma.member.findFirst.mockReturnValue(Promise.resolve(selfMember));
+      givenMember(selfMember);
 
       try {
         await service.generateResetLink(
@@ -547,7 +558,7 @@ describe("ClientsService", () => {
         userId: "user-owner",
         role: "owner",
       });
-      mockPrisma.member.findFirst.mockReturnValue(Promise.resolve(ownerMember));
+      givenMember(ownerMember);
 
       try {
         await service.generateResetLink(
@@ -569,7 +580,7 @@ describe("ClientsService", () => {
         userId: "user-owner-2",
         role: "owner",
       });
-      mockPrisma.member.findFirst.mockReturnValue(Promise.resolve(otherOwner));
+      givenMember(otherOwner);
 
       const result = await service.generateResetLink(
         "member-owner-2",
@@ -590,7 +601,7 @@ describe("ClientsService", () => {
         userId: "user-target",
         role: "member",
       });
-      mockPrisma.member.findFirst.mockReturnValue(Promise.resolve(member));
+      givenMember(member);
 
       const result = await service.generateResetLink(
         "member-1",
@@ -613,7 +624,7 @@ describe("ClientsService", () => {
         userId: "user-target",
         role: "member",
       });
-      mockPrisma.member.findFirst.mockReturnValue(Promise.resolve(member));
+      givenMember(member);
       mockAuthService.generateResetLink.mockReturnValueOnce(
         Promise.resolve({
           url: "https://api.test/api/auth/reset-password/xyz",
@@ -639,7 +650,7 @@ describe("ClientsService", () => {
         userId: "user-target",
         role: "member",
       });
-      mockPrisma.member.findFirst.mockReturnValue(Promise.resolve(member));
+      givenMember(member);
 
       await service.generateResetLink("member-1", "org-1", "user-admin", "admin");
 
@@ -648,6 +659,20 @@ describe("ClientsService", () => {
           where: { id: "member-1", organizationId: "org-1" },
         }),
       );
+    });
+
+    it("refuses when the member also belongs to another workspace", async () => {
+      const member = memberWithUser({ id: "member-1", userId: "user-target", role: "member" });
+      givenMember(member, { id: "member-elsewhere" });
+
+      await expect(
+        service.generateResetLink("member-1", "org-1", "user-admin", "admin"),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(mockAuthService.generateResetLink).not.toHaveBeenCalled();
+      expect(mockPrisma.member.findFirst).toHaveBeenCalledWith({
+        where: { userId: "user-target", organizationId: { not: "org-1" } },
+        select: { id: true },
+      });
     });
   });
 });

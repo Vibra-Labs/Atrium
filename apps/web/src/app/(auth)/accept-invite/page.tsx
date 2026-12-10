@@ -182,7 +182,7 @@ function AcceptInviteContent() {
   );
 }
 
-// Client invites: one press and they're in. No name, no password.
+// Client invites: one press emails a sign-in link. No name, no password.
 function OneClickInvite({
   invitationId,
   invitation,
@@ -206,13 +206,9 @@ function OneClickInvite({
         method: "POST",
         credentials: "include",
       });
-      const data: { url?: string; emailed?: boolean; message?: string } = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.message || "Could not open your portal");
-      if (data.url) {
-        track("invite_one_click");
-        window.location.href = data.url;
-        return;
-      }
+      const data: { emailed?: boolean; message?: string } = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "Could not send your sign-in link");
+      track("invite_one_click");
       setEmailed(true);
       setLoading(false);
     } catch (err) {
@@ -227,8 +223,8 @@ function OneClickInvite({
       <Centered>
         <h1 className="text-2xl font-bold">Check your email</h1>
         <p className="text-[var(--muted-foreground)]">
-          <strong>{invitation.email}</strong> already has an account, so we&apos;ve emailed it a sign-in link.
-          Open it to join <strong>{invitation.organizationName}</strong>. It expires in an hour.
+          We&apos;ve emailed a sign-in link to <strong>{invitation.email}</strong>. Open it to join{" "}
+          <strong>{invitation.organizationName}</strong>. It expires in an hour.
         </p>
       </Centered>
     );
@@ -253,7 +249,7 @@ function OneClickInvite({
         disabled={loading}
         className="w-full py-2 bg-[var(--primary)] text-white rounded-lg font-medium hover:opacity-90 transition-opacity disabled:opacity-50"
       >
-        {loading ? "Opening..." : "Open my portal"}
+        {loading ? "Sending..." : "Email me a sign-in link"}
       </button>
       <p className="text-xs text-[var(--muted-foreground)]">
         No password needed.{" "}

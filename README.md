@@ -99,8 +99,9 @@ The quickest way to run Atrium with PostgreSQL:
 
 ```bash
 curl -O https://raw.githubusercontent.com/Vibra-Labs/Atrium/main/docker-compose.yml
-BETTER_AUTH_SECRET=$(openssl rand -base64 32) \
-POSTGRES_PASSWORD=your-secure-password \
+# Save the secret in .env so it stays the same across restarts
+echo "BETTER_AUTH_SECRET=$(openssl rand -base64 32)" >> .env
+echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)" >> .env
 docker compose up -d
 ```
 
@@ -109,6 +110,7 @@ Or build from source:
 ```bash
 git clone https://github.com/Vibra-Labs/Atrium.git
 cd atrium
+echo "BETTER_AUTH_SECRET=$(openssl rand -base64 32)" >> .env
 docker compose up --build -d
 ```
 

@@ -74,6 +74,14 @@ describe("isPrivateAddress — IPv6", () => {
     expect(isPrivateAddress("::ffff:1.1.1.1")).toBe(false);
   });
 
+  test("flags non-canonical spellings of loopback and mapped addresses", () => {
+    expect(isPrivateAddress("0:0::1")).toBe(true);
+    expect(isPrivateAddress("0000:0000:0000:0000:0000:0000:0000:0001")).toBe(true);
+    expect(isPrivateAddress("::ffff:7f00:1")).toBe(true); // ::ffff:127.0.0.1
+    expect(isPrivateAddress("::ffff:a9fe:a9fe")).toBe(true); // ::ffff:169.254.169.254
+    expect(isPrivateAddress("::ffff:101:101")).toBe(false); // ::ffff:1.1.1.1
+  });
+
   test("allows typical public IPv6", () => {
     expect(isPrivateAddress("2606:4700:4700::1111")).toBe(false);
     expect(isPrivateAddress("2001:4860:4860::8888")).toBe(false);

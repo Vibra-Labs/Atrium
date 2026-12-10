@@ -3,6 +3,7 @@ import {
   Logger,
   NotFoundException,
   BadRequestException,
+  ConflictException,
   ForbiddenException,
 } from "@nestjs/common";
 import * as Sentry from "@sentry/nestjs";
@@ -50,6 +51,18 @@ export class ClientsService {
     }
     if (member.role === "owner" && requestingRole !== "owner") {
       throw new ForbiddenException("Only owners can reset another owner");
+    }
+    // The password is account-wide: resetting it from here would hand this
+    // workspace's admin a way into every other workspace the person is in.
+    const otherWorkspace = await this.prisma.member.findFirst({
+      where: { userId: member.userId, organizationId: { not: orgId } },
+      select: { id: true },
+    });
+    if (otherWorkspace) {
+      throw new ConflictException(
+        "This person also belongs to another workspace, so their password can't be reset from here. " +
+          "They can use \"Forgot password\" on the sign-in page.",
+      );
     }
 
     const { url, emailSent, emailViaOrgConfig } =

@@ -105,6 +105,15 @@ describe("HealthController", () => {
       expect(res.status).toHaveBeenCalledWith(200);
     });
 
+    it("only looks up domains whose ownership was verified", async () => {
+      const prisma = makePrisma({ dbOk: true, org: { id: "org-1" } });
+      const controller = new HealthController(prisma as unknown as PrismaService, makeConfig(), makeBilling());
+      await controller.domainCheck("portal.acme.com", makeReq("127.0.0.1"), makeRes());
+      expect(prisma.organization.findUnique).toHaveBeenCalledWith({
+        where: { customDomain: "portal.acme.com", customDomainVerifiedAt: { not: null } },
+      });
+    });
+
     it("returns 404 for an unregistered domain from loopback", async () => {
       const controller = new HealthController(makePrisma({ dbOk: true, org: null }) as unknown as PrismaService, makeConfig(), makeBilling());
       const res = makeRes();

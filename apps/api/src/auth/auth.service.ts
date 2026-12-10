@@ -93,7 +93,7 @@ export interface InvitationSummary {
   portal: boolean;
 }
 
-export type InviteSignInResult = { url: string } | { emailed: true };
+export type InviteSignInResult = { emailed: true };
 
 /** The magic link plugin's endpoint, which `auth`'s plugin-less type leaves out. */
 type SignInMagicLink = (input: {
@@ -987,12 +987,11 @@ export class AuthService {
   }
 
   /**
-   * One click on a portal invite. Someone new gets a sign-in URL back to follow
-   * straight away — the invite email already proved they own the address, and a
-   * second email is exactly the friction this removes. Someone who already has
-   * an account is emailed a short-lived link instead: that account may hold
-   * another workspace's data, and a two-week invite link shouldn't open it.
-   * Either way the link returns to /accept-invite, which joins the workspace.
+   * One click on a portal invite emails a short-lived sign-in link to the
+   * invited address. Never handed back to the caller: whoever holds the invite
+   * link (the inviting admin included) must not be able to sign in as the
+   * invitee, create their account, and keep it after the real person joins.
+   * The link returns to /accept-invite, which joins the workspace.
    */
   async startInviteSignIn(id: string): Promise<InviteSignInResult> {
     const invitation = await this.findOpenInvitation(id);
@@ -1001,21 +1000,18 @@ export class AuthService {
 
     const webUrl: string = this.config.get("WEB_URL", "http://localhost:3000");
     const acceptUrl = `${webUrl}/accept-invite?id=${id}`;
-    const body = { email: invitation.email, callbackURL: acceptUrl, errorCallbackURL: acceptUrl };
+    // The name is only used when verifying the link creates the account.
+    const name: string | undefined = (await this.hasAccount(invitation.email))
+      ? undefined
+      : await this.inviteeName(invitation.organizationId, invitation.email);
+    const body = { email: invitation.email, name, callbackURL: acceptUrl, errorCallbackURL: acceptUrl };
 
     const signInMagicLink = (this.auth.api as unknown as { signInMagicLink: SignInMagicLink }).signInMagicLink;
-    if (await this.hasAccount(invitation.email)) {
-      await signInMagicLink({ body, headers: new Headers() });
-      return { emailed: true };
-    }
-
-    const name: string = await this.inviteeName(invitation.organizationId, invitation.email);
     const capture: MagicLinkCapture = { url: null };
-    await this.magicLinkCapture.run(capture, () =>
-      signInMagicLink({ body: { ...body, name }, headers: new Headers() }),
-    );
+    await this.magicLinkCapture.run(capture, () => signInMagicLink({ body, headers: new Headers() }));
     if (!capture.url) throw new InternalServerErrorException("Sign-in link was not captured");
-    return { url: capture.url };
+    await this.emailMagicLink(invitation.email, capture.url, invitation.organizationId);
+    return { emailed: true };
   }
 
   /**
@@ -1106,14 +1102,11 @@ export class AuthService {
   }
 
   /**
-   * The magic link plugin's sender. A link minted by startInviteSignIn is handed
-   * back to that request rather than emailed. Otherwise it goes only to existing
-   * accounts, so "email me a sign-in link" on the login page can't create one
-   * (the plugin signs up unknown addresses on verify) and answers the same
-   * whether or not the address is registered. The emailed link opens a web page
-   * with a button: mail scanners fetch every link they see, and fetching the
-   * verify endpoint itself would spend the single-use token before the person
-   * clicks.
+   * The magic link plugin's sender. A link minted inside a capture (invite or
+   * demo sign-in) is handed back to that caller rather than sent here.
+   * Otherwise it goes only to existing accounts, so "email me a sign-in link"
+   * on the login page can't create one (the plugin signs up unknown addresses
+   * on verify) and answers the same whether or not the address is registered.
    */
   async deliverMagicLink(email: string, url: string): Promise<void> {
     const capture: MagicLinkCapture | undefined = this.magicLinkCapture.getStore();
@@ -1125,6 +1118,15 @@ export class AuthService {
       this.logger.log("Sign-in link requested for an address with no account; not sent");
       return;
     }
+    await this.emailMagicLink(email, url, await this.getPrimaryOrgForEmail(email));
+  }
+
+  /**
+   * Emails a sign-in link. It opens a web page with a button: mail scanners
+   * fetch every link they see, and fetching the verify endpoint itself would
+   * spend the single-use token before the person clicks.
+   */
+  private async emailMagicLink(email: string, url: string, organizationId: string | undefined): Promise<void> {
     if (!this.magicLinkEmails.allow(email.toLowerCase())) {
       this.logger.warn("Sign-in link not sent: too many requested for this address recently");
       return;
@@ -1132,7 +1134,6 @@ export class AuthService {
     const origin: string = await this.signInPageOrigin(email, url);
     const confirmUrl = `${origin}/magic-link${new URL(url).search}`;
     const html = await render(MagicLinkEmail({ url: confirmUrl }));
-    const organizationId = await this.getPrimaryOrgForEmail(email);
     await this.mail.send(email, "Sign in to Atrium", html, organizationId);
   }
 
@@ -1171,10 +1172,13 @@ export class AuthService {
     return (await this.customDomainOrgId(host)) ? [...origins, `https://${host}`] : origins;
   }
 
-  /** The workspace serving its portal on this domain, if its plan still includes custom domains. */
+  /** The workspace serving its portal on this verified domain, if its plan still includes custom domains. */
   private async customDomainOrgId(host: string): Promise<string | null> {
     try {
-      const org = await this.prisma.organization.findUnique({ where: { customDomain: host }, select: { id: true } });
+      const org = await this.prisma.organization.findUnique({
+        where: { customDomain: host, customDomainVerifiedAt: { not: null } },
+        select: { id: true },
+      });
       if (!org) return null;
       return (await this.billingService.hasFeature(org.id, "custom_domain")) ? org.id : null;
     } catch (err) {

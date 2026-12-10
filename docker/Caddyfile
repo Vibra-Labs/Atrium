@@ -15,11 +15,10 @@
 	}
 
 	handle /api/* {
-		reverse_proxy 127.0.0.1:3001 {
-			# Rewrite Origin to the main domain so Better Auth trusted origins check
-			# always passes, regardless of which custom domain the request came from.
-			header_up Origin "{$WEB_URL}"
-		}
+		# Origin and Host pass through untouched: the API's origin checks need the
+		# browser's real Origin. Custom domains are trusted per request by the API
+		# (AuthService.trustedOriginsFor), not by rewriting the header here.
+		reverse_proxy 127.0.0.1:3001
 		header ?Cache-Control "no-store, no-cache, must-revalidate"
 	}
 

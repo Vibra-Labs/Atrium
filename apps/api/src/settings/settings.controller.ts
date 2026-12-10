@@ -78,7 +78,8 @@ export class SettingsController {
     return this.settingsService.removeCustomDomain(orgId);
   }
 
-  @Get("custom-domain/verify")
+  // POST: a successful check marks the domain verified.
+  @Post("custom-domain/verify")
   @Roles("owner")
   verifyCustomDomain(@CurrentOrg("id") orgId: string) {
     return this.settingsService.verifyCustomDomain(orgId);

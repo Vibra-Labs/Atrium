@@ -99,7 +99,23 @@ async function inviteClient(
   return invitationId;
 }
 
-/** A client who joined with "Open my portal" and so has no password, signed in on their own page. */
+/** Presses the one-click button, then follows the sign-in link it emailed, which joins the workspace. */
+async function joinWithEmailedLink(
+  clientPage: import("@playwright/test").Page,
+  clientEmail: string,
+  invitationId: string,
+) {
+  await clientPage.getByRole("button", { name: /email me a sign-in link/i }).click();
+  await expect(clientPage.getByRole("heading", { name: /check your email/i })).toBeVisible({ timeout: 15000 });
+
+  const token: string = await latestMagicLinkToken(clientEmail);
+  const callbackURL: string = `${WEB_URL}/accept-invite?id=${invitationId}`;
+  await clientPage.goto(`${WEB_URL}/magic-link?token=${token}&callbackURL=${encodeURIComponent(callbackURL)}`);
+  await clientPage.getByRole("button", { name: /continue/i }).click();
+  await expect(clientPage).toHaveURL(/\/portal/, { timeout: 20000 });
+}
+
+/** A client who joined by emailed link and so has no password, signed in on their own page. */
 async function joinByLink(browser: import("@playwright/test").Browser, prefix: string) {
   const { context: ownerCtx, page: ownerPage } = await createOwnerUser(browser, `${prefix}-owner`);
   const clientEmail = `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}@test.local`;
@@ -109,8 +125,7 @@ async function joinByLink(browser: import("@playwright/test").Browser, prefix: s
   const clientCtx = await browser.newContext({ storageState: undefined });
   const clientPage = await clientCtx.newPage();
   await clientPage.goto(`${WEB_URL}/accept-invite?id=${invitationId}`);
-  await clientPage.getByRole("button", { name: /open my portal/i }).click();
-  await expect(clientPage).toHaveURL(/\/portal/, { timeout: 20000 });
+  await joinWithEmailedLink(clientPage, clientEmail, invitationId);
   return { clientCtx, clientPage, clientEmail };
 }
 
@@ -162,7 +177,7 @@ test.describe("A client who joined by link", () => {
 });
 
 test.describe("Accept Invite", () => {
-  test("client opens the portal from an invite with one click, no password", async ({
+  test("client joins from an invite by an emailed link, no password", async ({
     browser,
   }) => {
     const { context: ownerCtx, page: ownerPage, orgName } = await createOwnerUser(browser, "inv-oneclick");
@@ -180,8 +195,7 @@ test.describe("Accept Invite", () => {
     await expect(clientPage.getByText(clientEmail)).toBeVisible();
     await expect(clientPage.getByLabel(/password/i)).toHaveCount(0);
 
-    await clientPage.getByRole("button", { name: /open my portal/i }).click();
-    await expect(clientPage).toHaveURL(/\/portal/, { timeout: 20000 });
+    await joinWithEmailedLink(clientPage, clientEmail, invitationId);
 
     // The invite is spent: opening it again says so rather than offering to join.
     await clientPage.goto(`${WEB_URL}/accept-invite?id=${invitationId}`);
@@ -192,10 +206,28 @@ test.describe("Accept Invite", () => {
     await clientCtx.close();
   });
 
+  test("invite sign-in never hands a sign-in link back to whoever holds the invite", async ({
+    browser,
+  }) => {
+    const { context: ownerCtx, page: ownerPage } = await createOwnerUser(browser, "inv-nolink");
+    const clientEmail = `inv-nolink-${Date.now()}-${Math.random().toString(36).slice(2, 6)}@test.local`;
+    const invitationId = await inviteClient(ownerPage, clientEmail);
+
+    // The inviting admin can see the invite link; posting it must only email the invitee.
+    const res = await ownerPage.request.post(`${API_URL}/api/invitations/${invitationId}/sign-in`, {
+      headers: { Origin: WEB_URL },
+    });
+    expect(res.ok()).toBe(true);
+    const body: Record<string, unknown> = await res.json();
+    expect(body).toEqual({ emailed: true });
+    expect(JSON.stringify(body)).not.toContain("token");
+    await ownerCtx.close();
+  });
+
   test("invitee who already has an account is emailed a sign-in link that joins them", async ({
     browser,
   }) => {
-    const { context: ownerCtx, page: ownerPage, orgName } = await createOwnerUser(browser, "inv-emailed");
+    const { context: ownerCtx, page: ownerPage } = await createOwnerUser(browser, "inv-emailed");
     const clientEmail = `inv-emailed-${Date.now()}-${Math.random().toString(36).slice(2, 6)}@test.local`;
     const invitationId = await inviteClient(ownerPage, clientEmail);
     await ownerCtx.close();
@@ -211,20 +243,7 @@ test.describe("Accept Invite", () => {
     const clientCtx = await browser.newContext({ storageState: undefined });
     const clientPage = await clientCtx.newPage();
     await clientPage.goto(`${WEB_URL}/accept-invite?id=${invitationId}`);
-    await clientPage.getByRole("button", { name: /open my portal/i }).click();
-    await expect(clientPage.getByRole("heading", { name: /check your email/i })).toBeVisible({
-      timeout: 15000,
-    });
-    await expect(clientPage.getByText(orgName)).toBeVisible();
-
-    // Follow the emailed link: the confirm page, then back to the invite, which joins.
-    const token: string = await latestMagicLinkToken(clientEmail);
-    const callbackURL: string = `${WEB_URL}/accept-invite?id=${invitationId}`;
-    await clientPage.goto(
-      `${WEB_URL}/magic-link?token=${token}&callbackURL=${encodeURIComponent(callbackURL)}`,
-    );
-    await clientPage.getByRole("button", { name: /continue/i }).click();
-    await expect(clientPage).toHaveURL(/\/portal/, { timeout: 20000 });
+    await joinWithEmailedLink(clientPage, clientEmail, invitationId);
 
     await clientCtx.close();
   });

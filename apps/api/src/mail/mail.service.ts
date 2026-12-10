@@ -4,8 +4,9 @@ import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
 import { Resend } from "resend";
 import * as nodemailer from "nodemailer";
 import { SettingsService } from "../settings/settings.service";
-import { smtpTransportOptions } from "./smtp-security";
-import type { SmtpConfig } from "./smtp-security";
+import { lookupAll, resolveSmtpConnection, smtpAllowsPrivateHosts } from "./smtp-host-guard";
+import type { LookupAll } from "./smtp-host-guard";
+import type { SmtpConfig, SmtpTransportOptions } from "./smtp-security";
 
 const MAX_CONCURRENT_SENDS = 2;
 
@@ -50,6 +51,9 @@ export class MailService {
   private from: string;
   private static readonly SMTP_CACHE_TTL_MS = 5 * 60 * 1000;
   private smtpTransporters = new Map<string, { transporter: nodemailer.Transporter; createdAt: number }>();
+  private readonly allowPrivateSmtp: boolean;
+  /** Resolves SMTP hosts for the private-address check; replaced in tests. */
+  lookupHost: LookupAll = lookupAll;
 
   constructor(
     private config: ConfigService,
@@ -60,9 +64,14 @@ export class MailService {
     const apiKey = this.config.get("RESEND_API_KEY");
     this.resend = apiKey ? new Resend(apiKey) : null;
     this.from = this.config.get("EMAIL_FROM", "noreply@atrium.local");
+    this.allowPrivateSmtp = smtpAllowsPrivateHosts(this.config);
   }
 
-  private getSmtpTransporter(smtp: SmtpConfig, organizationId?: string): nodemailer.Transporter {
+  /**
+   * A cached transporter keeps the address checked when it was built, so a host
+   * re-pointed at a private address is only reached again after a fresh check.
+   */
+  private async getSmtpTransporter(smtp: SmtpConfig, organizationId?: string): Promise<nodemailer.Transporter> {
     const key = `${organizationId ?? "default"}:${smtp.host}:${smtp.port}:${smtp.user}:${smtp.security}`;
     const cached = this.smtpTransporters.get(key);
     if (cached && Date.now() - cached.createdAt < MailService.SMTP_CACHE_TTL_MS) {
@@ -71,7 +80,8 @@ export class MailService {
     if (cached) {
       this.smtpTransporters.delete(key);
     }
-    const transporter = nodemailer.createTransport(smtpTransportOptions(smtp));
+    const options: SmtpTransportOptions = await resolveSmtpConnection(smtp, this.allowPrivateSmtp, this.lookupHost);
+    const transporter = nodemailer.createTransport(options);
     this.smtpTransporters.set(key, { transporter, createdAt: Date.now() });
     return transporter;
   }
@@ -149,7 +159,7 @@ export class MailService {
           emailConfig.provider === "smtp" &&
           emailConfig.smtp
         ) {
-          const transporter = this.getSmtpTransporter(emailConfig.smtp, organizationId);
+          const transporter = await this.getSmtpTransporter(emailConfig.smtp, organizationId);
           await transporter.sendMail({
             from: emailConfig.from,
             to,

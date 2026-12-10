@@ -94,6 +94,38 @@ async function createAndAcceptClient(
   return { clientEmail, originalPassword };
 }
 
+/** An existing client accepts a second workspace's invitation with their password. */
+async function joinSecondWorkspace(
+  browser: import("@playwright/test").Browser,
+  ownerPage: import("@playwright/test").Page,
+  clientEmail: string,
+  password: string,
+) {
+  const inviteRes = await ownerPage.request.post(`${API_URL}/api/auth/organization/invite-member`, {
+    data: { email: clientEmail, role: "member" },
+    headers: { Origin: WEB_URL },
+  });
+  if (!inviteRes.ok()) {
+    throw new Error(`Invite failed (${inviteRes.status()}): ${await inviteRes.text()}`);
+  }
+  const invite: { id?: string; invitation?: { id?: string } } = await inviteRes.json();
+  const invitationId: string | undefined = invite.id ?? invite.invitation?.id;
+
+  const clientCtx = await browser.newContext({ storageState: undefined });
+  const clientPage = await clientCtx.newPage();
+  await clientPage.goto(`${WEB_URL}/accept-invite?id=${invitationId}`, {
+    waitUntil: "networkidle",
+    timeout: 15000,
+  });
+  await clientPage.getByRole("button", { name: /use a password instead/i }).click();
+  await clientPage.getByRole("button", { name: /sign in instead/i }).click();
+  await clientPage.getByLabel(/email/i).fill(clientEmail);
+  await clientPage.getByLabel(/password/i).fill(password);
+  await clientPage.getByRole("button", { name: /sign in & join/i }).click();
+  await expect(clientPage).toHaveURL(/\/portal/, { timeout: 20000 });
+  await clientCtx.close();
+}
+
 test.describe("Admin Reset Password", () => {
   test("owner generates a reset link for a client and the client uses it to set a new password", async ({
     browser,
@@ -158,5 +190,29 @@ test.describe("Admin Reset Password", () => {
     await expect(clientPage).toHaveURL(/\/portal/, { timeout: 20000 });
 
     await clientCtx.close();
+  });
+
+  test("refuses to reset a client who also belongs to another workspace", async ({ browser }) => {
+    const { context: ownerCtx, page: ownerPage } = await createOwnerUser(browser, "admin-reset-multi");
+    const { context: otherCtx, page: otherOwnerPage } = await createOwnerUser(browser, "admin-reset-other");
+    const { clientEmail, originalPassword } = await createAndAcceptClient(
+      browser,
+      ownerPage,
+      "admin-reset-multi-client",
+    );
+    await joinSecondWorkspace(browser, otherOwnerPage, clientEmail, originalPassword);
+    await otherCtx.close();
+
+    await openClientContact(ownerPage, clientEmail);
+    const access = ownerPage.getByTestId("portal-access");
+    await expect(access).toBeVisible({ timeout: 10000 });
+    await access.getByRole("button", { name: "Send password reset link" }).click();
+    await ownerPage.getByRole("button", { name: /generate link/i }).click();
+
+    // No link is shown; the admin is told why and where the person can go instead.
+    await expect(ownerPage.getByText(/also belongs to another workspace/i)).toBeVisible({ timeout: 10000 });
+    await expect(ownerPage.getByRole("heading", { name: /password reset link/i })).toHaveCount(0);
+
+    await ownerCtx.close();
   });
 });

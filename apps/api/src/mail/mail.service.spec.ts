@@ -162,6 +162,61 @@ describe("MailService", () => {
     expect(createdTransporters.length).toBe(2);
   });
 
+  // --- SMTP private-address guard (hosted installs) ---
+
+  function hostedSmtpService(host: string): MailService {
+    const settings = makeSettingsService({
+      provider: "smtp",
+      from: "noreply@example.com",
+      smtp: { host, port: 587, user: null, pass: null, security: "starttls" },
+      isOrgConfigured: true,
+    });
+    return new MailService(
+      makeConfig({ BILLING_ENABLED: "true" }) as unknown as ConfigService,
+      settings as unknown as SettingsService,
+      mockLogger as unknown as PinoLogger,
+    );
+  }
+
+  test("on a hosted install, SMTP connects to the checked public address with the hostname kept for TLS", async () => {
+    const service = hostedSmtpService("smtp.example.com");
+    service.lookupHost = async (): Promise<string[]> => ["203.0.114.10"];
+
+    const result = await service.send("a@test.com", "Hi", "<p>Hi</p>", "org-1");
+
+    expect(result).toEqual({ sent: true, viaOrgConfig: true });
+    expect(createdTransporters[0]._config).toMatchObject({ host: "203.0.114.10", tls: { servername: "smtp.example.com" } });
+  });
+
+  test("on a hosted install, an SMTP host that now resolves to cloud metadata is never connected to", async () => {
+    const service = hostedSmtpService("rebind.example.com");
+    service.lookupHost = async (): Promise<string[]> => ["169.254.169.254"];
+
+    const result = await service.send("a@test.com", "Hi", "<p>Hi</p>", "org-1");
+
+    expect(createdTransporters.length).toBe(0);
+    expect(mockSendMail).not.toHaveBeenCalled();
+    expect(result).toEqual({ sent: false, viaOrgConfig: false });
+  });
+
+  test("a self-hosted install may send through a local relay", async () => {
+    const settings = makeSettingsService({
+      provider: "smtp",
+      from: "noreply@example.com",
+      smtp: { host: "127.0.0.1", port: 25, user: null, pass: null, security: "none" },
+      isOrgConfigured: true,
+    });
+    const service = new MailService(
+      makeConfig() as unknown as ConfigService,
+      settings as unknown as SettingsService,
+      mockLogger as unknown as PinoLogger,
+    );
+
+    await service.send("a@test.com", "Hi", "<p>Hi</p>", "org-1");
+
+    expect(createdTransporters[0]._config).toMatchObject({ host: "127.0.0.1" });
+  });
+
   // --- Resend provider ---
 
   test("sends via Resend when DB config has resend provider and API key", async () => {

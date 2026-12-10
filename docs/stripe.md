@@ -66,9 +66,13 @@ Go to **Developers → Webhooks** and create a new endpoint:
 - **URL:** `https://your-atrium-domain.com/api/payments/webhook`
 - **Events to listen for:**
   - `checkout.session.completed`
+  - `checkout.session.async_payment_succeeded`
+  - `checkout.session.async_payment_failed`
   - `checkout.session.expired`
   - `account.application.deauthorized`
 - **Important:** Enable **"Listen to events on Connected accounts"** on the endpoint
+
+Bank debits (ACH, SEPA, Bacs) take days to clear. Atrium marks the invoice paid only when the money arrives (`async_payment_succeeded`) and leaves it unpaid if the debit fails. If your endpoint was created before these two events were added, add them to it.
 
 After creating the webhook, copy the **Signing secret** (`whsec_...`).
 
@@ -120,7 +124,7 @@ stripe login
 # Forward Connect events
 stripe listen \
   --forward-connect-to http://localhost:3001/api/payments/webhook \
-  --events checkout.session.completed,checkout.session.expired,account.application.deauthorized
+  --events checkout.session.completed,checkout.session.async_payment_succeeded,checkout.session.async_payment_failed,checkout.session.expired,account.application.deauthorized
 ```
 
 The CLI will print a `whsec_...` signing secret. Use that as `STRIPE_CONNECT_WEBHOOK_SECRET` in your `.env`. Keep the CLI running while testing.

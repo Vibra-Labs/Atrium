@@ -21,7 +21,9 @@ export function middleware(request: NextRequest) {
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set("x-pathname", request.nextUrl.pathname + request.nextUrl.search);
 
-  // Custom domain: inject header so server components can read it
+  // Custom domain: inject header so server components can read it. Never trust a
+  // client-sent one, or the main domain could be made to render another workspace.
+  requestHeaders.delete("x-custom-host");
   if (MAIN_DOMAIN && name !== hostname(MAIN_DOMAIN) && !LOOPBACK_HOSTS.has(name)) {
     requestHeaders.set("x-custom-host", name);
   }

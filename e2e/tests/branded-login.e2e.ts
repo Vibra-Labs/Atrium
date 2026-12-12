@@ -89,8 +89,9 @@ test.describe("Branded Login", () => {
 
 // ---------------------------------------------------------------------------
 // Instance Branding
-// /api/branding/instance — returns the instance-wide branding if configured,
-// or 204 when none has been set (the default state for a fresh test org).
+// /api/branding/instance — returns a single-workspace install's branding once it has a
+// logo (?for=app: name and color regardless), or 204 when there are several workspaces
+// (as in this test database).
 // ---------------------------------------------------------------------------
 test.describe("Instance Branding API", () => {
   test("returns 204 when no instance branding is configured", async ({

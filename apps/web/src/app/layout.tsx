@@ -1,7 +1,9 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import Link from "next/link";
 import { connection } from "next/server";
 import { Providers } from "./providers";
+import { getHostBranding, type BrandingData } from "@/lib/branding";
+import { appleIcon, buildThemeColor } from "@/lib/web-app";
 import { Trackers } from "@/components/trackers";
 import { isSentryAlwaysOn, SENTRY_ENABLED_ATTRIBUTE } from "@/lib/sentry-config";
 // @ts-expect-error — raw string import via webpack asset/source
@@ -13,11 +15,28 @@ function latestChangelogVersion(): string {
   return match?.[1] ?? "0.0.0";
 }
 
-export const metadata: Metadata = {
-  title: "Atrium",
-  description: "Client portal for agencies and freelancers",
-  icons: { icon: "/icon-64.png" },
-};
+async function hostBranding(): Promise<BrandingData | null> {
+  try {
+    return await getHostBranding();
+  } catch (err) {
+    console.error("Failed to load branding for the page head", err);
+    return null;
+  }
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  const branding: BrandingData | null = await hostBranding();
+  return {
+    title: "Atrium",
+    description: "Client portal for agencies and freelancers",
+    icons: { icon: "/icon-64.png", apple: appleIcon(branding) },
+    appleWebApp: { capable: true, title: branding?.orgName || "Atrium", statusBarStyle: "default" },
+  };
+}
+
+export async function generateViewport(): Promise<Viewport> {
+  return { themeColor: buildThemeColor(await hostBranding()) };
+}
 
 export default async function RootLayout({
   children,
@@ -39,7 +58,7 @@ export default async function RootLayout({
         <Providers>{children}</Providers>
         <Link
           href="/changelog"
-          className="fixed bottom-3 right-3 text-[10px] font-mono text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition-colors opacity-50 hover:opacity-100"
+          className="hidden sm:block fixed bottom-3 right-3 text-[10px] font-mono text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition-colors opacity-50 hover:opacity-100"
         >
           v{latestChangelogVersion()}
         </Link>

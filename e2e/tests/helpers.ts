@@ -1,3 +1,4 @@
+import { createHmac } from "crypto";
 import { readFileSync, existsSync } from "fs";
 import { createRequire } from "module";
 import { resolve } from "path";
@@ -339,12 +340,16 @@ export async function createPortalClientProject(
 /**
  * Gives the test workspace an email provider (an SMTP port nothing listens on),
  * so the login page offers "Email me a sign-in link" even where the server has
- * none, as in CI. Undo it with disableWorkspaceEmail.
+ * none, as in CI. Undo it with disableWorkspaceEmail. Pass the CSRF token of a
+ * context other than the stored test user's to set up that context's workspace.
  */
-export async function enableWorkspaceEmail(request: APIRequestContext): Promise<void> {
+export async function enableWorkspaceEmail(
+  request: APIRequestContext,
+  csrfToken: string = getCsrfToken(),
+): Promise<void> {
   const res = await request.patch(`${API}/settings`, {
     data: { emailProvider: "smtp", smtpHost: "127.0.0.1", smtpPort: 1, emailFrom: "e2e@test.local" },
-    headers: { "x-csrf-token": getCsrfToken() },
+    headers: { "x-csrf-token": csrfToken },
   });
   if (!res.ok()) throw new Error(`Enabling workspace email failed (${res.status()}): ${await res.text()}`);
 }
@@ -378,6 +383,21 @@ export async function latestMagicLinkToken(email: string): Promise<string> {
   } finally {
     await prisma.$disconnect();
   }
+}
+
+/**
+ * The link a verification email carries, standing in for opening that email.
+ * Better Auth doesn't store these tokens: each is an HS256 JWT of the address
+ * and user id, signed with BETTER_AUTH_SECRET, so it is minted the same way.
+ */
+export function emailVerificationLink(email: string, userId: string, callbackURL: string): string {
+  const secret: string | undefined = process.env.BETTER_AUTH_SECRET;
+  if (!secret) throw new Error("BETTER_AUTH_SECRET is not set for the test run");
+  const encode = (part: object): string => Buffer.from(JSON.stringify(part)).toString("base64url");
+  const now: number = Math.floor(Date.now() / 1000);
+  const unsigned = `${encode({ alg: "HS256" })}.${encode({ email: email.toLowerCase(), userId, iat: now, exp: now + 3600 })}`;
+  const signature: string = createHmac("sha256", secret).update(unsigned).digest("base64url");
+  return `${API}/auth/verify-email?token=${unsigned}.${signature}&callbackURL=${encodeURIComponent(callbackURL)}`;
 }
 
 type DbClient = import("@prisma/client").PrismaClient;

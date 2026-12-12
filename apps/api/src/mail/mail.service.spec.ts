@@ -438,4 +438,53 @@ describe("MailService", () => {
       statics.sendTimeoutMs = original;
     }
   });
+
+  // --- canSend: whether send() has any provider for a workspace ---
+
+  describe("canSend", () => {
+    function serviceWith(env: Record<string, string | undefined>, emailConfig: EmailConfig | null): MailService {
+      return new MailService(
+        makeConfig(env) as unknown as ConfigService,
+        makeSettingsService(emailConfig) as unknown as SettingsService,
+        mockLogger as unknown as PinoLogger,
+      );
+    }
+
+    test("is true when the server has RESEND_API_KEY, whatever the workspace has", async () => {
+      expect(await serviceWith({ RESEND_API_KEY: "re_env" }, { provider: null }).canSend("org-1")).toBe(true);
+      expect(await serviceWith({ RESEND_API_KEY: "re_env" }, null).canSend(undefined)).toBe(true);
+    });
+
+    test("is true when the workspace has its own SMTP server", async () => {
+      const smtp = { host: "smtp.example.com", port: 587, user: "u", pass: "p", security: "starttls" };
+      expect(await serviceWith({}, { provider: "smtp", smtp, isOrgConfigured: true }).canSend("org-1")).toBe(true);
+    });
+
+    test("is true when the workspace has its own Resend key", async () => {
+      expect(await serviceWith({}, { provider: "resend", apiKey: "re_org", isOrgConfigured: true }).canSend("org-1")).toBe(true);
+    });
+
+    test("is false when neither the server nor the workspace can send", async () => {
+      expect(await serviceWith({}, { provider: null, isOrgConfigured: false }).canSend("org-1")).toBe(false);
+      expect(await serviceWith({}, null).canSend(undefined)).toBe(false);
+    });
+
+    test("is false for a half-configured workspace send() would not use", async () => {
+      expect(await serviceWith({}, { provider: "resend", apiKey: null, isOrgConfigured: true }).canSend("org-1")).toBe(false);
+      expect(await serviceWith({}, { provider: "smtp", smtp: null, isOrgConfigured: true }).canSend("org-1")).toBe(false);
+    });
+
+    test("logs and answers false when the workspace's config can't be read", async () => {
+      const settings = makeSettingsService();
+      settings.getEffectiveEmailConfig.mockImplementation(() => Promise.reject(new Error("db down")));
+      const service = new MailService(
+        makeConfig() as unknown as ConfigService,
+        settings as unknown as SettingsService,
+        mockLogger as unknown as PinoLogger,
+      );
+      mockLogger.warn.mockClear();
+      expect(await service.canSend("org-1")).toBe(false);
+      expect(mockLogger.warn).toHaveBeenCalled();
+    });
+  });
 });

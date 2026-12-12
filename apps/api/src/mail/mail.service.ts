@@ -86,6 +86,29 @@ export class MailService {
     return transporter;
   }
 
+  /**
+   * Whether send() has a provider for this workspace: its own Resend or SMTP
+   * settings (as deliver() would use them), or the server's RESEND_API_KEY.
+   * Says nothing about whether a send would actually succeed.
+   */
+  async canSend(organizationId?: string): Promise<boolean> {
+    if (this.resend) return true;
+    if (!organizationId) return false;
+    try {
+      const emailConfig = await this.settingsService.getEffectiveEmailConfig(organizationId);
+      if (!emailConfig.isOrgConfigured) return false;
+      if (emailConfig.provider === "resend") return Boolean(emailConfig.apiKey);
+      if (emailConfig.provider === "smtp") return Boolean(emailConfig.smtp);
+      return false;
+    } catch (err) {
+      this.logger.warn(
+        { error: err instanceof Error ? err.message : String(err), organizationId },
+        "Could not read the workspace's email settings",
+      );
+      return false;
+    }
+  }
+
   /** Sends are capped at MAX_CONCURRENT_SENDS at a time so a burst stays under provider rate limits. */
   send(
     to: string,

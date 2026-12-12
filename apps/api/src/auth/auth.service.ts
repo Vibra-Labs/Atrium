@@ -47,6 +47,8 @@ import { isPrivilegedRole } from "../common/helpers/privileged-role";
 import { passkeyRelyingParty, passkeyUnavailableReason } from "../common/helpers/passkeys";
 import { SendLimiter } from "./send-limiter";
 import { SessionCache } from "./session-cache";
+import { revokeUnprovenAccess } from "./unproven-access";
+import type { RevokedAccess } from "./unproven-access";
 import { stampFor } from "../two-factor/second-factor";
 import { TWO_FACTOR_BEFORE_PATHS, twoFactorAfterHook, twoFactorBeforeHook } from "../two-factor/two-factor-hooks";
 import { INTERNAL_CHECK_TOKEN, verifyOwnCode } from "../two-factor/verify-own-code";
@@ -84,6 +86,17 @@ interface AdminResetContext {
 interface MagicLinkCapture {
   url: string | null;
 }
+
+/**
+ * Set before /magic-link/verify runs: the account the token signs in to, when
+ * its email address had never been proven. Read by the after-hook.
+ */
+interface MagicLinkProof {
+  unprovenUserId: string | null;
+}
+
+/** Better Auth error code for accepting an invite before confirming the email address. */
+export const EMAIL_NOT_VERIFIED = "EMAIL_NOT_VERIFIED";
 
 /** What the accept-invite page shows before anyone is signed in. */
 export interface InvitationSummary {
@@ -134,6 +147,7 @@ export class AuthService {
   private readonly logger = new Logger(AuthService.name);
   private readonly adminResetStorage = new AsyncLocalStorage<AdminResetContext>();
   private readonly magicLinkCapture = new AsyncLocalStorage<MagicLinkCapture>();
+  private readonly magicLinkProof = new AsyncLocalStorage<MagicLinkProof>();
   private readonly emailRenderer = new EmailRenderer();
   private readonly magicLinkEmails = new SendLimiter(MAGIC_LINK_EMAILS_PER_WINDOW, MAGIC_LINK_EMAIL_WINDOW_MS);
 
@@ -430,12 +444,24 @@ export class AuthService {
             );
             if (answered) return answered;
           }
+          if (ctx.path === "/magic-link/verify") {
+            const proof: MagicLinkProof | undefined = this.magicLinkProof.getStore();
+            if (proof) proof.unprovenUserId = await this.unprovenMagicLinkUser(ctx.query?.token);
+          }
           return mcpOAuthEnabled ? mcpOAuthBeforeHook(ctx) : undefined;
         }),
         after: createAuthMiddleware(async (ctx: AuthHookCtx): Promise<void> => {
           await twoFactorAfterHook(ctx as unknown as AuthHookContext, twoFactorDeps);
           if (ctx.path.startsWith("/passkey/")) await passkeyAfterHook(await this.passkeyAfterInput(ctx), passkeyDeps);
           if (mcpOAuthEnabled) await mcpOAuthAfterHook(ctx);
+          if (ctx.path === "/magic-link/verify") {
+            // Only a sign-in that worked sets newSession; a bad token redirects without one.
+            const unprovenUserId: string | null = this.magicLinkProof.getStore()?.unprovenUserId ?? null;
+            const newSession = ctx.context.newSession as { session: { token: string }; user: { id: string } } | null;
+            if (unprovenUserId && newSession?.user.id === unprovenUserId) {
+              await this.stripUnprovenAccess(unprovenUserId, newSession.session.token);
+            }
+          }
         }),
       },
       // Firebase Hosting strips all cookies except "__session".
@@ -497,14 +523,19 @@ export class AuthService {
         sendOnSignUp: true,
         autoSignInAfterVerification: true,
         sendVerificationEmail: async ({ user, url }) => {
-          const html = await render(VerifyEmail({ url }));
-          const organizationId = await this.getPrimaryOrgForUserId(user.id);
-          await this.mail.send(
-            user.email,
-            "Verify your email address",
-            html,
-            organizationId,
-          );
+          try {
+            const html = await render(VerifyEmail({ url }));
+            const organizationId = await this.verificationEmailOrg(user, url);
+            await this.mail.send(
+              user.email,
+              "Verify your email address",
+              html,
+              organizationId,
+            );
+          } catch (err) {
+            // Never fail the sign-up over it; the page offers "Resend confirmation email".
+            this.logger.error(`Verification email not sent: ${err instanceof Error ? err.message : String(err)}`);
+          }
         },
       },
       plugins: [
@@ -549,7 +580,8 @@ export class AuthService {
             },
             // Invites sent during a trial can be accepted after the drop to Free; re-check then.
             // The invite being accepted is still pending and counted, so it is reserved out.
-            beforeAcceptInvitation: async ({ invitation }) => {
+            beforeAcceptInvitation: async ({ invitation, user }) => {
+              await this.assertEmailProvenForInvite(user, invitation.organizationId);
               await this.assertInviteWithinPlan(invitation.organizationId, invitation.role ?? "member", 1);
             },
             afterCreateInvitation: async ({ invitation }) => {
@@ -800,7 +832,98 @@ export class AuthService {
   }
 
   async handleRequest(request: Request) {
-    return this.auth.handler(request);
+    return this.magicLinkProof.run({ unprovenUserId: null }, () => this.auth.handler(request));
+  }
+
+  /**
+   * Holding an invite link is not proof of owning the invited inbox: anyone
+   * with it can sign up as the invitee with their own password. So when the
+   * workspace can email a confirmation link, an unconfirmed account may not
+   * join. Without any way to send email nothing could be confirmed, so the
+   * rule stays off and invites work as before.
+   */
+  async assertEmailProvenForInvite(user: { emailVerified: boolean }, organizationId: string): Promise<void> {
+    if (user.emailVerified) return;
+    if (!(await this.mail.canSend(organizationId))) return;
+    throw new APIError("FORBIDDEN", {
+      message: "Confirm your email address to join. We've emailed you a link.",
+      code: EMAIL_NOT_VERIFIED,
+    });
+  }
+
+  /**
+   * Which workspace's email settings send a verification email. A brand-new
+   * invitee belongs to no workspace yet, so a link that returns to their
+   * invitation goes out through the inviting workspace; anything else through
+   * the user's own, as before.
+   */
+  async verificationEmailOrg(user: { id: string; email: string }, verifyUrl: string): Promise<string | undefined> {
+    const invitationId: string | null = this.acceptInviteIdOf(verifyUrl);
+    if (invitationId) {
+      const invitation = await this.findOpenInvitation(invitationId);
+      if (invitation && invitation.email.toLowerCase() === user.email.toLowerCase()) {
+        return invitation.organizationId;
+      }
+    }
+    return this.getPrimaryOrgForUserId(user.id);
+  }
+
+  /** The invitation id when a verify link's callbackURL is this site's /accept-invite page. */
+  private acceptInviteIdOf(verifyUrl: string): string | null {
+    if (!URL.canParse(verifyUrl)) return null;
+    const callbackURL: string | null = new URL(verifyUrl).searchParams.get("callbackURL");
+    if (!callbackURL || !URL.canParse(callbackURL)) return null;
+    const target = new URL(callbackURL);
+    const webOrigin: string = new URL(this.config.get("WEB_URL", "http://localhost:3000")).origin;
+    if (target.origin !== webOrigin || target.pathname !== "/accept-invite") return null;
+    return target.searchParams.get("id");
+  }
+
+  /** The account a magic-link token signs in to, if its email address was never proven. */
+  async unprovenMagicLinkUser(token: unknown): Promise<string | null> {
+    if (typeof token !== "string" || !token) return null;
+    try {
+      const row: { value: string } | null = await this.prisma.verification.findFirst({
+        where: { identifier: `magic-link:${token}` },
+        select: { value: true },
+      });
+      if (!row) return null;
+      let email: unknown;
+      try {
+        email = (JSON.parse(row.value) as { email?: unknown }).email;
+      } catch {
+        return null;
+      }
+      if (typeof email !== "string") return null;
+      const user: { id: string; emailVerified: boolean } | null = await this.prisma.user.findFirst({
+        where: { email: { equals: email, mode: "insensitive" } },
+        select: { id: true, emailVerified: true },
+      });
+      return user && !user.emailVerified ? user.id : null;
+    } catch (err) {
+      this.logger.error(`Could not check the magic link's account: ${err instanceof Error ? err.message : String(err)}`);
+      return null;
+    }
+  }
+
+  /**
+   * A magic link just proved the email of an account nobody had proven before.
+   * Its password and sessions may belong to someone who only had the invite
+   * link, so they go; only the new session stays. The session cache is
+   * flushed too, or a revoked session would keep working until it expires.
+   */
+  async stripUnprovenAccess(userId: string, keepSessionToken: string): Promise<void> {
+    try {
+      const revoked: RevokedAccess = await revokeUnprovenAccess(this.prisma, userId, keepSessionToken);
+      this.sessionCache.deleteUser(userId);
+      this.logger.warn(
+        `Email proven by magic link for an unverified account (${userId}); ` +
+          `removed ${revoked.passwords} password(s) and ${revoked.sessions} other session(s)`,
+      );
+    } catch (err) {
+      Sentry.captureException(err);
+      this.logger.error(`Could not strip access from an unverified account: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   /**

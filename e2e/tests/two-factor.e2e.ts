@@ -7,6 +7,7 @@ import {
   latestMagicLinkToken,
   openClientContact,
   signIn,
+  withDb,
 } from "./helpers";
 
 const WEB = "http://localhost:3000";
@@ -187,6 +188,9 @@ test.describe("Two-factor authentication", () => {
   test("an email link with 2FA lands on the code screen and the API refuses until step-up", async ({ browser }) => {
     const { page, email, password } = await createOwner(browser, "tf-link");
     const { secret } = await enableTotp(page, password);
+    // A confirmed address: the first email link into an unconfirmed account
+    // signs out every other session, which would end `page`'s too.
+    await withDb((prisma) => prisma.user.update({ where: { email }, data: { emailVerified: true } }));
     await setWorkspaceEmail(page, true);
     try {
       const context: BrowserContext = await browser.newContext({ storageState: undefined });

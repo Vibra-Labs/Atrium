@@ -7,6 +7,7 @@ import type { ConfigService } from "@nestjs/config";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { MailService } from "../mail/mail.service";
 import type { BillingService } from "../billing/billing.service";
+import { SessionCache } from "./session-cache";
 
 // Mutable so individual tests can flip the deploy between open and locked down.
 let allowSignups: string | undefined;
@@ -60,7 +61,10 @@ const mockPrisma = {
   },
 };
 
-const mockMail = { send: mock((_args: unknown): Promise<unknown> => Promise.resolve()) };
+const mockMail = {
+  send: mock((_args: unknown): Promise<unknown> => Promise.resolve()),
+  canSend: mock((_organizationId?: string): Promise<boolean> => Promise.resolve(false)),
+};
 const mockBilling = {
   initializeFreePlan: mock((): Promise<unknown> => Promise.resolve()),
   assertPlanLimit: mock((): Promise<void> => Promise.resolve()),
@@ -1057,5 +1061,210 @@ describe("AuthService passkey wiring", () => {
   it("leaves passkeys out on a plain-http install", () => {
     webUrl = "http://portal.lan";
     expect(passkeyPlugin()).toBeUndefined();
+  });
+});
+
+describe("AuthService invite acceptance needs a proven inbox when email works", () => {
+  interface AcceptArgs {
+    invitation: { organizationId: string; role: string | null };
+    user: { id: string; email: string; emailVerified: boolean };
+  }
+  type AcceptHook = (data: AcceptArgs) => Promise<void>;
+
+  function acceptHook(): AcceptHook {
+    const plugins = (makeService().auth as unknown as {
+      options: { plugins: { id: string; options?: { organizationHooks?: { beforeAcceptInvitation?: AcceptHook } } }[] };
+    }).options.plugins;
+    const fn = plugins.find((p) => p.id === "organization")?.options?.organizationHooks?.beforeAcceptInvitation;
+    if (!fn) throw new Error("missing beforeAcceptInvitation");
+    return fn;
+  }
+
+  const invitation = { organizationId: "org-1", role: "member" };
+  const user = { id: "u-1", email: "jane@acme.com", emailVerified: false };
+
+  beforeEach(() => {
+    mockMail.canSend.mockReset();
+    mockBilling.assertPlanLimit.mockReset();
+    mockBilling.assertPlanLimit.mockImplementation(() => Promise.resolve());
+  });
+
+  it("lets a verified user join without asking whether email works", async () => {
+    await acceptHook()({ invitation, user: { ...user, emailVerified: true } });
+    expect(mockMail.canSend).not.toHaveBeenCalled();
+    expect(mockBilling.assertPlanLimit).toHaveBeenCalled();
+  });
+
+  it("refuses an unverified user when the inviting workspace can send email", async () => {
+    mockMail.canSend.mockImplementation(() => Promise.resolve(true));
+    const err: unknown = await acceptHook()({ invitation, user }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(APIError);
+    expect((err as APIError).status).toBe("FORBIDDEN");
+    expect((err as APIError).body?.code).toBe("EMAIL_NOT_VERIFIED");
+    expect((err as APIError).message).toMatch(/confirm/i);
+    expect(mockMail.canSend).toHaveBeenCalledWith("org-1");
+  });
+
+  it("lets an unverified user join when there is no way to email them (unchanged behaviour)", async () => {
+    mockMail.canSend.mockImplementation(() => Promise.resolve(false));
+    await acceptHook()({ invitation, user });
+    expect(mockMail.canSend).toHaveBeenCalledWith("org-1");
+    expect(mockBilling.assertPlanLimit).toHaveBeenCalled();
+  });
+});
+
+describe("AuthService verification email routing", () => {
+  type SendVerification = (data: { user: { id: string; email: string }; url: string; token: string }) => Promise<void>;
+
+  const verifyUrl = (callbackURL: string): string =>
+    `http://localhost:3001/api/auth/verify-email?token=jwt&callbackURL=${encodeURIComponent(callbackURL)}`;
+  const user = { id: "u-new", email: "Jane@Acme.com" };
+  const openInvite = {
+    id: "inv-1",
+    email: "jane@acme.com",
+    role: "admin",
+    status: "pending",
+    expiresAt: new Date(Date.now() + 86_400_000),
+    organizationId: "org-invite",
+    organization: { name: "Acme" },
+  };
+
+  beforeEach(() => {
+    mockMail.send.mockReset();
+    mockMail.send.mockImplementation(() => Promise.resolve({ sent: true, viaOrgConfig: true }));
+    mockPrisma.invitation.findUnique.mockReset();
+    mockPrisma.invitation.findUnique.mockImplementation(() => Promise.resolve(null));
+    mockPrisma.member.findFirst.mockReset();
+    mockPrisma.member.findFirst.mockImplementation(() => Promise.resolve(null));
+  });
+
+  it("sends through the inviting workspace when the link returns to its invitation", async () => {
+    mockPrisma.invitation.findUnique.mockImplementation(() => Promise.resolve(openInvite));
+    // A brand-new invitee belongs to no workspace yet, so this is the only config that could send it.
+    expect(await makeService().verificationEmailOrg(user, verifyUrl("http://localhost:3000/accept-invite?id=inv-1"))).toBe(
+      "org-invite",
+    );
+    expect(mockPrisma.invitation.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "inv-1" } }));
+  });
+
+  it("ignores an invitation addressed to someone else", async () => {
+    mockPrisma.invitation.findUnique.mockImplementation(() => Promise.resolve({ ...openInvite, email: "other@acme.com" }));
+    mockPrisma.member.findFirst.mockImplementation(() => Promise.resolve({ organizationId: "org-primary" }));
+    expect(await makeService().verificationEmailOrg(user, verifyUrl("http://localhost:3000/accept-invite?id=inv-1"))).toBe(
+      "org-primary",
+    );
+  });
+
+  it("ignores an invitation that is no longer open", async () => {
+    mockPrisma.invitation.findUnique.mockImplementation(() => Promise.resolve({ ...openInvite, status: "accepted" }));
+    expect(
+      await makeService().verificationEmailOrg(user, verifyUrl("http://localhost:3000/accept-invite?id=inv-1")),
+    ).toBeUndefined();
+  });
+
+  it("only trusts an accept-invite link on the web address", async () => {
+    mockPrisma.invitation.findUnique.mockImplementation(() => Promise.resolve(openInvite));
+    const service = makeService();
+    await service.verificationEmailOrg(user, verifyUrl("https://evil.example/accept-invite?id=inv-1"));
+    await service.verificationEmailOrg(user, verifyUrl("http://localhost:3000/dashboard?id=inv-1"));
+    await service.verificationEmailOrg(user, verifyUrl("/"));
+    await service.verificationEmailOrg(user, "not a url");
+    expect(mockPrisma.invitation.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("keeps using the user's own workspace for any other verification link", async () => {
+    mockPrisma.member.findFirst.mockImplementation(() => Promise.resolve({ organizationId: "org-primary" }));
+    expect(await makeService().verificationEmailOrg(user, verifyUrl("http://localhost:3000/dashboard"))).toBe("org-primary");
+  });
+
+  it("logs rather than fails the sign-up when the email can't be sent", async () => {
+    mockMail.send.mockImplementation(() => Promise.reject(new Error("smtp down")));
+    const send: SendVerification = (makeService().auth as unknown as {
+      options: { emailVerification: { sendVerificationEmail: SendVerification } };
+    }).options.emailVerification.sendVerificationEmail;
+    await send({ user, url: verifyUrl("http://localhost:3000/dashboard"), token: "jwt" });
+  });
+});
+
+describe("AuthService magic-link sign-in into an unproven account", () => {
+  beforeEach(() => {
+    mockPrisma.verification.findFirst.mockReset();
+    mockPrisma.verification.findFirst.mockImplementation(() => Promise.resolve(null));
+    mockPrisma.user.findFirst.mockReset();
+    mockPrisma.user.findFirst.mockImplementation(() => Promise.resolve(null));
+  });
+
+  function tokenFor(email: string): void {
+    mockPrisma.verification.findFirst.mockImplementation(() =>
+      Promise.resolve({ value: JSON.stringify({ type: "magic-link", email }) }),
+    );
+  }
+
+  it("names the account a token signs in to when its email was never proven", async () => {
+    tokenFor("jane@acme.com");
+    mockPrisma.user.findFirst.mockImplementation(() => Promise.resolve({ id: "u-1", emailVerified: false }));
+
+    expect(await makeService().unprovenMagicLinkUser("tok-1")).toBe("u-1");
+    const [args] = mockPrisma.verification.findFirst.mock.calls[0] as unknown as [{ where: { identifier: string } }];
+    expect(args.where.identifier).toBe("magic-link:tok-1");
+  });
+
+  it("leaves an already-verified account alone", async () => {
+    tokenFor("jane@acme.com");
+    mockPrisma.user.findFirst.mockImplementation(() => Promise.resolve({ id: "u-1", emailVerified: true }));
+    expect(await makeService().unprovenMagicLinkUser("tok-1")).toBeNull();
+  });
+
+  it("ignores unknown tokens, unreadable rows and new addresses", async () => {
+    expect(await makeService().unprovenMagicLinkUser("nope")).toBeNull();
+    mockPrisma.verification.findFirst.mockImplementation(() => Promise.resolve({ value: "not json" }));
+    expect(await makeService().unprovenMagicLinkUser("tok-1")).toBeNull();
+    tokenFor("new@acme.com");
+    expect(await makeService().unprovenMagicLinkUser("tok-1")).toBeNull();
+    expect(await makeService().unprovenMagicLinkUser(undefined)).toBeNull();
+  });
+
+  it("logs and carries on when the lookup fails", async () => {
+    mockPrisma.verification.findFirst.mockImplementation(() => Promise.reject(new Error("db down")));
+    expect(await makeService().unprovenMagicLinkUser("tok-1")).toBeNull();
+  });
+
+  it("strips the account's earlier access and forgets its cached sessions", async () => {
+    const count = (n: number) => mock((_args: unknown) => Promise.resolve({ count: n }));
+    const prisma = {
+      ...mockPrisma,
+      account: { deleteMany: count(1) },
+      session: { deleteMany: count(1) },
+      $transaction: mock((ops: Promise<unknown>[]) => Promise.all(ops)),
+    };
+    const cache = new SessionCache();
+    cache.set("squatter-token", { user: { id: "u-1" }, session: {}, expiresAt: Date.now() + 60_000 } as never);
+    const service = new AuthService(
+      mockConfig as unknown as ConfigService,
+      prisma as unknown as PrismaService,
+      mockMail as unknown as MailService,
+      mockBilling as unknown as BillingService,
+      {} as never,
+      {} as never,
+      {} as never,
+      cache,
+    );
+
+    await service.stripUnprovenAccess("u-1", "owner-token");
+
+    expect((prisma.session.deleteMany.mock.calls[0][0] as { where: unknown }).where).toEqual({
+      userId: "u-1",
+      token: { not: "owner-token" },
+    });
+    expect((prisma.account.deleteMany.mock.calls[0][0] as { where: unknown }).where).toEqual({
+      userId: "u-1",
+      providerId: "credential",
+    });
+    expect(cache.get("squatter-token")).toBeUndefined();
+  });
+
+  it("logs rather than fails the sign-in when stripping fails", async () => {
+    const service = makeService();
+    await service.stripUnprovenAccess("u-1", "owner-token");
   });
 });

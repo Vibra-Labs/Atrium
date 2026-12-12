@@ -14,12 +14,6 @@ else
   echo "Applying database migrations..."
   DATABASE_URL="$MIGRATION_URL" sh /app/packages/database/scripts/migrate-on-start.sh
   echo "Database ready."
-
-  if [ "${SUPABASE}" = "true" ]; then
-    echo "Applying Row Level Security..."
-    DATABASE_URL="$MIGRATION_URL" bun run /app/packages/database/scripts/apply-rls.ts
-    echo "RLS applied."
-  fi
 fi
 
 exec bun run start:prod

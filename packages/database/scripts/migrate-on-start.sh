@@ -83,3 +83,7 @@ if ! "$PRISMA" migrate deploy --schema=./prisma/schema.prisma; then
   echo "need your backup restored or 'prisma migrate resolve'. See docs/docker.md."
   exit 1
 fi
+
+# Supabase: RLS on every table, including ones a migration just created.
+# Detected from the anon/authenticated roles; a no-op elsewhere.
+bun run ./scripts/apply-rls.ts

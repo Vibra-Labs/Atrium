@@ -69,14 +69,6 @@ else
   echo "Applying database migrations..."
   DATABASE_URL="$MIGRATION_URL" sh ./packages/database/scripts/migrate-on-start.sh
   echo "Database schema up to date."
-
-  # Apply Row Level Security (locks out Supabase anon/authenticated roles)
-  # Only needed when using Supabase — set SUPABASE=true to activate
-  if [ "${SUPABASE}" = "true" ]; then
-    echo "Applying Row Level Security..."
-    DATABASE_URL="$MIGRATION_URL" bun run ./packages/database/scripts/apply-rls.ts
-    echo "RLS applied."
-  fi
 fi
 
 # Start NestJS API in background

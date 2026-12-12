@@ -6,9 +6,11 @@ import {
   IsBoolean,
   IsInt,
   IsIn,
+  Min,
+  Max,
   ValidateIf,
 } from "class-validator";
-import { SMTP_ALLOWED_PORTS, SMTP_PORT_MESSAGE, SMTP_SECURITY_VALUES } from "@atrium/shared";
+import { SMTP_SECURITY_VALUES } from "@atrium/shared";
 import type { SmtpSecurity } from "@atrium/shared";
 
 export class UpdateEmailSettingsDto {
@@ -25,7 +27,8 @@ export class UpdateEmailSettingsDto {
 
   @ValidateIf((o) => o.provider === "smtp")
   @IsInt()
-  @IsIn(SMTP_ALLOWED_PORTS, { message: SMTP_PORT_MESSAGE })
+  @Min(1)
+  @Max(65535)
   smtpPort?: number;
 
   @ValidateIf((o) => o.provider === "smtp")

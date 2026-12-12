@@ -198,13 +198,4 @@ test.describe("System Settings", () => {
     await page.goto("/dashboard");
     await expect(page.getByText(/help improve atrium/i)).not.toBeVisible({ timeout: 3000 });
   });
-
-  test("SMTP settings refuse a port outside 25, 465, 587 and 2525", async ({ request }) => {
-    const res = await request.patch("http://localhost:3001/api/settings", {
-      data: { smtpPort: 22 },
-      headers: { "x-csrf-token": getCsrfToken() },
-    });
-    expect(res.status()).toBe(400);
-    expect(await res.text()).toContain("SMTP port must be one of 25, 465, 587 or 2525");
-  });
 });

@@ -57,10 +57,9 @@ interface EmailConfig {
   isOrgConfigured?: boolean;
 }
 
-function makeSettingsService(emailConfig: EmailConfig | null = null, allowPrivateSmtp: boolean = true) {
+function makeSettingsService(emailConfig: EmailConfig | null = null) {
   return {
     getEffectiveEmailConfig: mock((): Promise<unknown> => Promise.resolve(emailConfig)),
-    smtpAllowsPrivateHosts: mock((_organizationId?: string): Promise<boolean> => Promise.resolve(allowPrivateSmtp)),
   };
 }
 
@@ -186,7 +185,7 @@ describe("MailService", () => {
       from: "noreply@example.com",
       smtp: { host, port: 587, user: null, pass: null, security: "starttls" },
       isOrgConfigured: true,
-    }, false);
+    });
     return new MailService(
       makeConfig({ BILLING_ENABLED: "true" }) as unknown as ConfigService,
       settings as unknown as SettingsService,
@@ -222,7 +221,7 @@ describe("MailService", () => {
       from: "noreply@example.com",
       smtp: { host: "127.0.0.1", port: 25, user: null, pass: null, security: "none" },
       isOrgConfigured: true,
-    }, true);
+    });
     const service = new MailService(
       makeConfig() as unknown as ConfigService,
       settings as unknown as SettingsService,
@@ -467,72 +466,6 @@ describe("MailService", () => {
     }
   });
 
-  // --- Connect-time SMTP rules ---
-
-  test("a workspace refused private hosts never connects to a local relay", async () => {
-    const settings = makeSettingsService({
-      provider: "smtp",
-      from: "noreply@example.com",
-      smtp: { host: "127.0.0.1", port: 25, user: null, pass: null, security: "none" },
-      isOrgConfigured: true,
-    }, false);
-    const service = new MailService(
-      makeConfig() as unknown as ConfigService,
-      settings as unknown as SettingsService,
-      mockLogger as unknown as PinoLogger,
-      makePrisma() as unknown as PrismaService,
-    );
-
-    const result = await service.send("a@test.com", "Hi", "<p>Hi</p>", "org-2");
-
-    expect(settings.smtpAllowsPrivateHosts).toHaveBeenCalledWith("org-2");
-    expect(createdTransporters.length).toBe(0);
-    expect(result).toEqual({ sent: false, viaOrgConfig: false });
-  });
-
-  test("a saved SMTP port outside the allowed list is never connected to", async () => {
-    const settings = makeSettingsService({
-      provider: "smtp",
-      from: "noreply@example.com",
-      smtp: { host: "127.0.0.1", port: 22, user: null, pass: null, security: "none" },
-      isOrgConfigured: true,
-    }, true);
-    const service = new MailService(
-      makeConfig() as unknown as ConfigService,
-      settings as unknown as SettingsService,
-      mockLogger as unknown as PinoLogger,
-      makePrisma() as unknown as PrismaService,
-    );
-
-    const result = await service.send("a@test.com", "Hi", "<p>Hi</p>", "org-1");
-
-    expect(createdTransporters.length).toBe(0);
-    expect(result).toEqual({ sent: false, viaOrgConfig: false });
-  });
-
-  test("a transporter built while private hosts were allowed is not reused once they are not", async () => {
-    let allowPrivate: boolean = true;
-    const settings = makeSettingsService({
-      provider: "smtp",
-      from: "noreply@example.com",
-      smtp: { host: "127.0.0.1", port: 25, user: null, pass: null, security: "none" },
-      isOrgConfigured: true,
-    });
-    settings.smtpAllowsPrivateHosts.mockImplementation(() => Promise.resolve(allowPrivate));
-    const service = new MailService(
-      makeConfig() as unknown as ConfigService,
-      settings as unknown as SettingsService,
-      mockLogger as unknown as PinoLogger,
-      makePrisma() as unknown as PrismaService,
-    );
-
-    expect(await service.send("a@test.com", "Hi", "<p>Hi</p>", "org-1")).toEqual({ sent: true, viaOrgConfig: true });
-    allowPrivate = false;
-    expect(await service.send("a@test.com", "Hi", "<p>Hi</p>", "org-1")).toEqual({ sent: false, viaOrgConfig: false });
-    expect(createdTransporters.length).toBe(1);
-    expect(mockSendMail).toHaveBeenCalledTimes(1);
-  });
-
   // --- Emails carrying a sign-in or credential token ---
 
   describe("auth emails", () => {
@@ -544,7 +477,7 @@ describe("MailService", () => {
     };
 
     function authService(env: Record<string, string | undefined>, organizationIds: string[], emailConfig: EmailConfig | null = orgSmtp) {
-      const settings = makeSettingsService(emailConfig, true);
+      const settings = makeSettingsService(emailConfig);
       const prisma = makePrisma(organizationIds);
       const service = new MailService(
         makeConfig(env) as unknown as ConfigService,

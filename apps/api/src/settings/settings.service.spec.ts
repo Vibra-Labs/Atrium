@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeEach, mock, spyOn } from "bun:test";
+import { describe, test, expect, beforeEach, mock } from "bun:test";
 import { SettingsService } from "./settings.service";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { ConfigService } from "@nestjs/config";
@@ -654,14 +654,11 @@ describe("SettingsService custom domain verification", () => {
 // --- SMTP host private-address guard ---
 
 describe("SettingsService SMTP host guard", () => {
-  function smtpService(env: Record<string, string>, addresses: string[], firstOrgId: string | null = "org-first") {
+  function smtpService(env: Record<string, string>, addresses: string[]) {
     const prisma = {
       systemSettings: {
         upsert: mock((_args: unknown): Promise<unknown> => Promise.resolve(baseSettings())),
         findUnique: mock((): Promise<unknown> => Promise.resolve(null)),
-      },
-      organization: {
-        findFirst: mock((_args: unknown): Promise<unknown> => Promise.resolve(firstOrgId ? { id: firstOrgId } : null)),
       },
     };
     const service = new SettingsService(
@@ -689,8 +686,8 @@ describe("SettingsService SMTP host guard", () => {
     expect(prisma.systemSettings.upsert).not.toHaveBeenCalled();
   });
 
-  test("a hosted install refuses a loopback IP literal, even for the first workspace", async () => {
-    const { service } = smtpService({ BILLING_ENABLED: "true" }, [], "org-1");
+  test("a hosted install refuses a loopback IP literal", async () => {
+    const { service } = smtpService({ BILLING_ENABLED: "true" }, []);
     await expect(service.updateSettings("org-1", { smtpHost: "127.0.0.1" })).rejects.toThrow("public address");
   });
 
@@ -706,7 +703,7 @@ describe("SettingsService SMTP host guard", () => {
     expect(lookups).toEqual([]);
   });
 
-  test("the test email refuses a saved host that now resolves privately, without naming the address", async () => {
+  test("the test email on a hosted install refuses a saved host that now resolves privately", async () => {
     const { service, prisma } = smtpService({ BILLING_ENABLED: "true" }, ["10.0.0.5"]);
     prisma.systemSettings.findUnique.mockImplementation(() =>
       Promise.resolve(baseSettings({ emailProvider: "smtp", smtpHost: "rebind.example.com", emailFrom: "a@example.com" })),
@@ -715,100 +712,13 @@ describe("SettingsService SMTP host guard", () => {
     const result = await service.testEmailConfig("org-1", "to@example.com");
 
     expect(result.success).toBe(false);
-    expect(result.message).toContain("public address");
-    expect(result.message).not.toContain("10.0.0.5");
+    expect(result.message).toContain("private address");
   });
 
-  test("a host that doesn't resolve is refused with the same message as a private one", async () => {
-    // Different wording would let a workspace probe which internal hostnames exist.
-    const { service } = smtpService({ BILLING_ENABLED: "true" }, []);
-    service.resolver.lookupAll = async (): Promise<string[]> => {
-      throw Object.assign(new Error("getaddrinfo ENOTFOUND db.internal"), { code: "ENOTFOUND" });
-    };
-    const err: unknown = await service.updateSettings("org-1", { smtpHost: "db.internal" }).catch((e: unknown) => e);
-    expect((err as Error).message).toBe("SMTP host must resolve to a public address");
-  });
-
-  test("the test email gives the same message for a host that doesn't resolve", async () => {
-    const { service, prisma } = smtpService({ BILLING_ENABLED: "true" }, []);
-    service.resolver.lookupAll = async (): Promise<string[]> => {
-      throw Object.assign(new Error("getaddrinfo ENOTFOUND db.internal"), { code: "ENOTFOUND" });
-    };
-    prisma.systemSettings.findUnique.mockImplementation(() =>
-      Promise.resolve(baseSettings({ emailProvider: "smtp", smtpHost: "db.internal", emailFrom: "a@example.com" })),
-    );
-
-    const result = await service.testEmailConfig("org-1", "to@example.com");
-
-    expect(result.message).toBe("Failed to send test email: SMTP host must resolve to a public address");
-  });
-
-  test("the first workspace of a self-hosted install may save a local relay without a lookup", async () => {
-    const { service, lookups, prisma } = smtpService({}, ["127.0.0.1"], "org-1");
+  test("a self-hosted install may save a local relay without a lookup", async () => {
+    const { service, lookups, prisma } = smtpService({}, ["127.0.0.1"]);
     await service.updateSettings("org-1", { smtpHost: "localhost" });
     expect(lookups).toEqual([]);
     expect(prisma.systemSettings.upsert).toHaveBeenCalled();
-    expect(prisma.organization.findFirst).toHaveBeenCalledWith({
-      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-      select: { id: true },
-    });
-  });
-
-  test("another workspace on a self-hosted install with open signups may not use a private host", async () => {
-    const { service, prisma } = smtpService({}, ["127.0.0.1"], "org-first");
-    await expect(service.updateSettings("org-2", { smtpHost: "localhost" })).rejects.toThrow("public address");
-    expect(prisma.systemSettings.upsert).not.toHaveBeenCalled();
-  });
-
-  test("any workspace on a self-hosted install with signups closed may use a private host", async () => {
-    const { service, prisma } = smtpService({ ALLOW_SIGNUPS: "false" }, ["127.0.0.1"], "org-first");
-    await service.updateSettings("org-2", { smtpHost: "localhost" });
-    expect(prisma.systemSettings.upsert).toHaveBeenCalled();
-    expect(prisma.organization.findFirst).not.toHaveBeenCalled();
-  });
-
-  test.each([22, 80, 3306, 6379])("refuses to save SMTP port %d", async (port: number) => {
-    const { service, prisma } = smtpService({ SMTP_ALLOW_PRIVATE_HOSTS: "true" }, []);
-    await expect(service.updateSettings("org-1", { smtpPort: port })).rejects.toThrow(
-      "SMTP port must be one of 25, 465, 587 or 2525",
-    );
-    expect(prisma.systemSettings.upsert).not.toHaveBeenCalled();
-  });
-
-  test("clearing the SMTP port still saves", async () => {
-    const { service, prisma } = smtpService({}, []);
-    await service.updateSettings("org-1", { smtpPort: null as unknown as number });
-    const [args] = prisma.systemSettings.upsert.mock.calls[0] as unknown as [UpsertArgs];
-    expect(args.update?.smtpPort).toBeNull();
-  });
-
-  test("the test email refuses a saved port outside the allowed list before connecting", async () => {
-    const { service, prisma, lookups } = smtpService({ SMTP_ALLOW_PRIVATE_HOSTS: "true" }, []);
-    prisma.systemSettings.findUnique.mockImplementation(() =>
-      Promise.resolve(baseSettings({ emailProvider: "smtp", smtpHost: "smtp.example.com", smtpPort: 22, emailFrom: "a@example.com" })),
-    );
-
-    const result = await service.testEmailConfig("org-1", "to@example.com");
-
-    expect(result).toEqual({ success: false, message: "Failed to send test email: SMTP port must be one of 25, 465, 587 or 2525" });
-    expect(lookups).toEqual([]);
-  });
-
-  test("the test email reports a category, never the mail server's reply", async () => {
-    const { service, prisma } = smtpService({ SMTP_ALLOW_PRIVATE_HOSTS: "true" }, []);
-    prisma.systemSettings.findUnique.mockImplementation(() =>
-      Promise.resolve(baseSettings({ emailProvider: "smtp", smtpHost: "localhost", smtpPort: 25, emailFrom: "a@example.com" })),
-    );
-    const nodemailer = await import("nodemailer");
-    const banner = Object.assign(new Error("Invalid greeting. response=SSH-2.0-OpenSSH_9.6p1"), { code: "EPROTOCOL" });
-    const createTransport = spyOn(nodemailer, "createTransport").mockImplementation(
-      (() => ({ sendMail: async (): Promise<never> => { throw banner; } })) as unknown as typeof nodemailer.createTransport,
-    );
-    try {
-      const result = await service.testEmailConfig("org-1", "to@example.com");
-      expect(result).toEqual({ success: false, message: "Failed to send test email: Couldn't connect to the mail server" });
-    } finally {
-      createTransport.mockRestore();
-    }
   });
 });

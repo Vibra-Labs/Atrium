@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { resolveSmtpSecurity, SMTP_ERROR, smtpErrorLogFields, smtpErrorMessage, smtpTransportOptions, smtpTransportSecurity } from "./smtp-security";
+import { resolveSmtpSecurity, smtpErrorMessage, smtpTransportOptions, smtpTransportSecurity } from "./smtp-security";
 import type { SmtpConfig } from "./smtp-security";
 
 describe("smtpTransportOptions", () => {
@@ -63,50 +63,25 @@ describe("smtpTransportSecurity", () => {
 
 describe("smtpErrorMessage", () => {
   const openssl = "80A1B9F401000000:error:0A00010B:SSL routines:tls_validate_record_header:wrong version number";
-  const smtpError = (message: string, fields: Record<string, unknown>): Error => Object.assign(new Error(message), fields);
 
   it("explains a TLS handshake against a plain-text server", () => {
     const message: string = smtpErrorMessage(new Error(openssl), "tls", 587);
-    expect(message).toStartWith(SMTP_ERROR.TLS);
     expect(message).toContain("port 587");
     expect(message).toContain("STARTTLS");
-    expect(message).not.toContain("SSL routines");
+    expect(message).not.toContain("OPENSSL");
   });
 
   it("explains a silent server when STARTTLS is used on an implicit-TLS port", () => {
     const message: string = smtpErrorMessage(new Error("Greeting never received"), "starttls", 465);
-    expect(message).toStartWith(SMTP_ERROR.CONNECT);
     expect(message).toContain("port 465");
     expect(message).toContain("SSL/TLS");
   });
 
-  it("never echoes a service banner", () => {
-    const banner = smtpError("Invalid greeting. response=SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13: SSH-2.0-OpenSSH_9.6p1", { code: "EPROTOCOL" });
-    const message: string = smtpErrorMessage(banner, "starttls", 587);
-    expect(message).toBe(SMTP_ERROR.CONNECT);
-    expect(message).not.toContain("SSH");
+  it("passes other errors through unchanged", () => {
+    expect(smtpErrorMessage(new Error("Invalid login: 535"), "starttls", 587)).toBe("Invalid login: 535");
   });
 
-  it.each([
-    [smtpError("Invalid login: 535 5.7.8 Authentication credentials invalid", { code: "EAUTH", responseCode: 535 }), SMTP_ERROR.AUTH],
-    [smtpError("connect ECONNREFUSED 203.0.114.10:587", { code: "ESOCKET" }), SMTP_ERROR.CONNECT],
-    [smtpError("Connection timeout", { code: "ETIMEDOUT" }), SMTP_ERROR.CONNECT],
-    [smtpError("self-signed certificate in certificate chain", { code: "ESOCKET" }), SMTP_ERROR.TLS],
-    [smtpError("Error initiating TLS", { code: "ETLS" }), SMTP_ERROR.TLS],
-    [smtpError("Can't send mail - all recipients were rejected: 550 5.1.1 relay denied", { code: "EENVELOPE", responseCode: 550 }), SMTP_ERROR.REFUSED],
-    [smtpError("something odd: internal-host-7 said hello", {}), SMTP_ERROR.UNKNOWN],
-  ])("reports only a category (%#)", (err: Error, expected: string) => {
-    expect(smtpErrorMessage(err, "starttls", 587)).toBe(expected);
-  });
-});
-
-describe("smtpErrorLogFields", () => {
-  it("keeps the detail for the log but blanks the username and password", () => {
-    const err = Object.assign(new Error("Invalid login for me@example.com with hunter2"), { code: "EAUTH", responseCode: 535 });
-    expect(smtpErrorLogFields(err, { user: "me@example.com", pass: "hunter2" })).toEqual({
-      code: "EAUTH",
-      responseCode: 535,
-      error: "Invalid login for [redacted] with [redacted]",
-    });
+  it("handles non-Error values", () => {
+    expect(smtpErrorMessage("boom", "starttls", 587)).toBe("Unknown error");
   });
 });

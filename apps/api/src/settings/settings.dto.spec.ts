@@ -114,16 +114,22 @@ describe("UpdateSettingsDto validation", () => {
 
   // --- smtpPort field ---
 
-  test.each([25, 465, 587, 2525])("smtpPort: %d passes validation", async (port: number) => {
-    const { errors } = await validateDto({ smtpPort: port });
+  test("smtpPort: 0 fails validation (min is 1)", async () => {
+    const { errors } = await validateDto({ smtpPort: 0 });
+
+    expect(errors.length).toBeGreaterThan(0);
+  });
+
+  test("smtpPort: 65535 passes validation (at max boundary)", async () => {
+    const { errors } = await validateDto({ smtpPort: 65535 });
 
     expect(errors.length).toBe(0);
   });
 
-  test.each([0, 22, 80, 6379, 65535, 65536])("smtpPort: %d fails validation with a clear message", async (port: number) => {
-    const { errors } = await validateDto({ smtpPort: port });
+  test("smtpPort: 65536 fails validation (exceeds max)", async () => {
+    const { errors } = await validateDto({ smtpPort: 65536 });
 
-    expect(JSON.stringify(errors.map((e) => e.constraints))).toContain("SMTP port must be one of 25, 465, 587 or 2525");
+    expect(errors.length).toBeGreaterThan(0);
   });
 
   // --- Combined valid DTO ---

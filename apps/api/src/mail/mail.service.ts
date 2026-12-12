@@ -4,8 +4,10 @@ import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
 import { Resend } from "resend";
 import * as nodemailer from "nodemailer";
 import { SettingsService } from "../settings/settings.service";
-import { lookupAll, resolveSmtpConnection, smtpAllowsPrivateHosts } from "./smtp-host-guard";
+import { PrismaService } from "../prisma/prisma.service";
+import { lookupAll, resolveSmtpConnection } from "./smtp-host-guard";
 import type { LookupAll } from "./smtp-host-guard";
+import { smtpErrorLogFields } from "./smtp-security";
 import type { SmtpConfig, SmtpTransportOptions } from "./smtp-security";
 
 const MAX_CONCURRENT_SENDS = 2;
@@ -21,6 +23,20 @@ const MAX_CONCURRENT_SENDS = 2;
  * domain's sending reputation.
  */
 export const DEMO_EMAIL_DOMAIN = "@demo.invalid";
+
+export interface SendResult {
+  sent: boolean;
+  viaOrgConfig: boolean;
+}
+
+/**
+ * Who may carry an email that signs someone in or changes their credentials:
+ * the server's own provider (`organizationId: undefined`) or one workspace's
+ * mail settings. See MailService.authEmailSender.
+ */
+export interface AuthEmailSender {
+  organizationId: string | undefined;
+}
 
 export function isDemoRecipient(to: string): boolean {
   return to.trim().toLowerCase().endsWith(DEMO_EMAIL_DOMAIN);
@@ -51,7 +67,6 @@ export class MailService {
   private from: string;
   private static readonly SMTP_CACHE_TTL_MS = 5 * 60 * 1000;
   private smtpTransporters = new Map<string, { transporter: nodemailer.Transporter; createdAt: number }>();
-  private readonly allowPrivateSmtp: boolean;
   /** Resolves SMTP hosts for the private-address check; replaced in tests. */
   lookupHost: LookupAll = lookupAll;
 
@@ -59,12 +74,12 @@ export class MailService {
     private config: ConfigService,
     private settingsService: SettingsService,
     @InjectPinoLogger(MailService.name) private readonly logger: PinoLogger,
+    private prisma: PrismaService,
   ) {
     // Initialize default Resend client from env vars (fallback)
     const apiKey = this.config.get("RESEND_API_KEY");
     this.resend = apiKey ? new Resend(apiKey) : null;
     this.from = this.config.get("EMAIL_FROM", "noreply@atrium.local");
-    this.allowPrivateSmtp = smtpAllowsPrivateHosts(this.config);
   }
 
   /**
@@ -80,7 +95,8 @@ export class MailService {
     if (cached) {
       this.smtpTransporters.delete(key);
     }
-    const options: SmtpTransportOptions = await resolveSmtpConnection(smtp, this.allowPrivateSmtp, this.lookupHost);
+    const allowPrivate: boolean = await this.settingsService.smtpAllowsPrivateHosts(organizationId);
+    const options: SmtpTransportOptions = await resolveSmtpConnection(smtp, allowPrivate, this.lookupHost);
     const transporter = nodemailer.createTransport(options);
     this.smtpTransporters.set(key, { transporter, createdAt: Date.now() });
     return transporter;
@@ -111,6 +127,75 @@ export class MailService {
       );
       return true;
     }
+  }
+
+  /**
+   * Who may deliver an email carrying a sign-in or credential token (magic link,
+   * email verification, password reset) to this address, or null when no one may.
+   *
+   * A workspace's own mail settings can point at a server its admin controls,
+   * so whatever goes through them can be read by that admin. Hence:
+   * - the server's provider (RESEND_API_KEY) whenever there is one;
+   * - otherwise a workspace's settings only when every membership of the
+   *   account (`userId`, or the account with this address) and every open
+   *   invitation to the address is in that one workspace, so the admin who
+   *   could read the link could only ever reach their own workspace with it;
+   * - otherwise no one.
+   * Throws when the database can't be read; callers decide how to fail.
+   */
+  async authEmailSender(to: string, userId?: string): Promise<AuthEmailSender | null> {
+    if (this.resend) return { organizationId: undefined };
+    const organizationIds: Set<string> = await this.tiedOrganizationIds(to, userId);
+    if (organizationIds.size !== 1) return null;
+    const [organizationId] = organizationIds;
+    return (await this.canSend(organizationId)) ? { organizationId } : null;
+  }
+
+  /** Whether sendAuthEmail could send to this address. See authEmailSender. */
+  async canSendAuthEmail(to: string, userId?: string): Promise<boolean> {
+    return (await this.authEmailSender(to, userId)) !== null;
+  }
+
+  /**
+   * Sends an email that signs someone in or changes their credentials, through
+   * only the provider authEmailSender allows. Every other email uses send().
+   */
+  async sendAuthEmail(to: string, subject: string, html: string, userId?: string): Promise<SendResult> {
+    let sender: AuthEmailSender | null;
+    try {
+      sender = await this.authEmailSender(to, userId);
+    } catch (err) {
+      this.logger.error({ error: err instanceof Error ? err.message : String(err), subject }, "Auth email not sent: could not check who may send it");
+      return { sent: false, viaOrgConfig: false };
+    }
+    if (!sender) {
+      this.logger.warn(
+        { subject },
+        "Auth email not sent: no server email provider, and the recipient is not tied to exactly one workspace with its own email settings",
+      );
+      return { sent: false, viaOrgConfig: false };
+    }
+    return this.send(to, subject, html, sender.organizationId);
+  }
+
+  /** Every workspace the address is a member of or has an open invitation to. */
+  private async tiedOrganizationIds(email: string, userId?: string): Promise<Set<string>> {
+    let accountId: string | undefined = userId;
+    if (!accountId) {
+      const user: { id: string } | null = await this.prisma.user.findFirst({
+        where: { email: { equals: email, mode: "insensitive" } },
+        select: { id: true },
+      });
+      accountId = user?.id;
+    }
+    const members: { organizationId: string }[] = accountId
+      ? await this.prisma.member.findMany({ where: { userId: accountId }, select: { organizationId: true } })
+      : [];
+    const invitations: { organizationId: string }[] = await this.prisma.invitation.findMany({
+      where: { email: { equals: email, mode: "insensitive" }, status: "pending", expiresAt: { gt: new Date() } },
+      select: { organizationId: true },
+    });
+    return new Set([...members, ...invitations].map((row: { organizationId: string }) => row.organizationId));
   }
 
   /** Sends are capped at MAX_CONCURRENT_SENDS at a time so a burst stays under provider rate limits. */
@@ -158,8 +243,10 @@ export class MailService {
     organizationId?: string,
   ): Promise<{ sent: boolean; viaOrgConfig: boolean }> {
     if (organizationId) {
+      let smtp: SmtpConfig | null = null;
       try {
         const emailConfig = await this.settingsService.getEffectiveEmailConfig(organizationId);
+        smtp = emailConfig.smtp;
 
         if (
           emailConfig.isOrgConfigured &&
@@ -198,7 +285,7 @@ export class MailService {
         }
       } catch (err) {
         this.logger.warn(
-          { error: err instanceof Error ? err.message : String(err) },
+          { ...smtpErrorLogFields(err, smtp), organizationId },
           "Failed to send via DB email config, falling back to env vars",
         );
       }

@@ -16,9 +16,12 @@ const WEB_URL = "http://localhost:3000";
  * Holding an invite link is not proof of owning the invited inbox. When the
  * inviting workspace can send email, an account must confirm its address
  * before it joins, and a magic-link sign-in strips a password someone else set.
- * A confirmation link opened in another browser strips it only for an invitee;
- * someone who signed up on their own and confirms on another device keeps it.
+ * A confirmation link opened in a browser without that account's session
+ * strips every earlier sign-in method, invite or not, and the landing page
+ * says so once; opened in the browser that signed up, everything is kept.
  */
+
+const CREDENTIALS_RESET_NOTICE = /sign-in methods set up before confirmation were removed/i;
 
 interface EmailWorkspace {
   ownerContext: BrowserContext;
@@ -153,6 +156,14 @@ test.describe("Invites need a confirmed email when the workspace can send one", 
       await expect(page).toHaveURL(/\/portal/, { timeout: 20000 });
       expect(await memberCount(invitationId, clientEmail)).toBe(1);
 
+      // The landing page explains once, links to setting a password, and drops the marker from the URL.
+      const notice = page.getByRole("status").filter({ hasText: CREDENTIALS_RESET_NOTICE });
+      await expect(notice).toBeVisible({ timeout: 15000 });
+      await expect(notice.getByRole("link", { name: "Settings", exact: true })).toHaveAttribute("href", "/portal/settings");
+      await expect(page).not.toHaveURL(/credentialsReset/);
+      await page.reload();
+      await expect(page.getByText(CREDENTIALS_RESET_NOTICE)).toHaveCount(0);
+
       // Opened away from the browser that signed up, for an invitation, so whoever set the password is unproven:
       // the password and that browser's session are gone, and only the inbox holder is in.
       const signIn = await page.request.post(`${API_URL}/api/auth/sign-in/email`, {
@@ -186,6 +197,7 @@ test.describe("Invites need a confirmed email when the workspace can send one", 
       );
       await expect(page).toHaveURL(/\/portal/, { timeout: 20000 });
       expect(await memberCount(invitationId, clientEmail)).toBe(1);
+      await expect(page.getByText(CREDENTIALS_RESET_NOTICE)).toHaveCount(0);
 
       const signIn = await page.request.post(`${API_URL}/api/auth/sign-in/email`, {
         data: { email: clientEmail, password },
@@ -198,7 +210,7 @@ test.describe("Invites need a confirmed email when the workspace can send one", 
     }
   });
 
-  test("an owner who signed up themselves keeps their password when confirming on another device", async ({
+  test("an owner who confirms on another device loses earlier sign-in methods and is told how to set a password", async ({
     browser,
   }) => {
     const { context: laptop, page: laptopPage, email, password } = await createOwner(browser, "iec-owner");
@@ -207,23 +219,44 @@ test.describe("Invites need a confirmed email when the workspace can send one", 
     try {
       await withDb((prisma) => prisma.user.update({ where: { email }, data: { emailVerified: false } }));
 
-      // Opened on another device: no session there, and no invitation behind it.
+      // Opened on another device: no session there, so whoever set the password is unproven, invite or not.
       const page: Page = await phone.newPage();
       await page.goto(emailVerificationLink(email, await userIdFor(email), `${WEB_URL}/dashboard`));
+      await expect(page).toHaveURL(/\/dashboard/, { timeout: 20000 });
       await expect
         .poll(async () =>
           withDb(async (prisma) => (await prisma.user.findUnique({ where: { email }, select: { emailVerified: true } }))?.emailVerified),
         )
         .toBe(true);
 
+      const notice = page.getByRole("status").filter({ hasText: CREDENTIALS_RESET_NOTICE });
+      await expect(notice).toBeVisible({ timeout: 15000 });
+      await expect(page).not.toHaveURL(/credentialsReset/);
+
+      // The old password and the laptop's session are gone; the phone is signed in.
       const signIn = await page.request.post(`${API_URL}/api/auth/sign-in/email`, {
         data: { email, password },
         headers: { Origin: WEB_URL },
       });
-      expect(signIn.ok()).toBe(true);
-      // The browser that signed up is still signed in.
+      expect(signIn.ok()).toBe(false);
       const laptopSession = await laptopPage.request.get(`${API_URL}/api/auth/get-session`);
-      expect((await laptopSession.json())?.user?.email).toBe(email);
+      expect(await laptopSession.json()).toBeNull();
+
+      // The notice's link leads to setting a first password, with no current one asked for.
+      await notice.getByRole("link", { name: "Settings → Account" }).click();
+      await expect(page).toHaveURL(/\/dashboard\/settings\/account/, { timeout: 15000 });
+      await expect(page.getByRole("heading", { name: "Set a Password" })).toBeVisible({ timeout: 15000 });
+      await expect(page.getByLabel("Current Password")).toHaveCount(0);
+      await page.getByLabel("New Password", { exact: true }).fill("PhonePassword123!");
+      await page.getByLabel("Confirm New Password").fill("PhonePassword123!");
+      await page.getByRole("button", { name: "Set Password" }).click();
+      await expect(page.getByText("Password set")).toBeVisible({ timeout: 10000 });
+
+      const newSignIn = await page.request.post(`${API_URL}/api/auth/sign-in/email`, {
+        data: { email, password: "PhonePassword123!" },
+        headers: { Origin: WEB_URL },
+      });
+      expect(newSignIn.ok()).toBe(true);
     } finally {
       await phone.close();
       await laptop.close();

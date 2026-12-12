@@ -44,6 +44,7 @@ function pinnedFetchFn(allowPrivate: boolean): FetchFn {
         headers: init.headers as Record<string, string>,
         body: typeof init.body === "string" ? init.body : undefined,
         signal: init.signal ?? undefined,
+        idleTimeoutMs: TIMEOUT_MS,
       },
       { allowPrivate },
     );

@@ -105,3 +105,40 @@ export function firstProofErrorUrl(
     return null;
   }
 }
+
+/** Query flag a verify-email redirect carries when the account's earlier sign-in methods were just removed. */
+export const CREDENTIALS_RESET_PARAM: string = "credentialsReset";
+
+/**
+ * The verify-email redirect `location` with `credentialsReset=1` added, so
+ * the page it lands on can explain that sign-in methods set up before the
+ * confirmation are gone. Only for a redirect back to the web app (`webOrigin`,
+ * or a path on the same site) that is not already an error redirect; null
+ * otherwise, leaving the redirect as it is.
+ *
+ * The parameter is appended to `location` as given rather than to a
+ * re-serialized URL: Better Auth accepts a callbackURL such as `/.//evil.com`,
+ * whose normalized path `//evil.com` would read as another host if written
+ * back as a relative Location. Anything whose path normalizes that way, or
+ * that holds a backslash or control character (which browsers read as a slash
+ * or drop), is left alone.
+ */
+export function credentialsResetLocation(location: string | null | undefined, webOrigin: string): string | null {
+  if (!location) return null;
+  if (/[\\\u0000-\u001f\u007f]/.test(location)) return null;
+  if (location.startsWith("//")) return null;
+  // A path on this site, or an absolute URL on the web app; nothing in between.
+  if (!location.startsWith("/") && !location.startsWith(`${webOrigin}/`) && location !== webOrigin) return null;
+  let url: URL;
+  try {
+    url = new URL(location, webOrigin);
+  } catch {
+    return null;
+  }
+  if (url.origin !== webOrigin || url.pathname.startsWith("//") || url.searchParams.has("error")) return null;
+  const hashAt: number = location.indexOf("#");
+  const beforeHash: string = hashAt === -1 ? location : location.slice(0, hashAt);
+  const hash: string = hashAt === -1 ? "" : location.slice(hashAt);
+  const separator: string = beforeHash.includes("?") ? "&" : "?";
+  return `${beforeHash}${separator}${CREDENTIALS_RESET_PARAM}=1${hash}`;
+}

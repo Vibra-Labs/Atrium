@@ -50,6 +50,7 @@ export async function promoteGrantOnConsent(
   prisma: PrismaService,
   request: SignedConsentRequest,
   sessionUserId: string,
+  forgetUser: (userId: string) => void = () => undefined,
 ): Promise<void> {
   // Keyed by user as well as request, so only the person consenting can have
   // parked the choice that their consent promotes.
@@ -62,6 +63,7 @@ export async function promoteGrantOnConsent(
   }
 
   const { userId, clientId, organizationId } = pending;
+  let moved: boolean = false;
   await prisma.$transaction(async (tx) => {
     // The consent screen checked the role, but the user may have been demoted
     // or removed since. The grant is pinned to this member row.
@@ -82,6 +84,7 @@ export async function promoteGrantOnConsent(
     if (existing && existing.organizationId !== organizationId) {
       await tx.oauthAccessToken.deleteMany({ where: { userId, clientId } });
       await tx.oauthRefreshToken.deleteMany({ where: { userId, clientId } });
+      moved = true;
     }
     await tx.mcpGrant.upsert({
       where: { userId_clientId: { userId, clientId } },
@@ -90,6 +93,8 @@ export async function promoteGrantOnConsent(
     });
     await tx.mcpPendingGrant.delete({ where: key });
   });
+  // The session cache still resolves the signed-out tokens to the old workspace until cleared.
+  if (moved) forgetUser(userId);
 }
 
 /** Whether the consent endpoint's `{ url }` result redirects back with an authorization code. */
@@ -126,6 +131,7 @@ export async function applyConsentOutcome(
   prisma: PrismaService,
   secret: string,
   outcome: ConsentOutcome,
+  forgetUser: (userId: string) => void = () => undefined,
 ): Promise<void> {
   if (outcome.returned instanceof APIError || !outcome.sessionUserId) return;
 
@@ -150,7 +156,7 @@ export async function applyConsentOutcome(
   if (!issuedCode(outcome.returned)) return;
 
   try {
-    await promoteGrantOnConsent(prisma, request, outcome.sessionUserId);
+    await promoteGrantOnConsent(prisma, request, outcome.sessionUserId, forgetUser);
   } catch (err) {
     // better-call swallows this into its own console output, so record it
     // here: a consent the user saw succeed would otherwise leave no grant

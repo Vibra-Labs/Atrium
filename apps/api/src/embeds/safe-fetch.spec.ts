@@ -1,6 +1,6 @@
 import { describe, test, expect, mock } from "bun:test";
 import http from "node:http";
-import type { AddressInfo } from "node:net";
+import type { AddressInfo, Socket } from "node:net";
 import { isPrivateAddress, pinnedFetch, requestPinned, safeFetch, SsrfError } from "./safe-fetch";
 import type { PinnedRequestInit, Resolver } from "./safe-fetch";
 
@@ -280,5 +280,170 @@ describe("requestPinned", () => {
     } finally {
       server.close();
     }
+  });
+});
+
+/** A loopback server; `handler` decides how (or whether) to answer. */
+async function startServer(handler: http.RequestListener): Promise<{ port: number; close: () => void }> {
+  const sockets: Set<Socket> = new Set();
+  const server = http.createServer(handler);
+  server.on("connection", (socket: Socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const { port } = server.address() as AddressInfo;
+  return {
+    port,
+    close: () => {
+      sockets.forEach((s: Socket) => s.destroy());
+      server.close();
+    },
+  };
+}
+
+describe("timeouts on pinned requests", () => {
+  test("a server that accepts and never answers is aborted by the signal", async () => {
+    const server = await startServer(() => undefined); // never responds
+    const started: number = Date.now();
+    try {
+      const url = new URL(`http://hang.invalid:${server.port}/`);
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new Error("Timed out after 200ms")), 200);
+      // The abort reason, not the "closed" error destroy() triggers on the way out.
+      await expect(requestPinned(url, "127.0.0.1", { signal: controller.signal })).rejects.toThrow("Timed out after 200ms");
+      expect(Date.now() - started).toBeLessThan(1500);
+    } finally {
+      server.close();
+    }
+  });
+
+  test("the idle timeout backstop fires without a signal", async () => {
+    const server = await startServer(() => undefined);
+    const started: number = Date.now();
+    try {
+      const url = new URL(`http://hang.invalid:${server.port}/`);
+      await expect(requestPinned(url, "127.0.0.1", { idleTimeoutMs: 200 })).rejects.toThrow("No activity for 200ms");
+      expect(Date.now() - started).toBeLessThan(1500);
+    } finally {
+      server.close();
+    }
+  });
+
+  test("an already-aborted signal rejects without connecting", async () => {
+    const url = new URL("http://never.invalid:1/");
+    await expect(requestPinned(url, "127.0.0.1", { signal: AbortSignal.abort() })).rejects.toThrow();
+  });
+
+  test("safeFetch times out a body that stalls after the headers", async () => {
+    const server = await startServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/html" });
+      res.write("<html>"); // then nothing more
+    });
+    // Resolve to a public address (passes the check), then send the request to the loopback server.
+    const resolve: Resolver = () => Promise.resolve([{ address: "93.184.216.34", family: 4 }]);
+    const request = (url: URL, _address: string, init: PinnedRequestInit): Promise<Response> =>
+      requestPinned(new URL(`http://stall.invalid:${server.port}${url.pathname}`), "127.0.0.1", init);
+    const started: number = Date.now();
+    try {
+      await expect(safeFetch("https://stall.example/", { resolve, request, timeoutMs: 300 })).rejects.toThrow();
+      expect(Date.now() - started).toBeLessThan(1500);
+    } finally {
+      server.close();
+    }
+  });
+
+  test("safeFetch times out a server that never answers", async () => {
+    const server = await startServer(() => undefined);
+    const resolve: Resolver = () => Promise.resolve([{ address: "93.184.216.34", family: 4 }]);
+    const request = (url: URL, _address: string, init: PinnedRequestInit): Promise<Response> =>
+      requestPinned(new URL(`http://hang.invalid:${server.port}${url.pathname}`), "127.0.0.1", init);
+    const started: number = Date.now();
+    try {
+      await expect(safeFetch("https://hang.example/", { resolve, request, timeoutMs: 300 })).rejects.toThrow();
+      expect(Date.now() - started).toBeLessThan(1500);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+describe("dual-stack hosts", () => {
+  function connectError(code: string): Error {
+    return Object.assign(new Error(`connect ${code}`), { code });
+  }
+
+  test("tries IPv4 addresses before IPv6", async () => {
+    const server = await startServer((_req, res) => res.end("ok"));
+    const tried: string[] = [];
+    const resolve: Resolver = () =>
+      Promise.resolve([
+        { address: "::1", family: 6 },
+        { address: "127.0.0.1", family: 4 },
+      ]);
+    const request = (url: URL, address: string, init: PinnedRequestInit): Promise<Response> => {
+      tried.push(address);
+      return requestPinned(url, address, init);
+    };
+    try {
+      const res: Response = await pinnedFetch(
+        new URL(`http://dual.invalid:${server.port}/`),
+        {},
+        { resolve, request, allowPrivate: true },
+      );
+      expect(await res.text()).toBe("ok");
+      expect(tried).toEqual(["127.0.0.1"]);
+    } finally {
+      server.close();
+    }
+  });
+
+  test("moves on to the next address when a connection cannot be made", async () => {
+    const server = await startServer((_req, res) => res.end("second"));
+    const resolve: Resolver = () =>
+      Promise.resolve([
+        { address: "2606:4700::1", family: 6 },
+        { address: "93.184.216.34", family: 4 },
+      ]);
+    const tried: string[] = [];
+    const request = (url: URL, address: string, init: PinnedRequestInit): Promise<Response> => {
+      tried.push(address);
+      if (address === "93.184.216.34") return Promise.reject(connectError("ECONNREFUSED"));
+      return requestPinned(new URL(`http://dual.invalid:${server.port}/`), "127.0.0.1", init);
+    };
+    try {
+      const res: Response = await pinnedFetch(new URL("https://dual.example/"), {}, { resolve, request });
+      expect(await res.text()).toBe("second");
+      expect(tried).toEqual(["93.184.216.34", "2606:4700::1"]);
+    } finally {
+      server.close();
+    }
+  });
+
+  test("does not retry errors after a connection was made, or once the signal aborted", async () => {
+    const resolve: Resolver = () =>
+      Promise.resolve([
+        { address: "93.184.216.34", family: 4 },
+        { address: "93.184.216.35", family: 4 },
+      ]);
+    const reset = mock(() => Promise.reject(connectError("ECONNRESET")));
+    await expect(pinnedFetch(new URL("https://a.example/"), {}, { resolve, request: reset })).rejects.toThrow();
+    expect(reset).toHaveBeenCalledTimes(1);
+
+    const refused = mock(() => Promise.reject(connectError("ENETUNREACH")));
+    const signal: AbortSignal = AbortSignal.abort();
+    await expect(pinnedFetch(new URL("https://a.example/"), { signal }, { resolve, request: refused })).rejects.toThrow();
+    expect(refused).toHaveBeenCalledTimes(1);
+  });
+
+  test("the last address's error is the one reported", async () => {
+    const resolve: Resolver = () =>
+      Promise.resolve([
+        { address: "93.184.216.34", family: 4 },
+        { address: "2606:4700::1", family: 6 },
+      ]);
+    const request = mock(() => Promise.reject(connectError("ENETUNREACH")));
+    await expect(pinnedFetch(new URL("https://a.example/"), {}, { resolve, request })).rejects.toThrow("connect ENETUNREACH");
+    expect(request).toHaveBeenCalledTimes(2);
   });
 });

@@ -8,10 +8,10 @@ import { createCipheriv, createDecipheriv, randomBytes, hkdfSync } from "crypto"
 import dns from "node:dns/promises";
 import { isValidTimeZone } from "../common/helpers/local-time";
 import { insecureCookiesInProduction } from "../common/helpers/secure-cookies";
-import { SMTP_DEFAULT_PORTS } from "@atrium/shared";
-import { resolveSmtpSecurity, smtpErrorMessage } from "../mail/smtp-security";
+import { SMTP_DEFAULT_PORTS, SMTP_PORT_MESSAGE } from "@atrium/shared";
+import { resolveSmtpSecurity, smtpErrorLogFields, smtpErrorMessage } from "../mail/smtp-security";
 import type { SmtpConfig } from "../mail/smtp-security";
-import { lookupAll, resolveSmtpConnection, smtpAllowsPrivateHosts } from "../mail/smtp-host-guard";
+import { isAllowedSmtpPort, lookupAll, resolveSmtpConnection, SmtpPortError, smtpAllowsPrivateHosts } from "../mail/smtp-host-guard";
 import type { LookupAll } from "../mail/smtp-host-guard";
 import { SsrfError } from "../embeds/safe-fetch";
 import { domainVerificationRecord, txtRecordsContain } from "./custom-domain-verification";
@@ -61,7 +61,6 @@ export interface EffectiveEmailConfig {
 export class SettingsService {
   private encryptionKey: Buffer;
   private domainVerificationKey: Buffer;
-  private readonly allowPrivateSmtp: boolean;
   resolver: SettingsDns = {
     resolveTxt: (name: string): Promise<string[][]> => dns.resolveTxt(name),
     resolveCname: (name: string): Promise<string[]> => dns.resolveCname(name),
@@ -86,7 +85,6 @@ export class SettingsService {
     this.domainVerificationKey = Buffer.from(
       hkdfSync("sha256", secret, "atrium-domain-verification", "hmac-sha256-key", 32),
     );
-    this.allowPrivateSmtp = smtpAllowsPrivateHosts(this.config);
   }
 
   encrypt(plaintext: string): string {
@@ -147,11 +145,14 @@ export class SettingsService {
     // Copy non-sensitive fields directly
     if (dto.emailProvider !== undefined) data.emailProvider = dto.emailProvider;
     if (dto.emailFrom !== undefined) data.emailFrom = dto.emailFrom;
+    if (dto.smtpPort !== undefined) {
+      if (dto.smtpPort !== null && !isAllowedSmtpPort(dto.smtpPort)) throw new BadRequestException(SMTP_PORT_MESSAGE);
+      data.smtpPort = dto.smtpPort;
+    }
     if (dto.smtpHost !== undefined) {
-      if (dto.smtpHost) await this.assertSmtpHostAllowed(dto.smtpHost);
+      if (dto.smtpHost) await this.assertSmtpHostAllowed(organizationId, dto.smtpHost);
       data.smtpHost = dto.smtpHost;
     }
-    if (dto.smtpPort !== undefined) data.smtpPort = dto.smtpPort;
     if (dto.smtpUser !== undefined) data.smtpUser = dto.smtpUser;
     if (dto.smtpSecurity !== undefined) {
       data.smtpSecurity = dto.smtpSecurity;
@@ -296,15 +297,30 @@ export class SettingsService {
   }
 
   /**
-   * On hosted installs an SMTP host must resolve only to public addresses, so a
-   * workspace cannot use the mailer to reach our internal network. Sends check
-   * again at connect time, since DNS can change after saving.
+   * Whether this workspace may use a private SMTP host; see smtpAllowsPrivateHosts.
+   * The first workspace is the earliest created, ties broken by id.
    */
-  private async assertSmtpHostAllowed(host: string): Promise<void> {
-    if (this.allowPrivateSmtp) return;
+  smtpAllowsPrivateHosts(organizationId: string | undefined): Promise<boolean> {
+    return smtpAllowsPrivateHosts(this.config, organizationId, async (): Promise<string | null> => {
+      const first: { id: string } | null = await this.prisma.organization.findFirst({
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        select: { id: true },
+      });
+      return first?.id ?? null;
+    });
+  }
+
+  /**
+   * Unless this workspace may use private hosts, an SMTP host must resolve only
+   * to public addresses, so a workspace cannot use the mailer to reach the
+   * server's own network. Sends check again at connect time, since DNS can
+   * change after saving.
+   */
+  private async assertSmtpHostAllowed(organizationId: string, host: string): Promise<void> {
+    if (await this.smtpAllowsPrivateHosts(organizationId)) return;
     try {
       await resolveSmtpConnection(
-        { host, port: 0, user: null, pass: null, security: "none" },
+        { host, port: SMTP_DEFAULT_PORTS.starttls, user: null, pass: null, security: "none" },
         false,
         this.resolver.lookupAll,
       );
@@ -438,13 +454,15 @@ export class SettingsService {
     }
   }
 
-  async testEmailConfig(organizationId: string, recipientEmail: string) {
+  async testEmailConfig(organizationId: string, recipientEmail: string): Promise<{ success: boolean; message: string }> {
     const emailConfig = await this.getEffectiveEmailConfig(organizationId);
 
     if (!emailConfig.provider) {
       return { success: false, message: "No email provider configured" };
     }
 
+    const subject = "Atrium - Test Email";
+    const html = `<p>This is a test email from Atrium to verify your email configuration is working correctly.</p><p>If you received this, your email settings are configured properly.</p>`;
     try {
       if (emailConfig.provider === "resend") {
         if (!emailConfig.apiKey) {
@@ -452,32 +470,35 @@ export class SettingsService {
         }
         const { Resend } = await import("resend");
         const resend = new Resend(emailConfig.apiKey);
-        await resend.emails.send({
-          from: emailConfig.from,
-          to: recipientEmail,
-          subject: "Atrium - Test Email",
-          html: `<p>This is a test email from Atrium to verify your email configuration is working correctly.</p><p>If you received this, your email settings are configured properly.</p>`,
-        });
+        // Resend reports failures in the result rather than throwing. Its messages come from
+        // Resend's own API, not from a host the workspace chose, so they are safe to show.
+        const { error } = await resend.emails.send({ from: emailConfig.from, to: recipientEmail, subject, html });
+        if (error) {
+          this.logger.warn({ recipientEmail, errorName: error.name, error: error.message }, "Test email failed");
+          return { success: false, message: `Failed to send test email: ${error.message}` };
+        }
       } else if (emailConfig.provider === "smtp") {
         const nodemailer = await import("nodemailer");
-        const options = await resolveSmtpConnection(emailConfig.smtp!, this.allowPrivateSmtp, this.resolver.lookupAll);
+        const allowPrivate: boolean = await this.smtpAllowsPrivateHosts(organizationId);
+        const options = await resolveSmtpConnection(emailConfig.smtp!, allowPrivate, this.resolver.lookupAll);
         const transporter = nodemailer.createTransport(options);
-        await transporter.sendMail({
-          from: emailConfig.from,
-          to: recipientEmail,
-          subject: "Atrium - Test Email",
-          html: `<p>This is a test email from Atrium to verify your email configuration is working correctly.</p><p>If you received this, your email settings are configured properly.</p>`,
-        });
+        await transporter.sendMail({ from: emailConfig.from, to: recipientEmail, subject, html });
       }
 
       this.logger.info({ recipientEmail }, "Test email sent successfully");
       return { success: true, message: "Test email sent" };
     } catch (err) {
-      const raw: string = err instanceof Error ? err.message : "Unknown error";
       const smtp: SmtpConfig | null = emailConfig.smtp;
-      const message: string = smtp ? smtpErrorMessage(err, smtp.security, smtp.port) : raw;
-      this.logger.warn({ recipientEmail, error: raw }, "Test email failed");
-      return { success: false, message: `Failed to send test email: ${message}` };
+      this.logger.warn({ recipientEmail, ...smtpErrorLogFields(err, smtp) }, "Test email failed");
+      return { success: false, message: `Failed to send test email: ${this.testEmailErrorMessage(err, smtp)}` };
     }
+  }
+
+  /** Only our own wording: the mail server's reply is never shown (see SMTP_ERROR). */
+  private testEmailErrorMessage(err: unknown, smtp: SmtpConfig | null): string {
+    if (err instanceof SmtpPortError) return SMTP_PORT_MESSAGE;
+    if (err instanceof SsrfError) return "SMTP host must resolve to a public address";
+    if (!smtp) return "The email couldn't be sent";
+    return smtpErrorMessage(err, smtp.security, smtp.port);
   }
 }

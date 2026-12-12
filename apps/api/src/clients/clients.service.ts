@@ -16,6 +16,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { AuthService } from "../auth/auth.service";
 import { OTHER_WORKSPACE_MESSAGE, tiedToOtherWorkspace } from "../auth/admin-reset";
 import { MailService } from "../mail/mail.service";
+import { SessionCache } from "../auth/session-cache";
 import { UpdateClientProfileDto } from "./client-profile.dto";
 import type { MemberKind } from "./clients.dto";
 import { MCP_ACTOR_ROLES, paginatedResponse, revokeMemberCredentials } from "../common";
@@ -37,6 +38,8 @@ export class ClientsService {
     private contactSync: ContactSyncService,
     private contacts: ContactsService,
     private mail: MailService,
+    // Defaulted so specs that build the service by hand need not pass one.
+    private sessionCache: SessionCache = new SessionCache(),
   ) {}
 
   async generateResetLink(
@@ -66,7 +69,10 @@ export class ClientsService {
     }
 
     const email: string = member.user.email;
-    const canEmail: boolean = await this.mail.canSend(orgId);
+    // The reset email may only go where MailService.authEmailSender allows; when it
+    // can't, the admin gets the link to pass on (safe here: the person is tied to
+    // no other workspace, checked above).
+    const canEmail: boolean = await this.mail.canSendAuthEmail(email, member.user.id);
     const { url, emailSent } = await this.authService.generateResetLink(email, orgId);
     if (!canEmail) return { emailed: false, email, url };
     if (!emailSent) {
@@ -107,6 +113,8 @@ export class ClientsService {
       }),
       this.prisma.member.delete({ where: { id: memberId } }),
     ]);
+    // Cached sessions, API keys and OAuth tokens still carry the membership.
+    this.sessionCache.deleteUser(member.userId);
 
     if (member.role === "member") {
       try {
@@ -158,6 +166,8 @@ export class ClientsService {
         ...revokeMemberCredentials(this.prisma, memberId),
       ]);
     }
+    // Cached sessions carry the old role, and cached bearer entries the revoked keys and grants.
+    this.sessionCache.deleteUser(member.userId);
 
     try {
       await this.contactSync.syncRoleChange(orgId, member.userId, member.role, newRole);

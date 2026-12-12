@@ -1,5 +1,5 @@
 import { describe, expect, it, mock } from "bun:test";
-import { firstProofErrorUrl, revokeUnprovenAccess } from "./unproven-access";
+import { credentialsResetLocation, firstProofErrorUrl, revokeUnprovenAccess } from "./unproven-access";
 import type { UnprovenAccessClient } from "./unproven-access";
 
 describe("revokeUnprovenAccess", () => {
@@ -69,5 +69,50 @@ describe("firstProofErrorUrl", () => {
       "https://app.example.com/accept-invite?id=inv-1&error=EMAIL_PROOF_FAILED",
     );
     expect(firstProofErrorUrl("/verify-email", {}, base)).toBeNull();
+  });
+});
+
+describe("credentialsResetLocation", () => {
+  const web: string = "https://app.example.com";
+
+  it("marks a redirect back to the web app", () => {
+    expect(credentialsResetLocation("https://app.example.com/accept-invite?id=inv-1", web)).toBe(
+      "https://app.example.com/accept-invite?id=inv-1&credentialsReset=1",
+    );
+    expect(credentialsResetLocation("https://app.example.com/dashboard", web)).toBe(
+      "https://app.example.com/dashboard?credentialsReset=1",
+    );
+    expect(credentialsResetLocation("/dashboard", web)).toBe("/dashboard?credentialsReset=1");
+  });
+
+  it("leaves other sites, error redirects and missing locations alone", () => {
+    expect(credentialsResetLocation("https://evil.example/dashboard", web)).toBeNull();
+    expect(credentialsResetLocation("//evil.example/dashboard", web)).toBeNull();
+    expect(credentialsResetLocation("https://app.example.com/dashboard?error=INVALID_TOKEN", web)).toBeNull();
+    expect(credentialsResetLocation(null, web)).toBeNull();
+    expect(credentialsResetLocation(undefined, web)).toBeNull();
+  });
+
+  it.each([
+    ["/.//evil.com"],
+    ["/a/..//evil.com"],
+    ["/\\evil.com"],
+    ["/\\/evil.com"],
+    ["\\\\evil.com"],
+    ["//evil.com"],
+    ["/\t/evil.com"],
+    ["/\n/evil.com"],
+    ["https://app.example.com/.//evil.com\\x"],
+    ["dashboard"],
+    ["https://app.example.com.evil.com/dashboard"],
+  ])("never turns %j into a redirect off the site", (location: string) => {
+    expect(credentialsResetLocation(location, web)).toBeNull();
+  });
+
+  it("keeps the location as given, adding only the flag before any fragment", () => {
+    expect(credentialsResetLocation("https://app.example.com/a/./b?x=1#top", web)).toBe(
+      "https://app.example.com/a/./b?x=1&credentialsReset=1#top",
+    );
+    expect(credentialsResetLocation("/portal#files", web)).toBe("/portal?credentialsReset=1#files");
   });
 });

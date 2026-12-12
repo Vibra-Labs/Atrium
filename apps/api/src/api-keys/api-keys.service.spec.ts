@@ -23,7 +23,7 @@ function keyRow(overrides: Record<string, unknown> = {}) {
   };
 }
 
-const mail = { canSend: mock((_organizationId?: string): Promise<boolean> => Promise.resolve(true)) };
+const mail = { canSendAuthEmail: mock((_to: string, _userId?: string): Promise<boolean> => Promise.resolve(true)) };
 
 function buildPrisma(opts: { key?: unknown; member?: unknown; emailVerified?: boolean } = {}) {
   return {

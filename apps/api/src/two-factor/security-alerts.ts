@@ -9,6 +9,8 @@ export type SecurityAlert =
   | { kind: "recovery_code_used"; remaining: number }
   /** signedOut: whether every other device was signed out with the change. */
   | { kind: "password_changed"; signedOut: boolean }
+  /** A first password was set on an account that had none. */
+  | { kind: "password_set" }
   | { kind: "passkey_added" }
   | { kind: "passkey_removed" }
   /** An operator signed the user out without removing any factor. */
@@ -53,6 +55,13 @@ function compose(alert: SecurityAlert, when: string): { subject: string; paragra
         ],
       };
     }
+    case "password_set":
+      return {
+        subject: "A password was added to your account",
+        paragraphs: [
+          `A password was set for your account (${when}). It can now be used to sign in. If this wasn't you, reset your password now.`,
+        ],
+      };
     case "passkey_added":
       return {
         subject: "A passkey was added to your account",

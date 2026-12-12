@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { authSecretError, authSecretsError, isPlaceholderSecret } from "./auth-secret";
+import { betterAuth } from "better-auth";
+import { authSecretError, authSecretsError, currentAuthSecret, isPlaceholderSecret, parseAuthSecrets } from "./auth-secret";
 
 const SHIPPED_PLACEHOLDERS: string[] = [
   "change-me-in-production",
@@ -74,6 +75,48 @@ describe("authSecretsError (BETTER_AUTH_SECRETS, for key rotation)", () => {
   it("rejects entries Better Auth could not parse", () => {
     expect(authSecretsError(good)).toContain("<version>:<secret>");
     expect(authSecretsError(`x:${good}`)).toContain("<version>:<secret>");
-    expect(authSecretsError("1:")).toContain("<version>:<secret>");
+    expect(authSecretsError(`-1:${good}`)).toContain("non-negative integer");
+    expect(authSecretsError("1:")).toContain("empty secret");
+    expect(authSecretsError(`1:${good},1:${"y".repeat(32)}`)).toContain("more than once");
+  });
+
+  it("reads versions with parseInt, as Better Auth does", () => {
+    // "2abc" is version 2 to Better Auth, so it is not malformed; "02" and "2" are the same version.
+    expect(authSecretsError(`2abc:${good}`)).toBeNull();
+    expect(authSecretsError(`02:${good},2:${"y".repeat(32)}`)).toContain("more than once");
+  });
+});
+
+describe("parseAuthSecrets / currentAuthSecret", () => {
+  const a: string = "a".repeat(40);
+  const b: string = "b".repeat(40);
+
+  it("parses entries with trimmed secrets", () => {
+    expect(parseAuthSecrets(` 2: ${a} , 1:${b}`)).toEqual([
+      { version: 2, value: a },
+      { version: 1, value: b },
+    ]);
+    expect(parseAuthSecrets(undefined)).toBeNull();
+  });
+
+  it("is the first BETTER_AUTH_SECRETS entry when set, else BETTER_AUTH_SECRET", () => {
+    expect(currentAuthSecret({ BETTER_AUTH_SECRETS: `2:${a},1:${b}`, BETTER_AUTH_SECRET: b })).toBe(a);
+    expect(currentAuthSecret({ BETTER_AUTH_SECRET: b })).toBe(b);
+    expect(() => currentAuthSecret({})).toThrow();
+  });
+});
+
+describe("currentAuthSecret matches Better Auth", () => {
+  it("names the same secret as the auth instance's context", async () => {
+    const saved: string | undefined = process.env.BETTER_AUTH_SECRETS;
+    const env = { BETTER_AUTH_SECRETS: `3:${"k8Zq3vP1+Yx0bN7mR2sT9wL4hJ6fD5cA"}, 2:${"z".repeat(40)}`, BETTER_AUTH_SECRET: "q".repeat(40) };
+    process.env.BETTER_AUTH_SECRETS = env.BETTER_AUTH_SECRETS;
+    try {
+      const auth = betterAuth({ secret: env.BETTER_AUTH_SECRET, baseURL: "http://localhost:3001", logger: { disabled: true } });
+      expect((await auth.$context).secret).toBe(currentAuthSecret(env));
+    } finally {
+      if (saved === undefined) delete process.env.BETTER_AUTH_SECRETS;
+      else process.env.BETTER_AUTH_SECRETS = saved;
+    }
   });
 });

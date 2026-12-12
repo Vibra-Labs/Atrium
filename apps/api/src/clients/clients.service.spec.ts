@@ -1,5 +1,6 @@
-import { describe, expect, it, mock, beforeEach } from "bun:test";
+import { describe, expect, it, mock, beforeEach, spyOn } from "bun:test";
 import { ClientsService } from "./clients.service";
+import { SessionCache } from "../auth/session-cache";
 import {
   NotFoundException,
   ConflictException,
@@ -61,7 +62,7 @@ const mockAuthService = {
 };
 
 const mockMail = {
-  canSend: mock((_organizationId?: string): Promise<boolean> => Promise.resolve(false)),
+  canSendAuthEmail: mock((_to: string, _userId?: string): Promise<boolean> => Promise.resolve(false)),
 };
 
 // ---------------------------------------------------------------------------
@@ -87,14 +88,17 @@ function makeMember(overrides: Partial<{
 // ---------------------------------------------------------------------------
 describe("ClientsService", () => {
   let service: ClientsService;
+  let sessionCache: SessionCache;
 
   beforeEach(() => {
+    sessionCache = new SessionCache();
     service = new ClientsService(
       mockPrisma as unknown as PrismaService,
       mockAuthService as unknown as AuthService,
       mockContactSync as never,
       {} as never,
       mockMail as never,
+      sessionCache,
     );
     mockContactSync.detachMember.mockClear();
     mockContactSync.syncRoleChange.mockClear();
@@ -109,8 +113,8 @@ describe("ClientsService", () => {
     mockAuthService.generateResetLink.mockClear();
     mockPrisma.invitation.findFirst.mockReset();
     mockPrisma.invitation.findFirst.mockImplementation(() => Promise.resolve(null));
-    mockMail.canSend.mockReset();
-    mockMail.canSend.mockImplementation(() => Promise.resolve(false));
+    mockMail.canSendAuthEmail.mockReset();
+    mockMail.canSendAuthEmail.mockImplementation(() => Promise.resolve(false));
   });
 
   // -------------------------------------------------------------------------
@@ -226,6 +230,17 @@ describe("ClientsService", () => {
       expect(mockPrisma.member.delete).toHaveBeenCalledWith({
         where: { id: "member-1" },
       });
+    });
+
+    it("clears the removed user's cached sessions and bearer tokens", async () => {
+      const member = makeMember({ id: "member-1", userId: "user-target", role: "admin" });
+      mockPrisma.member.findFirst.mockReturnValue(Promise.resolve(member));
+      mockPrisma.project.findMany.mockReturnValue(Promise.resolve([]));
+      const deleteUser = spyOn(sessionCache, "deleteUser");
+
+      await service.removeMember("member-1", "org-1", "user-requester", "owner");
+
+      expect(deleteUser).toHaveBeenCalledWith("user-target");
     });
 
     it("handles org with no projects (empty projectIds array)", async () => {
@@ -344,6 +359,16 @@ describe("ClientsService", () => {
       expect(mockPrisma.mcpGrant.deleteMany).toHaveBeenCalledWith({
         where: { memberId: "member-1" },
       });
+    });
+
+    it("clears the user's cached sessions and bearer tokens on a role change", async () => {
+      const admin = makeMember({ id: "member-1", userId: "user-target", role: "admin" });
+      mockPrisma.member.findFirst.mockReturnValue(Promise.resolve(admin));
+      const deleteUser = spyOn(sessionCache, "deleteUser");
+
+      await service.changeRole("member-1", "member", "org-1", "user-requester");
+
+      expect(deleteUser).toHaveBeenCalledWith("user-target");
     });
 
     it("keeps API keys and MCP grants when the new role can still use them", async () => {
@@ -609,7 +634,7 @@ describe("ClientsService", () => {
       );
     });
 
-    it("returns the URL for the admin to share when the workspace can't send email", async () => {
+    it("returns the URL for the admin to share when the reset email may not be sent", async () => {
       givenMember(memberWithUser({ id: "member-1", userId: "user-target", role: "member" }));
       mockAuthService.generateResetLink.mockReturnValueOnce(
         Promise.resolve({
@@ -626,13 +651,13 @@ describe("ClientsService", () => {
         email: "user-target@test.com",
         url: "https://api.test/api/auth/reset-password/xyz",
       });
-      expect(mockMail.canSend).toHaveBeenCalledWith("org-1");
+      expect(mockMail.canSendAuthEmail).toHaveBeenCalledWith("user-target@test.com", "user-target");
       expect(mockAuthService.generateResetLink).toHaveBeenCalledWith("user-target@test.com", "org-1");
     });
 
     it("emails the link and never returns it when the workspace can send email", async () => {
       givenMember(memberWithUser({ id: "member-1", userId: "user-target", role: "member" }));
-      mockMail.canSend.mockImplementation(() => Promise.resolve(true));
+      mockMail.canSendAuthEmail.mockImplementation(() => Promise.resolve(true));
 
       const result = await service.generateResetLink("member-1", "org-1", "user-admin", "admin");
 
@@ -642,7 +667,7 @@ describe("ClientsService", () => {
 
     it("says so when the email could not be sent, still without the link", async () => {
       givenMember(memberWithUser({ id: "member-1", userId: "user-target", role: "member" }));
-      mockMail.canSend.mockImplementation(() => Promise.resolve(true));
+      mockMail.canSendAuthEmail.mockImplementation(() => Promise.resolve(true));
       mockAuthService.generateResetLink.mockReturnValueOnce(
         Promise.resolve({
           url: "https://api.test/api/auth/reset-password/xyz",

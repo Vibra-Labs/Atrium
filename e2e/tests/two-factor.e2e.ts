@@ -36,7 +36,7 @@ async function csrf(context: BrowserContext): Promise<string> {
 async function setWorkspaceEmail(page: Page, on: boolean): Promise<void> {
   const res = await page.request.patch(`${API}/api/settings`, {
     data: on
-      ? { emailProvider: "smtp", smtpHost: "127.0.0.1", smtpPort: 1, emailFrom: "e2e@test.local" }
+      ? { emailProvider: "smtp", smtpHost: "127.0.0.1", smtpPort: 2525, emailFrom: "e2e@test.local" }
       : { emailProvider: null, smtpHost: null, smtpPort: null, emailFrom: null },
     headers: { "x-csrf-token": await csrf(page.context()) },
   });

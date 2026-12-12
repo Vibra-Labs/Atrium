@@ -3,6 +3,7 @@ import { ConfigService } from "@nestjs/config";
 import { PrismaService } from "../prisma/prisma.service";
 import { SessionCache } from "../auth/session-cache";
 import { hashOAuthToken, MCP_ACTOR_ROLES, ORG_MEMBER_FIELDS } from "../common";
+import { currentAuthSecret } from "../common/helpers/auth-secret";
 import type { Actor } from "../common";
 import { readSignedConsentRequest } from "./consent-hooks";
 import type { SignedConsentRequest } from "./consent-hooks";
@@ -38,10 +39,13 @@ export class McpAuthService {
    * link cannot name one client while approving another.
    */
   async consentRequest(oauthQuery: string): Promise<SignedConsentRequest> {
-    const request: SignedConsentRequest | null = await readSignedConsentRequest(
-      oauthQuery,
-      this.config.getOrThrow<string>("BETTER_AUTH_SECRET"),
-    );
+    // Better Auth signs with its current secret (BETTER_AUTH_SECRETS when rotating). Reading
+    // auth.$context would need AuthService, which already depends on this module.
+    const secret: string = currentAuthSecret({
+      BETTER_AUTH_SECRETS: this.config.get<string>("BETTER_AUTH_SECRETS"),
+      BETTER_AUTH_SECRET: this.config.get<string>("BETTER_AUTH_SECRET"),
+    });
+    const request: SignedConsentRequest | null = await readSignedConsentRequest(oauthQuery, secret);
     if (!request) throw new NotFoundException(EXPIRED_CONSENT);
     return request;
   }

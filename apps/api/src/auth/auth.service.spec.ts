@@ -1,4 +1,4 @@
-import { describe, expect, it, mock, beforeEach, afterEach } from "bun:test";
+import { describe, expect, it, mock, beforeEach, afterEach, spyOn } from "bun:test";
 import "../common/testing/mock-email";
 import {
   BadRequestException,
@@ -6,6 +6,7 @@ import {
   InternalServerErrorException,
   NotFoundException,
   ServiceUnavailableException,
+  UnauthorizedException,
 } from "@nestjs/common";
 import { createHmac } from "node:crypto";
 import { APIError } from "better-auth/api";
@@ -71,7 +72,11 @@ const mockPrisma = {
 
 const mockMail = {
   send: mock((_args: unknown): Promise<unknown> => Promise.resolve()),
+  sendAuthEmail: mock((_to: string, _subject: string, _html: string, _userId?: string): Promise<unknown> =>
+    Promise.resolve({ sent: true, viaOrgConfig: false }),
+  ),
   canSend: mock((_organizationId?: string): Promise<boolean> => Promise.resolve(false)),
+  canSendAuthEmail: mock((_to: string, _userId?: string): Promise<boolean> => Promise.resolve(false)),
 };
 const mockBilling = {
   initializeFreePlan: mock((): Promise<unknown> => Promise.resolve()),
@@ -136,6 +141,7 @@ describe("AuthService", () => {
     mockBilling.hasFeature.mockReset();
     mockBilling.hasFeature.mockImplementation(() => Promise.resolve(true));
     mockMail.send.mockClear();
+    mockMail.sendAuthEmail.mockClear();
     mockConfig.get.mockClear();
     allowSignups = undefined;
     resendApiKey = undefined;
@@ -241,42 +247,6 @@ describe("AuthService", () => {
     });
   });
 
-  describe("getPrimaryOrgForUserId", () => {
-    it("returns the most recent membership organizationId", async () => {
-      mockPrisma.member.findFirst.mockReturnValueOnce(
-        Promise.resolve({ organizationId: "org-123" }),
-      );
-
-      const result = await service.getPrimaryOrgForUserId("user-1");
-
-      expect(result).toBe("org-123");
-      const call = mockPrisma.member.findFirst.mock.calls[0][0] as {
-        where: { userId: string };
-        orderBy: { createdAt: string };
-      };
-      expect(call.where).toEqual({ userId: "user-1" });
-      expect(call.orderBy).toEqual({ createdAt: "desc" });
-    });
-
-    it("returns undefined when the user has no memberships", async () => {
-      mockPrisma.member.findFirst.mockReturnValueOnce(Promise.resolve(null));
-
-      const result = await service.getPrimaryOrgForUserId("user-orphan");
-
-      expect(result).toBeUndefined();
-    });
-
-    it("returns undefined and swallows errors when the query fails", async () => {
-      mockPrisma.member.findFirst.mockReturnValueOnce(
-        Promise.reject(new Error("db down")),
-      );
-
-      const result = await service.getPrimaryOrgForUserId("user-1");
-
-      expect(result).toBeUndefined();
-    });
-  });
-
   describe("getPreferredActiveOrgForUserId", () => {
     it("prefers an owner/admin membership over a client one", async () => {
       mockPrisma.member.findFirst.mockReturnValueOnce(
@@ -316,41 +286,6 @@ describe("AuthService", () => {
       );
 
       expect(await service.getPreferredActiveOrgForUserId("u1")).toBeUndefined();
-    });
-  });
-
-  describe("getPrimaryOrgForEmail", () => {
-    it("resolves orgId via a single member query joined on user.email", async () => {
-      mockPrisma.member.findFirst.mockReturnValueOnce(
-        Promise.resolve({ organizationId: "org-456" }),
-      );
-
-      const result = await service.getPrimaryOrgForEmail("alice@example.com");
-
-      expect(result).toBe("org-456");
-      const call = mockPrisma.member.findFirst.mock.calls[0][0] as {
-        where: { user: { email: string } };
-      };
-      expect(call.where).toEqual({ user: { email: "alice@example.com" } });
-      expect(mockPrisma.user.findUnique).not.toHaveBeenCalled();
-    });
-
-    it("returns undefined when no membership matches the email", async () => {
-      mockPrisma.member.findFirst.mockReturnValueOnce(Promise.resolve(null));
-
-      const result = await service.getPrimaryOrgForEmail("ghost@example.com");
-
-      expect(result).toBeUndefined();
-    });
-
-    it("returns undefined and swallows errors when the query fails", async () => {
-      mockPrisma.member.findFirst.mockReturnValueOnce(
-        Promise.reject(new Error("db down")),
-      );
-
-      const result = await service.getPrimaryOrgForEmail("alice@example.com");
-
-      expect(result).toBeUndefined();
     });
   });
 
@@ -638,9 +573,12 @@ describe("AuthService", () => {
       syncRoleChange: mock((): Promise<void> => Promise.resolve()),
     };
 
+    let cache: SessionCache = new SessionCache();
+
     function hook(name: string): Hook {
       sync.detachMember.mockClear();
       sync.syncRoleChange.mockClear();
+      cache = new SessionCache();
       const svc = new AuthService(
         mockConfig as unknown as ConfigService,
         mockPrisma as unknown as PrismaService,
@@ -649,6 +587,7 @@ describe("AuthService", () => {
         sync as never,
         {} as never,
         {} as never,
+        cache,
       );
       const plugins = (svc.auth as unknown as { options: { plugins: OrgPlugin[] } }).options.plugins;
       const fn = plugins.find((p) => p.id === "organization")?.options?.organizationHooks?.[name];
@@ -672,6 +611,18 @@ describe("AuthService", () => {
       const fn = hook("afterRemoveMember");
       sync.detachMember.mockImplementationOnce(() => Promise.reject(new Error("db down")));
       await fn({ member: client });
+    });
+
+    it("both hooks clear the user's cached sessions and bearer tokens, staff or client", async () => {
+      const removed = hook("afterRemoveMember");
+      const removeSpy = spyOn(cache, "deleteUser");
+      await removed({ member: { ...client, role: "admin" } });
+      expect(removeSpy).toHaveBeenCalledWith("u-1");
+
+      const updated = hook("afterUpdateMemberRole");
+      const updateSpy = spyOn(cache, "deleteUser");
+      await updated({ member: client, previousRole: "admin" });
+      expect(updateSpy).toHaveBeenCalledWith("u-1");
     });
 
     it("afterUpdateMemberRole syncs the contact for the role change", async () => {
@@ -777,20 +728,20 @@ describe("AuthService", () => {
 
     describe("startInviteSignIn", () => {
       beforeEach(() => {
-        mockMail.canSend.mockReset();
-        mockMail.canSend.mockImplementation(() => Promise.resolve(true));
+        mockMail.canSendAuthEmail.mockReset();
+        mockMail.canSendAuthEmail.mockImplementation(() => Promise.resolve(true));
       });
 
       it("refuses rather than claim to email a link when nothing can send it", async () => {
         mockPrisma.invitation.findUnique.mockImplementation(() => Promise.resolve(portalInvite));
-        mockMail.canSend.mockImplementation(() => Promise.resolve(false));
+        mockMail.canSendAuthEmail.mockImplementation(() => Promise.resolve(false));
         const signIn = stubSignInMagicLink();
 
         const err: unknown = await service.startInviteSignIn("inv-1").catch((e: unknown) => e);
 
         expect(err).toBeInstanceOf(ServiceUnavailableException);
         expect((err as Error).message).toMatch(/use a password instead/i);
-        expect(mockMail.canSend).toHaveBeenCalledWith("org-1");
+        expect(mockMail.canSendAuthEmail).toHaveBeenCalledWith("jane@acme.com");
         expect(signIn).not.toHaveBeenCalled();
       });
 
@@ -803,11 +754,12 @@ describe("AuthService", () => {
 
         expect(result).toEqual({ emailed: true });
         expect(JSON.stringify(result)).not.toContain("token");
-        expect(mockMail.send).toHaveBeenCalledTimes(1);
-        const [to, , html, organizationId] = mockMail.send.mock.calls[0] as unknown[];
+        expect(mockMail.sendAuthEmail).toHaveBeenCalledTimes(1);
+        // Through sendAuthEmail, which never uses a workspace's settings unless the invitee is tied only to it.
+        const [to, , html] = mockMail.sendAuthEmail.mock.calls[0] as unknown[];
         expect(to).toBe("jane@acme.com");
         expect(String(html)).toContain("http://localhost:3000/magic-link?token=tok-1");
-        expect(organizationId).toBe("org-1");
+        expect(mockMail.send).not.toHaveBeenCalled();
         const body = (signIn.mock.calls[0][0] as SignInCall).body;
         expect(body.email).toBe("jane@acme.com");
         expect(body.name).toBe("Jane Doe");
@@ -832,7 +784,7 @@ describe("AuthService", () => {
         const result = await service.startInviteSignIn("inv-1");
 
         expect(result).toEqual({ emailed: true });
-        expect(mockMail.send).toHaveBeenCalledTimes(1);
+        expect(mockMail.sendAuthEmail).toHaveBeenCalledTimes(1);
         expect((signIn.mock.calls[0][0] as SignInCall).body.name).toBeUndefined();
       });
 
@@ -861,7 +813,7 @@ describe("AuthService", () => {
       it("never emails an address with no account, so the login page cannot create one", async () => {
         await service.deliverMagicLink("stranger@example.com", "http://localhost:3001/api/auth/magic-link/verify?token=t");
 
-        expect(mockMail.send).not.toHaveBeenCalled();
+        expect(mockMail.sendAuthEmail).not.toHaveBeenCalled();
       });
 
       it("emails a link to the web app's confirm page rather than the API's verify endpoint", async () => {
@@ -872,8 +824,8 @@ describe("AuthService", () => {
           "http://localhost:3001/api/auth/magic-link/verify?token=t&callbackURL=%2Fportal",
         );
 
-        expect(mockMail.send).toHaveBeenCalledTimes(1);
-        const html = String((mockMail.send.mock.calls[0] as unknown[])[2]);
+        expect(mockMail.sendAuthEmail).toHaveBeenCalledTimes(1);
+        const html = String((mockMail.sendAuthEmail.mock.calls[0] as unknown[])[2]);
         expect(html).toContain("http://localhost:3000/magic-link?token=t&callbackURL=%2Fportal");
         expect(html).not.toContain("/api/auth/magic-link/verify");
       });
@@ -885,8 +837,8 @@ describe("AuthService", () => {
         for (let i = 0; i < 4; i++) await service.deliverMagicLink("Jane@acme.com", verify);
         await service.deliverMagicLink("other@acme.com", verify);
 
-        expect(mockMail.send).toHaveBeenCalledTimes(4);
-        expect((mockMail.send.mock.calls[3] as unknown[])[0]).toBe("other@acme.com");
+        expect(mockMail.sendAuthEmail).toHaveBeenCalledTimes(4);
+        expect((mockMail.sendAuthEmail.mock.calls[3] as unknown[])[0]).toBe("other@acme.com");
       });
 
       describe("on a workspace's custom domain", () => {
@@ -903,14 +855,14 @@ describe("AuthService", () => {
 
           await service.deliverMagicLink("jane@acme.com", verifyFrom("https://portal.acme.com"));
 
-          const html = String((mockMail.send.mock.calls[0] as unknown[])[2]);
+          const html = String((mockMail.sendAuthEmail.mock.calls[0] as unknown[])[2]);
           expect(html).toContain("https://portal.acme.com/magic-link?token=t");
         });
 
         it("uses the main site for someone outside that workspace", async () => {
           await service.deliverMagicLink("jane@acme.com", verifyFrom("https://portal.acme.com"));
 
-          const html = String((mockMail.send.mock.calls[0] as unknown[])[2]);
+          const html = String((mockMail.sendAuthEmail.mock.calls[0] as unknown[])[2]);
           expect(html).toContain("http://localhost:3000/magic-link?token=t");
         });
 
@@ -920,7 +872,7 @@ describe("AuthService", () => {
 
           await service.deliverMagicLink("jane@acme.com", verifyFrom("https://portal.acme.com"));
 
-          const html = String((mockMail.send.mock.calls[0] as unknown[])[2]);
+          const html = String((mockMail.sendAuthEmail.mock.calls[0] as unknown[])[2]);
           expect(html).toContain("http://localhost:3000/magic-link?token=t");
         });
       });
@@ -973,7 +925,23 @@ describe("AuthService", () => {
   });
 
   describe("setPassword", () => {
-    it("sets a first password through Better Auth with the caller's session", async () => {
+    type GetSession = (args: { headers: Headers }) => Promise<unknown>;
+
+    function givenSession(createdAt: Date | null): void {
+      const getSession: GetSession = async (): Promise<unknown> =>
+        createdAt ? { user: { id: "u-1" }, session: { createdAt } } : null;
+      (service.auth as unknown as { api: { getSession: GetSession } }).api.getSession = getSession;
+    }
+
+    function spyAlert(): ReturnType<typeof mock> {
+      const sendAlert = mock((_userId: string, _alert: unknown): Promise<void> => Promise.resolve());
+      (service as unknown as { sendAlert: typeof sendAlert }).sendAlert = sendAlert;
+      return sendAlert;
+    }
+
+    it("sets a first password through Better Auth with the caller's session, and alerts the user", async () => {
+      givenSession(new Date(Date.now() - 60_000));
+      const sendAlert = spyAlert();
       const setPassword = mock((_args: unknown): Promise<unknown> => Promise.resolve({ status: true }));
       (service.auth as unknown as { api: { setPassword: typeof setPassword } }).api.setPassword = setPassword;
 
@@ -982,13 +950,36 @@ describe("AuthService", () => {
       const call = (setPassword.mock.calls[0] as unknown as [{ body: unknown; headers: Headers }])[0];
       expect(call.body).toEqual({ newPassword: "correct horse" });
       expect(call.headers.get("cookie")).toBe("session=abc");
+      expect(sendAlert).toHaveBeenCalledWith("u-1", { kind: "password_set" });
     });
 
-    it("turns Better Auth's refusal into a 400", async () => {
+    it("refuses a session signed in more than 10 minutes ago, before touching the password", async () => {
+      givenSession(new Date(Date.now() - 11 * 60_000));
+      const sendAlert = spyAlert();
+      const setPassword = mock((_args: unknown): Promise<unknown> => Promise.resolve({ status: true }));
+      (service.auth as unknown as { api: { setPassword: typeof setPassword } }).api.setPassword = setPassword;
+
+      const err: unknown = await service.setPassword({ cookie: "session=abc" }, "correct horse").catch((e: unknown) => e);
+
+      expect(err).toBeInstanceOf(ForbiddenException);
+      expect((err as ForbiddenException).message).toMatch(/sign in again/i);
+      expect(setPassword).not.toHaveBeenCalled();
+      expect(sendAlert).not.toHaveBeenCalled();
+    });
+
+    it("refuses without a session", async () => {
+      givenSession(null);
+      await expect(service.setPassword({}, "correct horse")).rejects.toBeInstanceOf(UnauthorizedException);
+    });
+
+    it("turns Better Auth's refusal into a 400, without an alert", async () => {
+      givenSession(new Date());
+      const sendAlert = spyAlert();
       (service.auth as unknown as { api: { setPassword: () => Promise<never> } }).api.setPassword = () =>
         Promise.reject(new APIError("BAD_REQUEST", { message: "Password already set" }));
 
       await expect(service.setPassword({}, "correct horse")).rejects.toThrow(BadRequestException);
+      expect(sendAlert).not.toHaveBeenCalled();
     });
   });
 });
@@ -1110,31 +1101,31 @@ describe("AuthService invite acceptance needs a proven inbox when email works", 
   const user = { id: "u-1", email: "jane@acme.com", emailVerified: false };
 
   beforeEach(() => {
-    mockMail.canSend.mockReset();
+    mockMail.canSendAuthEmail.mockReset();
     mockBilling.assertPlanLimit.mockReset();
     mockBilling.assertPlanLimit.mockImplementation(() => Promise.resolve());
   });
 
   it("lets a verified user join without asking whether email works", async () => {
     await acceptHook()({ invitation, user: { ...user, emailVerified: true } });
-    expect(mockMail.canSend).not.toHaveBeenCalled();
+    expect(mockMail.canSendAuthEmail).not.toHaveBeenCalled();
     expect(mockBilling.assertPlanLimit).toHaveBeenCalled();
   });
 
-  it("refuses an unverified user when the inviting workspace can send email", async () => {
-    mockMail.canSend.mockImplementation(() => Promise.resolve(true));
+  it("refuses an unverified user when a confirmation email can be delivered to them", async () => {
+    mockMail.canSendAuthEmail.mockImplementation(() => Promise.resolve(true));
     const err: unknown = await acceptHook()({ invitation, user }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(APIError);
     expect((err as APIError).status).toBe("FORBIDDEN");
     expect((err as APIError).body?.code).toBe("EMAIL_NOT_VERIFIED");
     expect((err as APIError).message).toMatch(/confirm/i);
-    expect(mockMail.canSend).toHaveBeenCalledWith("org-1");
+    expect(mockMail.canSendAuthEmail).toHaveBeenCalledWith("jane@acme.com", "u-1");
   });
 
   it("lets an unverified user join when there is no way to email them (unchanged behaviour)", async () => {
-    mockMail.canSend.mockImplementation(() => Promise.resolve(false));
+    mockMail.canSendAuthEmail.mockImplementation(() => Promise.resolve(false));
     await acceptHook()({ invitation, user });
-    expect(mockMail.canSend).toHaveBeenCalledWith("org-1");
+    expect(mockMail.canSendAuthEmail).toHaveBeenCalledWith("jane@acme.com", "u-1");
     expect(mockBilling.assertPlanLimit).toHaveBeenCalled();
   });
 });
@@ -1145,70 +1136,35 @@ describe("AuthService verification email routing", () => {
   const verifyUrl = (callbackURL: string): string =>
     `http://localhost:3001/api/auth/verify-email?token=jwt&callbackURL=${encodeURIComponent(callbackURL)}`;
   const user = { id: "u-new", email: "Jane@Acme.com" };
-  const openInvite = {
-    id: "inv-1",
-    email: "jane@acme.com",
-    role: "admin",
-    status: "pending",
-    expiresAt: new Date(Date.now() + 86_400_000),
-    organizationId: "org-invite",
-    organization: { name: "Acme" },
-  };
+
+  function sendVerification(): SendVerification {
+    return (makeService().auth as unknown as {
+      options: { emailVerification: { sendVerificationEmail: SendVerification } };
+    }).options.emailVerification.sendVerificationEmail;
+  }
 
   beforeEach(() => {
     mockMail.send.mockReset();
-    mockMail.send.mockImplementation(() => Promise.resolve({ sent: true, viaOrgConfig: true }));
-    mockPrisma.invitation.findUnique.mockReset();
-    mockPrisma.invitation.findUnique.mockImplementation(() => Promise.resolve(null));
-    mockPrisma.member.findFirst.mockReset();
-    mockPrisma.member.findFirst.mockImplementation(() => Promise.resolve(null));
+    mockMail.sendAuthEmail.mockReset();
+    mockMail.sendAuthEmail.mockImplementation(() => Promise.resolve({ sent: true, viaOrgConfig: false }));
   });
 
-  it("sends through the inviting workspace when the link returns to its invitation", async () => {
-    mockPrisma.invitation.findUnique.mockImplementation(() => Promise.resolve(openInvite));
-    // A brand-new invitee belongs to no workspace yet, so this is the only config that could send it.
-    expect(await makeService().verificationEmailOrg(user, verifyUrl("http://localhost:3000/accept-invite?id=inv-1"))).toBe(
-      "org-invite",
-    );
-    expect(mockPrisma.invitation.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "inv-1" } }));
-  });
+  it("goes only through sendAuthEmail, even when the link returns to a workspace's invitation", async () => {
+    // A workspace admin must not be able to route the link through their own SMTP server by
+    // pointing callbackURL at their invitation: sendAuthEmail decides who may carry it.
+    await sendVerification()({ user, url: verifyUrl("http://localhost:3000/accept-invite?id=inv-1"), token: "jwt" });
 
-  it("ignores an invitation addressed to someone else", async () => {
-    mockPrisma.invitation.findUnique.mockImplementation(() => Promise.resolve({ ...openInvite, email: "other@acme.com" }));
-    mockPrisma.member.findFirst.mockImplementation(() => Promise.resolve({ organizationId: "org-primary" }));
-    expect(await makeService().verificationEmailOrg(user, verifyUrl("http://localhost:3000/accept-invite?id=inv-1"))).toBe(
-      "org-primary",
-    );
-  });
-
-  it("ignores an invitation that is no longer open", async () => {
-    mockPrisma.invitation.findUnique.mockImplementation(() => Promise.resolve({ ...openInvite, status: "accepted" }));
-    expect(
-      await makeService().verificationEmailOrg(user, verifyUrl("http://localhost:3000/accept-invite?id=inv-1")),
-    ).toBeUndefined();
-  });
-
-  it("only trusts an accept-invite link on the web address", async () => {
-    mockPrisma.invitation.findUnique.mockImplementation(() => Promise.resolve(openInvite));
-    const service = makeService();
-    await service.verificationEmailOrg(user, verifyUrl("https://evil.example/accept-invite?id=inv-1"));
-    await service.verificationEmailOrg(user, verifyUrl("http://localhost:3000/dashboard?id=inv-1"));
-    await service.verificationEmailOrg(user, verifyUrl("/"));
-    await service.verificationEmailOrg(user, "not a url");
-    expect(mockPrisma.invitation.findUnique).not.toHaveBeenCalled();
-  });
-
-  it("keeps using the user's own workspace for any other verification link", async () => {
-    mockPrisma.member.findFirst.mockImplementation(() => Promise.resolve({ organizationId: "org-primary" }));
-    expect(await makeService().verificationEmailOrg(user, verifyUrl("http://localhost:3000/dashboard"))).toBe("org-primary");
+    expect(mockMail.sendAuthEmail).toHaveBeenCalledTimes(1);
+    const [to, subject, , userId] = mockMail.sendAuthEmail.mock.calls[0] as unknown[];
+    expect(to).toBe("Jane@Acme.com");
+    expect(subject).toBe("Verify your email address");
+    expect(userId).toBe("u-new");
+    expect(mockMail.send).not.toHaveBeenCalled();
   });
 
   it("logs rather than fails the sign-up when the email can't be sent", async () => {
-    mockMail.send.mockImplementation(() => Promise.reject(new Error("smtp down")));
-    const send: SendVerification = (makeService().auth as unknown as {
-      options: { emailVerification: { sendVerificationEmail: SendVerification } };
-    }).options.emailVerification.sendVerificationEmail;
-    await send({ user, url: verifyUrl("http://localhost:3000/dashboard"), token: "jwt" });
+    mockMail.sendAuthEmail.mockImplementation(() => Promise.reject(new Error("smtp down")));
+    await sendVerification()({ user, url: verifyUrl("http://localhost:3000/dashboard"), token: "jwt" });
   });
 });
 
@@ -1374,7 +1330,6 @@ describe("AuthService magic-link sign-in into an unproven account", () => {
 
 describe("AuthService verify-email link into an unproven account", () => {
   const SECRET: string = "x".repeat(32);
-  const INVITE_CALLBACK: string = "http://localhost:3000/accept-invite?id=inv-1";
 
   function verifyToken(payload: object, secret: string = SECRET): string {
     const encode = (part: object): string => Buffer.from(JSON.stringify(part)).toString("base64url");
@@ -1393,71 +1348,50 @@ describe("AuthService verify-email link into an unproven account", () => {
   it("fails the link when its lookup fails, rather than skipping the clean-up", async () => {
     mockPrisma.user.findFirst.mockImplementation(() => Promise.reject(new Error("db down")));
     const token: string = verifyToken({ email: "jane@acme.com", userId: "u-1" });
-    await expect(makeService().unprovenVerifyEmailUser(token, null, SECRET, INVITE_CALLBACK)).rejects.toThrow("db down");
+    await expect(makeService().unprovenVerifyEmailUser(token, null, SECRET)).rejects.toThrow("db down");
   });
 
-  it("names the account when an invite's link is opened without that account's session", async () => {
+  it("names the account whenever the link is opened without that account's session", async () => {
     const token: string = verifyToken({ email: "jane@acme.com", userId: "u-1" });
-    expect(await makeService().unprovenVerifyEmailUser(token, null, SECRET, INVITE_CALLBACK)).toBe("u-1");
-    expect(await makeService().unprovenVerifyEmailUser(token, "someone-else", SECRET, INVITE_CALLBACK)).toBe("u-1");
+    expect(await makeService().unprovenVerifyEmailUser(token, null, SECRET)).toBe("u-1");
+    expect(await makeService().unprovenVerifyEmailUser(token, "someone-else", SECRET)).toBe("u-1");
   });
 
-  it("names the account when the address has an open invitation, whatever the callback", async () => {
-    mockPrisma.invitation.findFirst.mockImplementation(() => Promise.resolve({ id: "inv-1" }));
-    const token: string = verifyToken({ email: "Jane@Acme.com", userId: "u-1" });
-
-    expect(await makeService().unprovenVerifyEmailUser(token, null, SECRET, "http://localhost:3000/dashboard")).toBe("u-1");
-
-    const [args] = mockPrisma.invitation.findFirst.mock.calls[0] as unknown as [
-      { where: { email: unknown; status: string; expiresAt: { gt: Date } } },
-    ];
-    expect(args.where.email).toEqual({ equals: "Jane@Acme.com", mode: "insensitive" });
-    expect(args.where.status).toBe("pending");
-    expect(args.where.expiresAt.gt).toBeInstanceOf(Date);
-  });
-
-  it("leaves a plain owner signup alone when confirmed on another device, so they keep their password", async () => {
+  it("names a plain owner signup confirmed on another device too, invite or not", async () => {
+    // Owner's call: security over convenience. Their pre-confirmation sign-in methods go; the landing page explains.
     const token: string = verifyToken({ email: "owner@acme.com", userId: "u-1" });
-    expect(await makeService().unprovenVerifyEmailUser(token, null, SECRET, "http://localhost:3000/dashboard")).toBeNull();
-    expect(await makeService().unprovenVerifyEmailUser(token, null, SECRET, undefined)).toBeNull();
-  });
-
-  it("does not trust an accept-invite callback on another site", async () => {
-    const token: string = verifyToken({ email: "owner@acme.com", userId: "u-1" });
-    expect(
-      await makeService().unprovenVerifyEmailUser(token, null, SECRET, "https://evil.example/accept-invite?id=inv-1"),
-    ).toBeNull();
+    expect(await makeService().unprovenVerifyEmailUser(token, null, SECRET)).toBe("u-1");
+    expect(mockPrisma.invitation.findFirst).not.toHaveBeenCalled();
   });
 
   it("leaves the account alone when opened in the browser that signed up", async () => {
     const token: string = verifyToken({ email: "jane@acme.com", userId: "u-1" });
-    expect(await makeService().unprovenVerifyEmailUser(token, "u-1", SECRET, INVITE_CALLBACK)).toBeNull();
+    expect(await makeService().unprovenVerifyEmailUser(token, "u-1", SECRET)).toBeNull();
   });
 
   it("reads the token with the secret Better Auth signs with, not the one the service started with", async () => {
     // With BETTER_AUTH_SECRETS set, Better Auth signs with its first entry; ctx.context.secret carries it.
     const rotated: string = "r".repeat(32);
     const token: string = verifyToken({ email: "jane@acme.com", userId: "u-1" }, rotated);
-    expect(await makeService().unprovenVerifyEmailUser(token, null, rotated, INVITE_CALLBACK)).toBe("u-1");
-    expect(await makeService().unprovenVerifyEmailUser(token, null, SECRET, INVITE_CALLBACK)).toBeNull();
+    expect(await makeService().unprovenVerifyEmailUser(token, null, rotated)).toBe("u-1");
+    expect(await makeService().unprovenVerifyEmailUser(token, null, SECRET)).toBeNull();
   });
 
   it("ignores verified accounts, forged or mismatched tokens", async () => {
     const service = makeService();
     const forged: string = verifyToken({ email: "jane@acme.com" }, "y".repeat(32));
-    expect(await service.unprovenVerifyEmailUser(forged, null, SECRET, INVITE_CALLBACK)).toBeNull();
+    expect(await service.unprovenVerifyEmailUser(forged, null, SECRET)).toBeNull();
     const mismatched: string = verifyToken({ email: "jane@acme.com", userId: "u-2" });
-    expect(await service.unprovenVerifyEmailUser(mismatched, null, SECRET, INVITE_CALLBACK)).toBeNull();
-    expect(await service.unprovenVerifyEmailUser("junk", null, SECRET, INVITE_CALLBACK)).toBeNull();
+    expect(await service.unprovenVerifyEmailUser(mismatched, null, SECRET)).toBeNull();
+    expect(await service.unprovenVerifyEmailUser("junk", null, SECRET)).toBeNull();
     mockPrisma.user.findFirst.mockImplementation(() => Promise.resolve({ id: "u-1", emailVerified: true }));
-    expect(await service.unprovenVerifyEmailUser(verifyToken({ email: "jane@acme.com" }), null, SECRET, INVITE_CALLBACK)).toBeNull();
+    expect(await service.unprovenVerifyEmailUser(verifyToken({ email: "jane@acme.com" }), null, SECRET)).toBeNull();
   });
-
 });
 
 describe("AuthService refuses new sign-in methods before the email is confirmed", () => {
   beforeEach(() => {
-    mockMail.canSend.mockReset();
+    mockMail.canSendAuthEmail.mockReset();
     mockPrisma.user.findUnique.mockReset();
     mockPrisma.member.findMany.mockReset();
     mockPrisma.member.findMany.mockImplementation(() => Promise.resolve([{ organizationId: "org-1" }]));
@@ -1469,8 +1403,8 @@ describe("AuthService refuses new sign-in methods before the email is confirmed"
   });
 
   it("refuses an unconfirmed user when a confirmation email could be sent", async () => {
-    mockPrisma.user.findUnique.mockImplementation((() => Promise.resolve({ emailVerified: false })) as never);
-    mockMail.canSend.mockImplementation((organizationId?: string) => Promise.resolve(organizationId === "org-1"));
+    mockPrisma.user.findUnique.mockImplementation((() => Promise.resolve({ email: "jane@acme.com", emailVerified: false })) as never);
+    mockMail.canSendAuthEmail.mockImplementation(() => Promise.resolve(true));
 
     const err: unknown = await makeService().assertEmailProvenForSignInMethod("u-1").catch((e: unknown) => e);
 
@@ -1478,19 +1412,19 @@ describe("AuthService refuses new sign-in methods before the email is confirmed"
     expect((err as APIError).status).toBe("FORBIDDEN");
     expect((err as APIError).body?.code).toBe("EMAIL_NOT_VERIFIED");
     expect((err as APIError).message).toMatch(/confirm your email address first/i);
-    expect(mockMail.canSend).toHaveBeenCalledWith("org-1");
+    expect(mockMail.canSendAuthEmail).toHaveBeenCalledWith("jane@acme.com", "u-1");
   });
 
   it("allows it when nothing could send the confirmation email", async () => {
-    mockPrisma.user.findUnique.mockImplementation((() => Promise.resolve({ emailVerified: false })) as never);
-    mockMail.canSend.mockImplementation(() => Promise.resolve(false));
+    mockPrisma.user.findUnique.mockImplementation((() => Promise.resolve({ email: "jane@acme.com", emailVerified: false })) as never);
+    mockMail.canSendAuthEmail.mockImplementation(() => Promise.resolve(false));
     await makeService().assertEmailProvenForSignInMethod("u-1");
   });
 
   it("allows a confirmed user", async () => {
     mockPrisma.user.findUnique.mockImplementation((() => Promise.resolve({ emailVerified: true })) as never);
     await makeService().assertEmailProvenForSignInMethod("u-1");
-    expect(mockMail.canSend).not.toHaveBeenCalled();
+    expect(mockMail.canSendAuthEmail).not.toHaveBeenCalled();
   });
 });
 
@@ -1505,8 +1439,8 @@ describe("AuthService admin-issued password resets", () => {
     mockPrisma.member.findFirst.mockImplementation(() => Promise.resolve(null));
     mockPrisma.invitation.findFirst.mockReset();
     mockPrisma.invitation.findFirst.mockImplementation(() => Promise.resolve(null));
-    mockMail.send.mockReset();
-    mockMail.send.mockImplementation(() => Promise.resolve({ sent: false, viaOrgConfig: false }));
+    mockMail.sendAuthEmail.mockReset();
+    mockMail.sendAuthEmail.mockImplementation(() => Promise.resolve({ sent: false, viaOrgConfig: false }));
   });
 
   it("marks a token an admin asked for with the issuing workspace", async () => {
@@ -1541,7 +1475,7 @@ describe("AuthService admin-issued password resets", () => {
         );
 
     await expect(service.generateResetLink("jane@acme.com", "org-1")).rejects.toBeInstanceOf(InternalServerErrorException);
-    expect(mockMail.send).not.toHaveBeenCalled();
+    expect(mockMail.sendAuthEmail).not.toHaveBeenCalled();
   });
 
   it("does not mark a reset the person asked for themselves", async () => {
@@ -1550,6 +1484,10 @@ describe("AuthService admin-issued password resets", () => {
     }).options.emailAndPassword.sendResetPassword;
     await send({ user: { id: "u-1", email: "jane@acme.com" }, url: "http://x/reset-password/tok-1", token: "tok-1" });
     expect(mockPrisma.verification.create).not.toHaveBeenCalled();
+    // A reset link is a credential: only through sendAuthEmail, never a workspace's settings directly.
+    const [to, subject, , userId] = mockMail.sendAuthEmail.mock.calls[0] as unknown[];
+    expect([to, subject, userId]).toEqual(["jane@acme.com", "Reset your password", "u-1"]);
+    expect(mockMail.send).not.toHaveBeenCalled();
   });
 
   it("refuses an admin token once the person is in another workspace", async () => {

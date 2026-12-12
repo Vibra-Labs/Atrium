@@ -166,23 +166,23 @@ export type Resolver = (hostname: string) => Promise<{ address: string; family: 
 const systemResolver: Resolver = (hostname: string) => lookup(hostname, { all: true });
 
 /**
- * Resolves `host` once and returns the address to connect to. Throws
+ * Resolves `host` once and returns every address to try, IPv4 first. Throws
  * `SsrfError` if it (or, for a name, any address it resolves to) is private,
- * unless `allowPrivate`. Connect to the returned address rather than the name:
+ * unless `allowPrivate`. Connect to a returned address rather than the name:
  * resolving again lets a DNS server that answers differently the second time
  * (rebinding) point the request at an internal address.
  */
-export async function resolveAddress(
+export async function resolveAddresses(
   host: string,
   resolve: Resolver = systemResolver,
   allowPrivate: boolean = false,
-): Promise<string> {
+): Promise<string[]> {
   const hostname: string = unbracket(host);
   if (isIP(hostname) || hostname.includes(":")) {
     if (!allowPrivate && isPrivateAddress(hostname)) {
       throw new SsrfError(`Refusing to fetch private address: ${hostname}`);
     }
-    return hostname;
+    return [hostname];
   }
   const results = await resolve(hostname);
   if (!results.length) {
@@ -195,7 +195,10 @@ export async function resolveAddress(
       }
     }
   }
-  return results[0].address;
+  // IPv4 first: many containers have no IPv6 route, and the lookup lists IPv6 first.
+  const v4: string[] = results.filter((r) => isIP(r.address) === 4).map((r) => r.address);
+  const rest: string[] = results.filter((r) => isIP(r.address) !== 4).map((r) => r.address);
+  return [...new Set([...v4, ...rest])];
 }
 
 /**
@@ -204,7 +207,7 @@ export async function resolveAddress(
  * does not stop rebinding; to fetch, use `pinnedFetch`.
  */
 export async function assertHostnameIsPublic(host: string): Promise<void> {
-  await resolveAddress(host);
+  await resolveAddresses(host);
 }
 
 export interface PinnedRequestInit {
@@ -212,6 +215,8 @@ export interface PinnedRequestInit {
   headers?: Record<string, string>;
   body?: string;
   signal?: AbortSignal;
+  /** Fails the request when the socket sits idle this long (a backstop for `signal`). */
+  idleTimeoutMs?: number;
 }
 
 export type PinnedRequestFn = (url: URL, address: string, init: PinnedRequestInit) => Promise<Response>;
@@ -219,10 +224,19 @@ export type PinnedRequestFn = (url: URL, address: string, init: PinnedRequestIni
 /** Statuses whose responses never have a body (a Response refuses one). */
 const NULL_BODY_STATUSES: ReadonlySet<number> = new Set([101, 204, 205, 304]);
 
+function abortReason(signal: AbortSignal): Error {
+  const reason: unknown = signal.reason;
+  return reason instanceof Error ? reason : new Error("The request was aborted");
+}
+
 /**
  * One HTTP(S) request for `url`, connected to `address` instead of resolving
  * the host again. The Host header and the TLS server name (SNI and
  * certificate check) still use the URL's host. Redirects are not followed.
+ *
+ * The signal is handled here rather than passed to node:http: Bun ignores it
+ * until response headers arrive, so a server that accepts and never answers
+ * would hang past any timeout. An abort also ends a body that is still streaming.
  */
 export const requestPinned: PinnedRequestFn = (url: URL, address: string, init: PinnedRequestInit) => {
   const hostname: string = unbracket(url.hostname);
@@ -233,28 +247,74 @@ export const requestPinned: PinnedRequestFn = (url: URL, address: string, init: 
     path: `${url.pathname}${url.search}`,
     method: init.method ?? "GET",
     headers: { ...init.headers, Host: url.host },
-    signal: init.signal,
     // A name is needed for SNI and the certificate check; an IP literal has none.
     ...(secure && !isIP(hostname) ? { servername: hostname } : {}),
   };
+  const signal: AbortSignal | undefined = init.signal;
   return new Promise<Response>((resolve, reject) => {
-    const onResponse = (res: http.IncomingMessage): void => {
+    if (signal?.aborted) {
+      reject(abortReason(signal));
+      return;
+    }
+    let res: http.IncomingMessage | undefined;
+    // Rejects before destroying: in Bun destroy() emits "close" synchronously, and
+    // the close handler would otherwise settle the promise with a vaguer error first.
+    const fail = (err: Error): void => {
+      reject(err);
+      req.destroy(err);
+      res?.destroy(err);
+    };
+    const onAbort = (): void => fail(abortReason(signal as AbortSignal));
+    const done = (): void => signal?.removeEventListener("abort", onAbort);
+    const onResponse = (incoming: http.IncomingMessage): void => {
+      res = incoming;
+      incoming.once("close", done);
+      incoming.on("error", () => undefined); // surfaced to the reader through the body stream
       const headers = new Headers();
-      for (const [name, value] of Object.entries(res.headers)) {
+      for (const [name, value] of Object.entries(incoming.headers)) {
         if (Array.isArray(value)) value.forEach((v: string) => headers.append(name, v));
         else if (value !== undefined) headers.set(name, value);
       }
-      const status: number = res.statusCode ?? 502;
+      const status: number = incoming.statusCode ?? 502;
       const empty: boolean = NULL_BODY_STATUSES.has(status) || options.method === "HEAD";
-      if (empty) res.resume();
-      const body = empty ? null : (Readable.toWeb(res) as unknown as ReadableStream<Uint8Array>);
+      if (empty) incoming.resume();
+      const body = empty ? null : (Readable.toWeb(incoming) as unknown as ReadableStream<Uint8Array>);
       resolve(new Response(body, { status, headers }));
     };
     const req: http.ClientRequest = secure ? https.request(options, onResponse) : http.request(options, onResponse);
-    req.on("error", reject);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    req.on("error", (err: Error) => {
+      done();
+      reject(err);
+    });
+    req.on("close", () => {
+      if (res) return;
+      done();
+      // Deferred so a more specific error wins: on its idle timeout Bun emits
+      // "close" before "timeout". A promise settles once, so a later reject is a no-op.
+      setImmediate(() => reject(new Error("Connection closed before a response")));
+    });
+    if (init.idleTimeoutMs) {
+      req.setTimeout(init.idleTimeoutMs, () => fail(new Error(`No activity for ${init.idleTimeoutMs}ms`)));
+    }
     req.end(init.body);
   });
 };
+
+/** Errors raised before a connection exists, so trying another address cannot send twice. */
+const CONNECT_ERROR_CODES: ReadonlySet<string> = new Set([
+  "ENETUNREACH",
+  "EHOSTUNREACH",
+  "ECONNREFUSED",
+  "ETIMEDOUT",
+  "EADDRNOTAVAIL",
+  "UND_ERR_CONNECT_TIMEOUT",
+]);
+
+function isConnectError(err: unknown): boolean {
+  const code: unknown = (err as { code?: unknown } | null)?.code;
+  return typeof code === "string" && CONNECT_ERROR_CODES.has(code);
+}
 
 export interface PinnedFetchDeps {
   resolve?: Resolver;
@@ -263,7 +323,11 @@ export interface PinnedFetchDeps {
   allowPrivate?: boolean;
 }
 
-/** Resolves the URL's host once, refuses private addresses, and requests exactly the address it checked. */
+/**
+ * Resolves the URL's host once, refuses private addresses, and requests only
+ * the addresses it checked: IPv4 first, moving to the next one when a
+ * connection cannot be made (until the signal aborts).
+ */
 export async function pinnedFetch(
   url: URL,
   init: PinnedRequestInit,
@@ -272,8 +336,16 @@ export async function pinnedFetch(
   if (url.protocol !== "https:" && url.protocol !== "http:") {
     throw new SsrfError(`Refusing URL scheme: ${url.protocol}`);
   }
-  const address: string = await resolveAddress(url.hostname, deps.resolve, deps.allowPrivate);
-  return (deps.request ?? requestPinned)(url, address, init);
+  const addresses: string[] = await resolveAddresses(url.hostname, deps.resolve, deps.allowPrivate);
+  const request: PinnedRequestFn = deps.request ?? requestPinned;
+  for (let i = 0; ; i++) {
+    try {
+      return await request(url, addresses[i], init);
+    } catch (err) {
+      const last: boolean = i === addresses.length - 1;
+      if (last || init.signal?.aborted || !isConnectError(err)) throw err;
+    }
+  }
 }
 
 export interface SafeFetchOptions {
@@ -307,7 +379,7 @@ const DEFAULTS = {
  * - https only (prevents plaintext MITM + cleartext metadata leakage)
  * - DNS-level private-address check on every hop, and the connection goes to
  *   the address that was checked (no second lookup to rebind)
- * - Aborts after timeoutMs or when body exceeds maxBytes
+ * - Aborts after timeoutMs in total (body included) or when body exceeds maxBytes
  */
 export async function safeFetch(
   urlString: string,
@@ -323,21 +395,25 @@ export async function safeFetch(
     throw new SsrfError("Invalid URL");
   }
 
-  for (let hop = 0; hop <= opts.maxRedirects; hop++) {
-    if (current.protocol !== "https:") {
-      throw new SsrfError(
-        `Refusing non-https URL: ${current.protocol}//${current.hostname}`,
-      );
-    }
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), opts.timeoutMs);
-
-    let response: Response;
-    try {
-      response = await pinnedFetch(
+  // One deadline for the whole fetch, body included, so a slow or stalled
+  // body cannot hold the caller past timeoutMs.
+  const controller = new AbortController();
+  const timer = setTimeout(
+    () => controller.abort(new Error(`Timed out after ${opts.timeoutMs}ms`)),
+    opts.timeoutMs,
+  );
+  try {
+    for (let hop = 0; hop <= opts.maxRedirects; hop++) {
+      if (current.protocol !== "https:") {
+        throw new SsrfError(
+          `Refusing non-https URL: ${current.protocol}//${current.hostname}`,
+        );
+      }
+      const response: Response = await pinnedFetch(
         current,
         {
           signal: controller.signal,
+          idleTimeoutMs: opts.timeoutMs,
           headers: {
             Accept: accept,
             "User-Agent": "AtriumLinkPreview/1.0 (+https://atrium.app)",
@@ -345,42 +421,55 @@ export async function safeFetch(
         },
         { resolve: options.resolve, request: options.request },
       );
-    } finally {
-      clearTimeout(timer);
-    }
 
-    // Redirects: re-check the next hop.
-    if (response.status >= 300 && response.status < 400) {
-      const location = response.headers.get("location");
-      await response.body?.cancel().catch(() => undefined);
-      if (!location) {
-        throw new SsrfError(`Redirect ${response.status} without Location`);
+      // Redirects: re-check the next hop.
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get("location");
+        await response.body?.cancel().catch(() => undefined);
+        if (!location) {
+          throw new SsrfError(`Redirect ${response.status} without Location`);
+        }
+        current = new URL(location, current);
+        continue;
       }
-      current = new URL(location, current);
-      continue;
-    }
 
-    // Terminal response. Read body with a size cap.
-    const contentType = response.headers.get("content-type");
-    const body = await readCapped(response, opts.maxBytes);
-    return {
-      finalUrl: current.toString(),
-      status: response.status,
-      contentType,
-      body,
-    };
+      // Terminal response. Read body with a size cap.
+      const contentType = response.headers.get("content-type");
+      const body = await readCapped(response, opts.maxBytes, controller.signal);
+      return {
+        finalUrl: current.toString(),
+        status: response.status,
+        contentType,
+        body,
+      };
+    }
+  } finally {
+    clearTimeout(timer);
   }
 
   throw new SsrfError("Too many redirects");
 }
 
-async function readCapped(response: Response, maxBytes: number): Promise<string> {
+async function readCapped(response: Response, maxBytes: number, signal: AbortSignal): Promise<string> {
   if (!response.body) return "";
   const reader = response.body.getReader();
+  // Rejects when the signal aborts, even if the stream itself never settles.
+  const aborted = new Promise<never>((_resolve, reject) => {
+    if (signal.aborted) reject(abortReason(signal));
+    signal.addEventListener("abort", () => reject(abortReason(signal)), { once: true });
+  });
+  aborted.catch(() => undefined); // only observed through the race below
   const chunks: Uint8Array[] = [];
   let total = 0;
   while (true) {
-    const { value, done } = await reader.read();
+    let result: Awaited<ReturnType<typeof reader.read>>;
+    try {
+      result = await Promise.race([reader.read(), aborted]);
+    } catch (err) {
+      reader.cancel().catch(() => undefined);
+      throw err;
+    }
+    const { value, done } = result;
     if (done) break;
     if (!value) continue;
     total += value.byteLength;

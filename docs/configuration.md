@@ -33,8 +33,14 @@ That's all you need. Everything below is optional.
 
 | Variable | Default | Description |
 |---|---|---|
-| `RESEND_API_KEY` | -- | Resend API key for transactional email |
+| `RESEND_API_KEY` | -- | Resend API key for transactional email. When set, emails that sign someone in or change their credentials always go through it (see below) |
 | `EMAIL_FROM` | `noreply@atrium.local` | Sender address for outbound email |
+| `SMTP_ALLOW_PRIVATE_HOSTS` | `false` | Set to `true` to let every workspace point its SMTP settings at a private, loopback or link-local host (see below) |
+
+Each workspace can also set its own Resend key or SMTP server under Settings → General. Two rules apply to those settings:
+
+- **Which emails use them.** Sign-in links, email confirmation and password resets (self-service or issued by an admin) carry a token that lets the reader into the account, and a workspace admin could point their SMTP settings at a server they read. So these go through `RESEND_API_KEY` whenever it is set. Without it, they go through a workspace's settings only when the recipient belongs to, or has an open invitation to, that one workspace and no other; otherwise the email is not sent (and nobody is asked to confirm an address that cannot be emailed). Invitations, notifications, invoices and other email keep using the workspace's settings.
+- **Where SMTP may point.** The port must be 25, 465, 587 or 2525. The host must resolve to a public address, checked on save and on every connection, unless `SMTP_ALLOW_PRIVATE_HOSTS=true`, or the install is self-hosted (`BILLING_ENABLED` not `true`) and either `ALLOW_SIGNUPS=false` or the workspace is the instance's first one. A failed test email says only what kind of failure it was (could not connect, login rejected, TLS failed, message refused); the details are in the API log.
 
 **Other**
 

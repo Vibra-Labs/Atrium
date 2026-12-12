@@ -1,5 +1,6 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
+import { SMTP_ALLOWED_PORTS, SMTP_PORT_MESSAGE } from "@atrium/shared";
 import { isPrivateAddress, SsrfError } from "../embeds/safe-fetch";
 import { smtpTransportOptions } from "./smtp-security";
 import type { SmtpConfig, SmtpTransportOptions } from "./smtp-security";
@@ -10,20 +11,38 @@ export type LookupAll = (host: string) => Promise<string[]>;
 export const lookupAll: LookupAll = async (host: string): Promise<string[]> =>
   (await lookup(host, { all: true })).map((r: { address: string }) => r.address);
 
-/**
- * Whether a workspace may point SMTP at a private, loopback or link-local host.
- * Self-hosted installs (billing off) often relay through a local mail server, so
- * they may; on the hosted service that would let a workspace probe our network,
- * so it is refused unless SMTP_ALLOW_PRIVATE_HOSTS=true.
- */
-export function smtpAllowsPrivateHosts(config: { get(key: string): string | undefined }): boolean {
-  if (config.get("SMTP_ALLOW_PRIVATE_HOSTS") === "true") return true;
-  return config.get("BILLING_ENABLED") !== "true";
+/** An SMTP port outside SMTP_ALLOWED_PORTS. */
+export class SmtpPortError extends Error {}
+
+export function isAllowedSmtpPort(port: number): boolean {
+  return SMTP_ALLOWED_PORTS.includes(port);
 }
 
 /**
- * The nodemailer options for an SMTP config. Unless private hosts are allowed,
- * the host is resolved, every address must be public, and the connection is
+ * Whether this workspace may point SMTP at a private, loopback or link-local
+ * host. A private host lets the mailer reach the server's own network, so only
+ * when one of these holds:
+ * - SMTP_ALLOW_PRIVATE_HOSTS=true (the operator opted in, hosted or not);
+ * - self-hosted (billing off) with ALLOW_SIGNUPS=false, so every workspace
+ *   was created by someone the operator let in;
+ * - self-hosted and this is the instance's first workspace (the operator's own).
+ * `firstOrganizationId` is only called when the answer depends on it.
+ */
+export async function smtpAllowsPrivateHosts(
+  config: { get(key: string): string | undefined },
+  organizationId: string | undefined,
+  firstOrganizationId: () => Promise<string | null>,
+): Promise<boolean> {
+  if (config.get("SMTP_ALLOW_PRIVATE_HOSTS") === "true") return true;
+  if (config.get("BILLING_ENABLED") === "true") return false;
+  if (config.get("ALLOW_SIGNUPS") === "false") return true;
+  if (!organizationId) return false;
+  return (await firstOrganizationId()) === organizationId;
+}
+
+/**
+ * The nodemailer options for an SMTP config. The port must be an allowed one
+ * (SmtpPortError otherwise). Unless private hosts are allowed, the host is resolved, every address must be public, and the connection is
  * pinned to the checked address (with the hostname kept for TLS) so DNS cannot
  * change between the check and the connect. Throws SsrfError otherwise.
  */
@@ -32,6 +51,7 @@ export async function resolveSmtpConnection(
   allowPrivate: boolean,
   lookupFn: LookupAll = lookupAll,
 ): Promise<SmtpTransportOptions> {
+  if (!isAllowedSmtpPort(smtp.port)) throw new SmtpPortError(SMTP_PORT_MESSAGE);
   if (allowPrivate) return smtpTransportOptions(smtp);
   const host: string = smtp.host?.trim() ?? "";
   // nodemailer falls back to localhost when no host is given.

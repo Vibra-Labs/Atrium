@@ -137,7 +137,7 @@ test.describe("Passkeys", () => {
     await withDb((prisma) => prisma.user.update({ where: { email }, data: { emailVerified: true } }));
     // Workspace email so the login page offers a link.
     const settings = await page.request.patch(`${API}/api/settings`, {
-      data: { emailProvider: "smtp", smtpHost: "127.0.0.1", smtpPort: 1, emailFrom: "e2e@test.local" },
+      data: { emailProvider: "smtp", smtpHost: "127.0.0.1", smtpPort: 2525, emailFrom: "e2e@test.local" },
       headers: { "x-csrf-token": await csrf(page.context()) },
     });
     expect(settings.ok()).toBe(true);

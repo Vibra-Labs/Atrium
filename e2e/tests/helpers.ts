@@ -348,7 +348,7 @@ export async function enableWorkspaceEmail(
   csrfToken: string = getCsrfToken(),
 ): Promise<void> {
   const res = await request.patch(`${API}/settings`, {
-    data: { emailProvider: "smtp", smtpHost: "127.0.0.1", smtpPort: 1, emailFrom: "e2e@test.local" },
+    data: { emailProvider: "smtp", smtpHost: "127.0.0.1", smtpPort: 2525, emailFrom: "e2e@test.local" },
     headers: { "x-csrf-token": csrfToken },
   });
   if (!res.ok()) throw new Error(`Enabling workspace email failed (${res.status()}): ${await res.text()}`);

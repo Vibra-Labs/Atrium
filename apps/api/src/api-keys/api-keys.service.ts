@@ -2,6 +2,7 @@ import { ForbiddenException, Injectable, Logger, NotFoundException } from "@nest
 import { createHash, randomBytes } from "crypto";
 import { PrismaService } from "../prisma/prisma.service";
 import { MailService } from "../mail/mail.service";
+import { SessionCache } from "../auth/session-cache";
 import { CONFIRM_EMAIL_FIRST_MESSAGE, EMAIL_NOT_VERIFIED, needsEmailProof } from "../common/helpers/email-proof";
 import { MCP_ACTOR_ROLES, ORG_MEMBER_FIELDS } from "../common";
 import type { Actor } from "../common";
@@ -40,6 +41,8 @@ export class ApiKeysService {
   constructor(
     private prisma: PrismaService,
     private mail: MailService,
+    // Defaulted so specs that build the service by hand need not pass one.
+    private sessionCache: SessionCache = new SessionCache(),
   ) {}
 
   async create(name: string, userId: string, organizationId: string): Promise<CreatedApiKey> {
@@ -80,6 +83,8 @@ export class ApiKeysService {
     });
     if (!row) throw new NotFoundException("API key not found");
     await this.prisma.apiKey.update({ where: { id }, data: { revokedAt: new Date() } });
+    // Or the revoked key keeps working until its cached session expires.
+    this.sessionCache.deleteApiKey(id);
   }
 
   async resolve(token: string): Promise<ResolvedApiKey | null> {

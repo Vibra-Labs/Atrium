@@ -48,11 +48,11 @@ import { isPrivilegedRole } from "../common/helpers/privileged-role";
 import { passkeyRelyingParty, passkeyUnavailableReason } from "../common/helpers/passkeys";
 import { SendLimiter } from "./send-limiter";
 import { SessionCache } from "./session-cache";
-import { revokeUnprovenAccess } from "./unproven-access";
+import { firstProofErrorUrl, revokeUnprovenAccess } from "./unproven-access";
 import type { RevokedAccess } from "./unproven-access";
 import { readVerifyEmailToken } from "./verify-email-token";
 import type { VerifyEmailClaims } from "./verify-email-token";
-import { adminResetStillAllowed, recordAdminReset } from "./admin-reset";
+import { adminResetStillAllowed, recordAdminReset, resetPasswordToken } from "./admin-reset";
 import { CONFIRM_EMAIL_FIRST_MESSAGE, EMAIL_NOT_VERIFIED, needsEmailProof } from "../common/helpers/email-proof";
 import { stampFor } from "../two-factor/second-factor";
 import { TWO_FACTOR_BEFORE_PATHS, twoFactorAfterHook, twoFactorBeforeHook } from "../two-factor/two-factor-hooks";
@@ -97,8 +97,8 @@ interface MagicLinkCapture {
 /**
  * Set before /magic-link/verify or /verify-email runs: the account the link
  * proves the email of, when that address had never been proven (and, for
- * /verify-email, the link was opened away from that account's own session).
- * Read by the after-hook.
+ * /verify-email, the link was opened away from that account's own session and
+ * belongs to an invitation). Read by the after-hook.
  */
 interface FirstEmailProof {
   unprovenUserId: string | null;
@@ -165,8 +165,6 @@ export class AuthService {
   private readonly magicLinkCapture = new AsyncLocalStorage<MagicLinkCapture>();
   private readonly firstEmailProof = new AsyncLocalStorage<FirstEmailProof>();
   private readonly emailRenderer = new EmailRenderer();
-  /** Better Auth's signing secret, for reading verify-email tokens the way Better Auth does. */
-  private readonly authSecret: string;
   private readonly magicLinkEmails = new SendLimiter(MAGIC_LINK_EMAILS_PER_WINDOW, MAGIC_LINK_EMAIL_WINDOW_MS);
 
   constructor(
@@ -183,7 +181,6 @@ export class AuthService {
     const webUrl = this.config.get("WEB_URL", "http://localhost:3000");
     const apiUrl: string = publicApiUrl(this.config);
     const betterAuthSecret: string = this.config.getOrThrow("BETTER_AUTH_SECRET");
-    this.authSecret = betterAuthSecret;
     // Lets MCP clients sign in instead of pasting an API key. Opt-out only,
     // and off on plain-HTTP installs, where the plugin cannot work.
     const mcpOAuthOff: string | null = mcpOAuthUnavailableReason(this.config);
@@ -439,9 +436,7 @@ export class AuthService {
             if (session) await this.assertEmailProvenForSignInMethod(session.user.id);
           }
           if (ctx.path === "/reset-password") {
-            const body = (ctx.body ?? {}) as { token?: unknown };
-            const query = (ctx.query ?? {}) as { token?: unknown };
-            await this.assertAdminResetStillAllowed(body.token ?? query.token);
+            await this.assertAdminResetStillAllowed(resetPasswordToken(ctx.body, ctx.query));
           }
           if (TWO_FACTOR_BEFORE_PATHS.has(ctx.path)) {
             const session = await getSessionFromCtx(ctx);
@@ -485,7 +480,13 @@ export class AuthService {
               } catch (err) {
                 this.logger.warn(`Could not read the session on /verify-email: ${err instanceof Error ? err.message : String(err)}`);
               }
-              proof.unprovenUserId = await this.unprovenVerifyEmailUser(ctx.query?.token, sessionUserId);
+              // The secret Better Auth itself verifies with: BETTER_AUTH_SECRETS (rotation) wins over BETTER_AUTH_SECRET.
+              proof.unprovenUserId = await this.unprovenVerifyEmailUser(
+                ctx.query?.token,
+                sessionUserId,
+                ctx.context.secret,
+                ctx.query?.callbackURL,
+              );
             }
           }
           return mcpOAuthEnabled ? mcpOAuthBeforeHook(ctx) : undefined;
@@ -499,7 +500,14 @@ export class AuthService {
             const unprovenUserId: string | null = this.firstEmailProof.getStore()?.unprovenUserId ?? null;
             const newSession = ctx.context.newSession as { session: { token: string }; user: { id: string } } | null;
             if (unprovenUserId && newSession?.user.id === unprovenUserId) {
-              await this.stripUnprovenAccess(unprovenUserId, newSession.session.token, ctx.path);
+              try {
+                await this.stripUnprovenAccess(unprovenUserId, newSession.session.token, ctx.path);
+              } catch (err) {
+                // The endpoint was about to redirect to its callback; send the browser to the error page instead.
+                const errorUrl: string | null = firstProofErrorUrl(ctx.path, ctx.query ?? {}, ctx.context.baseURL);
+                if (errorUrl) throw ctx.redirect(errorUrl);
+                throw err;
+              }
             }
           }
         }),
@@ -543,9 +551,11 @@ export class AuthService {
         sendResetPassword: async ({ user, url, token }) => {
           const ctx = this.adminResetStorage.getStore();
           if (ctx) {
-            ctx.capturedUrl = url;
+            // Marker first: without it /reset-password can't re-check the link, so the
+            // admin only gets the URL (and the email only goes out) once it is recorded.
             // Same lifetime as Better Auth's own token row (its 1 hour default).
             await recordAdminReset(this.prisma, token, ctx.issuingOrgId, new Date(Date.now() + 60 * 60 * 1000));
+            ctx.capturedUrl = url;
           }
           const html = await render(ResetPasswordEmail({ url }));
           const organizationId = await this.getPrimaryOrgForUserId(user.id);
@@ -932,8 +942,12 @@ export class AuthService {
   /** The invitation id when a verify link's callbackURL is this site's /accept-invite page. */
   private acceptInviteIdOf(verifyUrl: string): string | null {
     if (!URL.canParse(verifyUrl)) return null;
-    const callbackURL: string | null = new URL(verifyUrl).searchParams.get("callbackURL");
-    if (!callbackURL || !URL.canParse(callbackURL)) return null;
+    return this.inviteIdOfCallback(new URL(verifyUrl).searchParams.get("callbackURL"));
+  }
+
+  /** The invitation id when a callbackURL is this site's /accept-invite page. */
+  private inviteIdOfCallback(callbackURL: unknown): string | null {
+    if (typeof callbackURL !== "string" || !URL.canParse(callbackURL)) return null;
     const target = new URL(callbackURL);
     const webOrigin: string = new URL(this.config.get("WEB_URL", "http://localhost:3000")).origin;
     if (target.origin !== webOrigin || target.pathname !== "/accept-invite") return null;
@@ -962,20 +976,34 @@ export class AuthService {
       });
       return user && !user.emailVerified ? user.id : null;
     } catch (err) {
+      // Fail the link rather than let it prove the address while skipping the clean-up.
       this.logger.error(`Could not check the magic link's account: ${err instanceof Error ? err.message : String(err)}`);
-      return null;
+      throw err;
     }
   }
 
   /**
-   * The account a verify-email link confirms, if its address was never proven
-   * and the link was opened somewhere other than that account's own session.
+   * The account a verify-email link confirms, if its address was never proven,
+   * the link was opened somewhere other than that account's own session, and
+   * the account is tied to an invitation: the link returns to an invite, or
+   * the address has an open one.
+   *
    * Opened in the browser that signed up, it is the signer confirming their
-   * own address, and they keep everything.
+   * own address, and they keep everything. Someone who signed up on their own
+   * and confirms on another device (laptop, then phone) keeps their password
+   * too. An invite is what makes squatting worth it: whoever holds the link
+   * could sign up as the invitee first and be let into the workspace.
+   *
+   * `secret` is the one Better Auth verifies the token with (ctx.context.secret).
    */
-  async unprovenVerifyEmailUser(token: unknown, sessionUserId: string | null): Promise<string | null> {
+  async unprovenVerifyEmailUser(
+    token: unknown,
+    sessionUserId: string | null,
+    secret: string,
+    callbackURL?: unknown,
+  ): Promise<string | null> {
     try {
-      const claims: VerifyEmailClaims | null = readVerifyEmailToken(token, this.authSecret);
+      const claims: VerifyEmailClaims | null = readVerifyEmailToken(token, secret);
       if (!claims) return null;
       const user: { id: string; emailVerified: boolean } | null = await this.prisma.user.findFirst({
         where: { email: { equals: claims.email, mode: "insensitive" } },
@@ -983,10 +1011,21 @@ export class AuthService {
       });
       if (!user || user.emailVerified) return null;
       if (claims.userId && claims.userId !== user.id) return null;
-      return sessionUserId === user.id ? null : user.id;
+      if (sessionUserId === user.id) return null;
+      if (this.inviteIdOfCallback(callbackURL)) return user.id;
+      const invitation: { id: string } | null = await this.prisma.invitation.findFirst({
+        where: {
+          email: { equals: claims.email, mode: "insensitive" },
+          status: "pending",
+          expiresAt: { gt: new Date() },
+        },
+        select: { id: true },
+      });
+      return invitation ? user.id : null;
     } catch (err) {
+      // Fail the link rather than let it prove the address while skipping the clean-up.
       this.logger.error(`Could not check the verify-email link's account: ${err instanceof Error ? err.message : String(err)}`);
-      return null;
+      throw err;
     }
   }
 
@@ -994,8 +1033,15 @@ export class AuthService {
    * A link just proved the email of an account nobody had proven before.
    * Everything set up on it so far (password, sessions, passkeys, authenticator
    * app, API keys, connected apps) may belong to someone who only knew the
-   * address, so it goes; only the new session stays. The session cache is
-   * flushed too, or a revoked session would keep working until it expires.
+   * address, so it goes; only the new session stays. The session cache
+   * (cookie and bearer entries) is flushed too, or a revoked session or key
+   * would keep working until its entry expires.
+   *
+   * Fails closed. This runs after Better Auth has already marked the email
+   * verified and created the new session, so if revoking fails both are undone
+   * and the request fails: the account stays unproven and the person can try
+   * the link again (a verify-email link is reusable until it expires) or ask
+   * for a new one (a magic link is used up).
    */
   async stripUnprovenAccess(userId: string, keepSessionToken: string, via: string = "/magic-link/verify"): Promise<void> {
     try {
@@ -1009,8 +1055,33 @@ export class AuthService {
       );
     } catch (err) {
       Sentry.captureException(err);
-      this.logger.error(`Could not strip access from an unverified account: ${err instanceof Error ? err.message : String(err)}`);
+      this.logger.error(
+        `Could not strip access from an unverified account (${userId}) on ${via}; undoing the proof: ` +
+          `${err instanceof Error ? err.message : String(err)}`,
+      );
+      await this.undoEmailProof(userId, keepSessionToken);
+      throw new APIError("INTERNAL_SERVER_ERROR", {
+        message: "We couldn't confirm your email address. Please try the link again, or request a new one.",
+        code: "EMAIL_PROOF_FAILED",
+      });
     }
+  }
+
+  /** Puts an account back to unproven and drops the session a proof link just created. Logs what it can't undo. */
+  private async undoEmailProof(userId: string, sessionToken: string): Promise<void> {
+    try {
+      await this.prisma.user.update({ where: { id: userId }, data: { emailVerified: false } });
+    } catch (err) {
+      Sentry.captureException(err);
+      this.logger.error(`Could not mark account ${userId} unverified again: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    try {
+      await this.prisma.session.deleteMany({ where: { token: sessionToken } });
+    } catch (err) {
+      Sentry.captureException(err);
+      this.logger.error(`Could not delete the new session of account ${userId}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    this.sessionCache.deleteUser(userId);
   }
 
   /**
@@ -1459,6 +1530,7 @@ export class AuthService {
         },
       });
     });
+    // Only set once the admin-reset marker is recorded; without it the link could not be re-checked.
     if (!ctx.capturedUrl) {
       throw new InternalServerErrorException("Reset URL was not captured");
     }

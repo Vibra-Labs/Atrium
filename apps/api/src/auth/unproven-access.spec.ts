@@ -1,5 +1,5 @@
 import { describe, expect, it, mock } from "bun:test";
-import { revokeUnprovenAccess } from "./unproven-access";
+import { firstProofErrorUrl, revokeUnprovenAccess } from "./unproven-access";
 import type { UnprovenAccessClient } from "./unproven-access";
 
 describe("revokeUnprovenAccess", () => {
@@ -48,5 +48,26 @@ describe("revokeUnprovenAccess", () => {
       mcpGrants: 1,
       oauthTokens: 3,
     });
+  });
+});
+
+describe("firstProofErrorUrl", () => {
+  const base: string = "https://api.example.com";
+
+  it("sends a magic link to its error callback, else its callback, else the root", () => {
+    expect(
+      firstProofErrorUrl("/magic-link/verify", { callbackURL: "https://app.example.com/portal", errorCallbackURL: "https://app.example.com/login" }, base),
+    ).toBe("https://app.example.com/login?error=EMAIL_PROOF_FAILED");
+    expect(firstProofErrorUrl("/magic-link/verify", { callbackURL: "https://app.example.com/portal" }, base)).toBe(
+      "https://app.example.com/portal?error=EMAIL_PROOF_FAILED",
+    );
+    expect(firstProofErrorUrl("/magic-link/verify", {}, base)).toBe("https://api.example.com/?error=EMAIL_PROOF_FAILED");
+  });
+
+  it("sends a verify-email link to its callback, and asks for no redirect without one", () => {
+    expect(firstProofErrorUrl("/verify-email", { callbackURL: "https://app.example.com/accept-invite?id=inv-1" }, base)).toBe(
+      "https://app.example.com/accept-invite?id=inv-1&error=EMAIL_PROOF_FAILED",
+    );
+    expect(firstProofErrorUrl("/verify-email", {}, base)).toBeNull();
   });
 });

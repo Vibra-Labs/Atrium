@@ -16,6 +16,8 @@ const WEB_URL = "http://localhost:3000";
  * Holding an invite link is not proof of owning the invited inbox. When the
  * inviting workspace can send email, an account must confirm its address
  * before it joins, and a magic-link sign-in strips a password someone else set.
+ * A confirmation link opened in another browser strips it only for an invitee;
+ * someone who signed up on their own and confirms on another device keeps it.
  */
 
 interface EmailWorkspace {
@@ -151,7 +153,7 @@ test.describe("Invites need a confirmed email when the workspace can send one", 
       await expect(page).toHaveURL(/\/portal/, { timeout: 20000 });
       expect(await memberCount(invitationId, clientEmail)).toBe(1);
 
-      // Opened away from the browser that signed up, so whoever set the password is unproven:
+      // Opened away from the browser that signed up, for an invitation, so whoever set the password is unproven:
       // the password and that browser's session are gone, and only the inbox holder is in.
       const signIn = await page.request.post(`${API_URL}/api/auth/sign-in/email`, {
         data: { email: clientEmail, password },
@@ -193,6 +195,38 @@ test.describe("Invites need a confirmed email when the workspace can send one", 
     } finally {
       await context.close();
       await ownerContext.close();
+    }
+  });
+
+  test("an owner who signed up themselves keeps their password when confirming on another device", async ({
+    browser,
+  }) => {
+    const { context: laptop, page: laptopPage, email, password } = await createOwner(browser, "iec-owner");
+    const phone: BrowserContext = await browser.newContext({ storageState: undefined });
+
+    try {
+      await withDb((prisma) => prisma.user.update({ where: { email }, data: { emailVerified: false } }));
+
+      // Opened on another device: no session there, and no invitation behind it.
+      const page: Page = await phone.newPage();
+      await page.goto(emailVerificationLink(email, await userIdFor(email), `${WEB_URL}/dashboard`));
+      await expect
+        .poll(async () =>
+          withDb(async (prisma) => (await prisma.user.findUnique({ where: { email }, select: { emailVerified: true } }))?.emailVerified),
+        )
+        .toBe(true);
+
+      const signIn = await page.request.post(`${API_URL}/api/auth/sign-in/email`, {
+        data: { email, password },
+        headers: { Origin: WEB_URL },
+      });
+      expect(signIn.ok()).toBe(true);
+      // The browser that signed up is still signed in.
+      const laptopSession = await laptopPage.request.get(`${API_URL}/api/auth/get-session`);
+      expect((await laptopSession.json())?.user?.email).toBe(email);
+    } finally {
+      await phone.close();
+      await laptop.close();
     }
   });
 

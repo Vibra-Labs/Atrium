@@ -1,5 +1,5 @@
 import { describe, expect, it, mock } from "bun:test";
-import { adminResetStillAllowed, recordAdminReset, tiedToOtherWorkspace } from "./admin-reset";
+import { adminResetStillAllowed, recordAdminReset, resetPasswordToken, tiedToOtherWorkspace } from "./admin-reset";
 import type { AdminResetClient } from "./admin-reset";
 
 interface Rows {
@@ -85,5 +85,16 @@ describe("admin reset markers", () => {
   it("refuses an admin token once the person is invited to another workspace", async () => {
     const prisma = fakePrisma({ marker: { value: "org-1" }, reset: { value: "u-1" }, user, invitation: { id: "inv-2" } });
     expect(await adminResetStillAllowed(typed(prisma), "tok")).toBe(false);
+  });
+});
+
+describe("resetPasswordToken", () => {
+  it("picks the token the way Better Auth does: body first, query when the body's is empty", () => {
+    expect(resetPasswordToken({ token: "body-tok" }, { token: "query-tok" })).toBe("body-tok");
+    // `??` would keep the empty string and skip the admin-reset check for the query token.
+    expect(resetPasswordToken({ token: "" }, { token: "query-tok" })).toBe("query-tok");
+    expect(resetPasswordToken({}, { token: "query-tok" })).toBe("query-tok");
+    expect(resetPasswordToken(undefined, { token: "query-tok" })).toBe("query-tok");
+    expect(resetPasswordToken({ token: "" }, undefined)).toBeUndefined();
   });
 });

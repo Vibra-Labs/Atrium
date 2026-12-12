@@ -3,6 +3,7 @@ import { signWebhook, type SendResult } from "./delivery-policy";
 import { formatBody } from "./formatters";
 import type { IntegrationPayload } from "./integration-payload";
 import { validateDestinationUrl, type UrlPolicy } from "./url-guard";
+import { pinnedFetch } from "../embeds/safe-fetch";
 
 const TIMEOUT_MS = 10_000;
 const ERROR_BODY_LIMIT = 1024;
@@ -29,6 +30,25 @@ function parseRetryAfter(value: string | null, now: number): number | null {
   return Number.isNaN(date) ? null : Math.max(0, date - now);
 }
 
+/**
+ * The default: resolves the host once more, refuses a private answer (unless
+ * allowed) and connects to exactly that address, so DNS that changes after
+ * validateDestinationUrl's check (rebinding) cannot redirect the send.
+ */
+function pinnedFetchFn(allowPrivate: boolean): FetchFn {
+  return (url: string, init: RequestInit): Promise<Response> =>
+    pinnedFetch(
+      new URL(url),
+      {
+        method: init.method,
+        headers: init.headers as Record<string, string>,
+        body: typeof init.body === "string" ? init.body : undefined,
+        signal: init.signal ?? undefined,
+      },
+      { allowPrivate },
+    );
+}
+
 /** One HTTP attempt. Never throws: every outcome comes back as a SendResult. */
 export async function sendDelivery(
   target: SendTarget,
@@ -37,7 +57,7 @@ export async function sendDelivery(
   policy: UrlPolicy,
   deps: SenderDeps = {},
 ): Promise<SendResult> {
-  const fetchFn: FetchFn = deps.fetchFn ?? fetch;
+  const fetchFn: FetchFn = deps.fetchFn ?? pinnedFetchFn(policy.allowPrivate);
   const now: number = (deps.now ?? Date.now)();
 
   const urlError: string | null = await validateDestinationUrl(target.type, target.url, policy, deps.checkHost);

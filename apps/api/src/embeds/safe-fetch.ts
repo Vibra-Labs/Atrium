@@ -1,4 +1,7 @@
 import { lookup } from "dns/promises";
+import http from "node:http";
+import https from "node:https";
+import { Readable } from "node:stream";
 import { isIP } from "net";
 
 /**
@@ -157,29 +160,120 @@ export class SsrfError extends Error {
   }
 }
 
+/** Resolves a hostname to every address it has, like `dns.lookup(host, { all: true })`. */
+export type Resolver = (hostname: string) => Promise<{ address: string; family: number }[]>;
+
+const systemResolver: Resolver = (hostname: string) => lookup(hostname, { all: true });
+
 /**
- * Check that `hostname` resolves to a public IP. Throws `SsrfError` otherwise.
- * If the hostname IS an IP literal, validates that directly.
+ * Resolves `host` once and returns the address to connect to. Throws
+ * `SsrfError` if it (or, for a name, any address it resolves to) is private,
+ * unless `allowPrivate`. Connect to the returned address rather than the name:
+ * resolving again lets a DNS server that answers differently the second time
+ * (rebinding) point the request at an internal address.
  */
-export async function assertHostnameIsPublic(host: string): Promise<void> {
+export async function resolveAddress(
+  host: string,
+  resolve: Resolver = systemResolver,
+  allowPrivate: boolean = false,
+): Promise<string> {
   const hostname: string = unbracket(host);
   if (isIP(hostname) || hostname.includes(":")) {
-    if (isPrivateAddress(hostname)) {
+    if (!allowPrivate && isPrivateAddress(hostname)) {
       throw new SsrfError(`Refusing to fetch private address: ${hostname}`);
     }
-    return;
+    return hostname;
   }
-  const results = await lookup(hostname, { all: true });
+  const results = await resolve(hostname);
   if (!results.length) {
     throw new SsrfError(`Could not resolve hostname: ${hostname}`);
   }
-  for (const r of results) {
-    if (isPrivateAddress(r.address)) {
-      throw new SsrfError(
-        `Hostname ${hostname} resolves to private address ${r.address}`,
-      );
+  if (!allowPrivate) {
+    for (const r of results) {
+      if (isPrivateAddress(r.address)) {
+        throw new SsrfError(`Hostname ${hostname} resolves to private address ${r.address}`);
+      }
     }
   }
+  return results[0].address;
+}
+
+/**
+ * Check that `hostname` resolves to a public IP. Throws `SsrfError` otherwise.
+ * If the hostname IS an IP literal, validates that directly. Checking alone
+ * does not stop rebinding; to fetch, use `pinnedFetch`.
+ */
+export async function assertHostnameIsPublic(host: string): Promise<void> {
+  await resolveAddress(host);
+}
+
+export interface PinnedRequestInit {
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
+  signal?: AbortSignal;
+}
+
+export type PinnedRequestFn = (url: URL, address: string, init: PinnedRequestInit) => Promise<Response>;
+
+/** Statuses whose responses never have a body (a Response refuses one). */
+const NULL_BODY_STATUSES: ReadonlySet<number> = new Set([101, 204, 205, 304]);
+
+/**
+ * One HTTP(S) request for `url`, connected to `address` instead of resolving
+ * the host again. The Host header and the TLS server name (SNI and
+ * certificate check) still use the URL's host. Redirects are not followed.
+ */
+export const requestPinned: PinnedRequestFn = (url: URL, address: string, init: PinnedRequestInit) => {
+  const hostname: string = unbracket(url.hostname);
+  const secure: boolean = url.protocol === "https:";
+  const options: https.RequestOptions = {
+    host: address,
+    port: url.port ? Number(url.port) : secure ? 443 : 80,
+    path: `${url.pathname}${url.search}`,
+    method: init.method ?? "GET",
+    headers: { ...init.headers, Host: url.host },
+    signal: init.signal,
+    // A name is needed for SNI and the certificate check; an IP literal has none.
+    ...(secure && !isIP(hostname) ? { servername: hostname } : {}),
+  };
+  return new Promise<Response>((resolve, reject) => {
+    const onResponse = (res: http.IncomingMessage): void => {
+      const headers = new Headers();
+      for (const [name, value] of Object.entries(res.headers)) {
+        if (Array.isArray(value)) value.forEach((v: string) => headers.append(name, v));
+        else if (value !== undefined) headers.set(name, value);
+      }
+      const status: number = res.statusCode ?? 502;
+      const empty: boolean = NULL_BODY_STATUSES.has(status) || options.method === "HEAD";
+      if (empty) res.resume();
+      const body = empty ? null : (Readable.toWeb(res) as unknown as ReadableStream<Uint8Array>);
+      resolve(new Response(body, { status, headers }));
+    };
+    const req: http.ClientRequest = secure ? https.request(options, onResponse) : http.request(options, onResponse);
+    req.on("error", reject);
+    req.end(init.body);
+  });
+};
+
+export interface PinnedFetchDeps {
+  resolve?: Resolver;
+  request?: PinnedRequestFn;
+  /** Skip the private-address check (still pinned to the address that was resolved). */
+  allowPrivate?: boolean;
+}
+
+/** Resolves the URL's host once, refuses private addresses, and requests exactly the address it checked. */
+export async function pinnedFetch(
+  url: URL,
+  init: PinnedRequestInit,
+  deps: PinnedFetchDeps = {},
+): Promise<Response> {
+  if (url.protocol !== "https:" && url.protocol !== "http:") {
+    throw new SsrfError(`Refusing URL scheme: ${url.protocol}`);
+  }
+  const address: string = await resolveAddress(url.hostname, deps.resolve, deps.allowPrivate);
+  return (deps.request ?? requestPinned)(url, address, init);
 }
 
 export interface SafeFetchOptions {
@@ -188,6 +282,9 @@ export interface SafeFetchOptions {
   maxRedirects?: number;
   /** Accept header to send (default: text/html). */
   accept?: string;
+  /** For tests: how hostnames are resolved and requests made. */
+  resolve?: Resolver;
+  request?: PinnedRequestFn;
 }
 
 export interface SafeFetchResult {
@@ -208,7 +305,8 @@ const DEFAULTS = {
  * redirects. Follows redirects manually so the IP can be re-checked per hop.
  *
  * - https only (prevents plaintext MITM + cleartext metadata leakage)
- * - DNS-level private-address check on every hop
+ * - DNS-level private-address check on every hop, and the connection goes to
+ *   the address that was checked (no second lookup to rebind)
  * - Aborts after timeoutMs or when body exceeds maxBytes
  */
 export async function safeFetch(
@@ -231,21 +329,22 @@ export async function safeFetch(
         `Refusing non-https URL: ${current.protocol}//${current.hostname}`,
       );
     }
-    await assertHostnameIsPublic(current.hostname);
-
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), opts.timeoutMs);
 
     let response: Response;
     try {
-      response = await fetch(current.toString(), {
-        signal: controller.signal,
-        redirect: "manual",
-        headers: {
-          Accept: accept,
-          "User-Agent": "AtriumLinkPreview/1.0 (+https://atrium.app)",
+      response = await pinnedFetch(
+        current,
+        {
+          signal: controller.signal,
+          headers: {
+            Accept: accept,
+            "User-Agent": "AtriumLinkPreview/1.0 (+https://atrium.app)",
+          },
         },
-      });
+        { resolve: options.resolve, request: options.request },
+      );
     } finally {
       clearTimeout(timer);
     }
@@ -253,6 +352,7 @@ export async function safeFetch(
     // Redirects: re-check the next hop.
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get("location");
+      await response.body?.cancel().catch(() => undefined);
       if (!location) {
         throw new SsrfError(`Redirect ${response.status} without Location`);
       }

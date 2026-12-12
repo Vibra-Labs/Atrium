@@ -1,6 +1,7 @@
 import { ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { PrismaService } from "../prisma/prisma.service";
+import { SessionCache } from "../auth/session-cache";
 import { hashOAuthToken, MCP_ACTOR_ROLES, ORG_MEMBER_FIELDS } from "../common";
 import type { Actor } from "../common";
 import { readSignedConsentRequest } from "./consent-hooks";
@@ -25,6 +26,8 @@ export class McpAuthService {
   constructor(
     private prisma: PrismaService,
     private config: ConfigService,
+    // Defaulted so specs that build the service by hand need not pass one.
+    private sessionCache: SessionCache = new SessionCache(),
   ) {}
 
   /**
@@ -152,5 +155,7 @@ export class McpAuthService {
       this.prisma.oauthRefreshToken.deleteMany({ where: scope }),
       this.prisma.mcpGrant.delete({ where: { id: grant.id } }),
     ]);
+    // Or the app's cached token keeps working until the entry expires.
+    this.sessionCache.deleteUser(grant.userId);
   }
 }

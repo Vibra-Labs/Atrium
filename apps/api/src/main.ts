@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "fs";
 import { resolve } from "path";
 import { initSentry } from "./instrument";
 import { publicUrlError } from "./common/helpers/public-url";
-import { authSecretError } from "./common/helpers/auth-secret";
+import { authSecretError, authSecretsError } from "./common/helpers/auth-secret";
 
 // Load root .env before NestJS bootstraps (Turbo runs from apps/api/)
 function loadEnv(filePath: string) {
@@ -49,7 +49,8 @@ if (urlError) {
 }
 
 // Auth secret validation: placeholders and short secrets are fatal in production
-const secretError: string | null = authSecretError(process.env.BETTER_AUTH_SECRET!);
+const secretError: string | null =
+  authSecretError(process.env.BETTER_AUTH_SECRET!) ?? authSecretsError(process.env.BETTER_AUTH_SECRETS);
 if (secretError) {
   if (process.env.NODE_ENV === "production") {
     console.error(`FATAL: ${secretError}`);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { authSecretError, isPlaceholderSecret } from "./auth-secret";
+import { authSecretError, authSecretsError, isPlaceholderSecret } from "./auth-secret";
 
 const SHIPPED_PLACEHOLDERS: string[] = [
   "change-me-in-production",
@@ -48,5 +48,32 @@ describe("authSecretError", () => {
   it("accepts a random secret of 32+ characters", () => {
     expect(authSecretError("x".repeat(32))).toBeNull();
     expect(authSecretError("q8Zk3vP1+Yx0bN7mR2sT9wL4hJ6fD5cA0eG8iU3oK1M=")).toBeNull();
+  });
+});
+
+describe("authSecretsError (BETTER_AUTH_SECRETS, for key rotation)", () => {
+  const good: string = "q8Zk3vP1+Yx0bN7mR2sT9wL4hJ6fD5cA0eG8iU3oK1M=";
+
+  it("is fine when unset", () => {
+    expect(authSecretsError(undefined)).toBeNull();
+    expect(authSecretsError("")).toBeNull();
+  });
+
+  it("accepts well-formed entries with strong secrets", () => {
+    expect(authSecretsError(`2:${good}, 1:${"y".repeat(32)}`)).toBeNull();
+  });
+
+  it("checks every entry, since Better Auth still accepts tokens signed with older ones", () => {
+    const error: string | null = authSecretsError(`2:${good},1:change-me-in-production`);
+    expect(error).toContain("BETTER_AUTH_SECRETS");
+    expect(error).toContain("version 1");
+    expect(error).toContain("placeholder");
+    expect(authSecretsError(`2:${good},1:short`)).toContain("at least 32 characters");
+  });
+
+  it("rejects entries Better Auth could not parse", () => {
+    expect(authSecretsError(good)).toContain("<version>:<secret>");
+    expect(authSecretsError(`x:${good}`)).toContain("<version>:<secret>");
+    expect(authSecretsError("1:")).toContain("<version>:<secret>");
   });
 });

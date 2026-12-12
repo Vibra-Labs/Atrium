@@ -74,3 +74,14 @@ export async function adminResetStillAllowed(prisma: AdminResetClient, token: st
   if (!user) return true;
   return !(await tiedToOtherWorkspace(prisma, user, marker.value));
 }
+
+/**
+ * The token a /reset-password request will use, picked exactly as Better Auth
+ * picks it (`ctx.body.token || ctx.query?.token`), so an empty body token
+ * cannot make this check look at a different token than Better Auth does.
+ */
+export function resetPasswordToken(body: unknown, query: unknown): unknown {
+  const fromBody: unknown = (body as { token?: unknown } | null | undefined)?.token;
+  const fromQuery: unknown = (query as { token?: unknown } | null | undefined)?.token;
+  return fromBody || fromQuery;
+}

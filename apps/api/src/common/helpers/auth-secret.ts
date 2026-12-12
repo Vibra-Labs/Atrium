@@ -30,3 +30,26 @@ export function authSecretError(secret: string): string | null {
   }
   return null;
 }
+
+/**
+ * Returns why BETTER_AUTH_SECRETS is unsafe, or null when it is fine or unset.
+ * Better Auth signs with the first entry and still accepts the others, so each
+ * one gets the same checks as BETTER_AUTH_SECRET. Parsed the way Better Auth
+ * parses it: comma-separated "<version>:<secret>".
+ */
+export function authSecretsError(value: string | undefined): string | null {
+  if (!value) return null;
+  const entries: string[] = value.split(",");
+  for (let i = 0; i < entries.length; i++) {
+    const entry: string = entries[i].trim();
+    const colon: number = entry.indexOf(":");
+    const version: number = colon === -1 ? NaN : Number(entry.slice(0, colon));
+    const secret: string = colon === -1 ? "" : entry.slice(colon + 1).trim();
+    if (!Number.isInteger(version) || version < 0 || !secret) {
+      return `BETTER_AUTH_SECRETS entry ${i + 1} is malformed. Expected "<version>:<secret>" entries separated by commas.`;
+    }
+    const error: string | null = authSecretError(secret);
+    if (error) return error.replace("BETTER_AUTH_SECRET", `BETTER_AUTH_SECRETS (version ${version})`);
+  }
+  return null;
+}

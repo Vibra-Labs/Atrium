@@ -2,6 +2,7 @@ import { describe, expect, it, mock } from "bun:test";
 import { ForbiddenException, NotFoundException } from "@nestjs/common";
 import { makeSignature } from "better-auth/crypto";
 import { McpAuthService } from "./mcp-auth.service";
+import { SessionCache } from "../auth/session-cache";
 import { hashOAuthToken, ORG_MEMBER_FIELDS } from "../common";
 import type { PrismaCall } from "../common/testing/prisma-args";
 
@@ -51,8 +52,9 @@ function build(
     $transaction: mock((ops: Promise<unknown>[]) => Promise.all(ops)),
   };
   const config = { getOrThrow: () => SECRET };
-  const service = new McpAuthService(prisma as never, config as never);
-  return { service, prisma };
+  const cache = new SessionCache();
+  const service = new McpAuthService(prisma as never, config as never, cache);
+  return { service, prisma, cache };
 }
 
 const token = { token: hashOAuthToken("tok"), userId: "u1", clientId: "c1", expiresAt: future, revoked: null, confirmation: null };
@@ -138,8 +140,11 @@ describe("McpAuthService grants", () => {
   });
 
   it("revokeGrant deletes the grant and tokens, but keeps the consent record", async () => {
-    const { service, prisma } = build({ grant });
+    const { service, prisma, cache } = build({ grant });
+    cache.setBearer("oauth:hash", { user: { id: "u1" }, session: {}, expiresAt: Date.now() + 30_000 } as never);
     await service.revokeGrant("g1", "u1", "org1", "admin");
+    // Or the app's cached token would keep working for up to 30 seconds.
+    expect(cache.getBearer("oauth:hash")).toBeUndefined();
     expect(prisma.oauthAccessToken.deleteMany).toHaveBeenCalledWith({ where: { userId: "u1", clientId: "c1" } });
     expect(prisma.oauthRefreshToken.deleteMany).toHaveBeenCalledWith({ where: { userId: "u1", clientId: "c1" } });
     expect(prisma.mcpGrant.delete).toHaveBeenCalledWith({ where: { id: "g1" } });

@@ -2,6 +2,8 @@ import { describe, expect, it, mock } from "bun:test";
 import { ForbiddenException, NotFoundException } from "@nestjs/common";
 import { ApiKeysService, hashApiKey, API_KEY_PREFIX } from "./api-keys.service";
 import { ORG_MEMBER_FIELDS } from "../common";
+import { SessionCache } from "../auth/session-cache";
+import type { CachedSession } from "../auth/session-cache";
 
 const user = {
   id: "u1", name: "Ada", email: "ada@test.com", emailVerified: true,
@@ -136,6 +138,18 @@ describe("ApiKeysService", () => {
     const stale = buildPrisma({ key: keyRow({ lastUsedAt: new Date(Date.now() - 120_000) }), member });
     await new ApiKeysService(stale as never, mail as never).resolve("atr_x");
     expect(stale.apiKey.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("revoke drops the key's cached session so it stops working at once", async () => {
+    const cache = new SessionCache();
+    const cached = { user: { id: "u1" }, session: {}, apiKeyId: "k1", expiresAt: Date.now() + 30_000 } as unknown as CachedSession;
+    cache.setBearer("apiKey:hash", cached);
+    const prisma = buildPrisma({ key: keyRow() });
+
+    await new ApiKeysService(prisma as never, mail as never, cache).revoke("k1", "org1");
+
+    expect(prisma.apiKey.update).toHaveBeenCalled();
+    expect(cache.getBearer("apiKey:hash")).toBeUndefined();
   });
 
   it("revoke throws NotFound for a key in another org", async () => {

@@ -1,5 +1,8 @@
-import { describe, test, expect } from "bun:test";
-import { isPrivateAddress, safeFetch, SsrfError } from "./safe-fetch";
+import { describe, test, expect, mock } from "bun:test";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import { isPrivateAddress, pinnedFetch, requestPinned, safeFetch, SsrfError } from "./safe-fetch";
+import type { PinnedRequestInit, Resolver } from "./safe-fetch";
 
 describe("isPrivateAddress — IPv4", () => {
   test("flags 0.0.0.0", () => {
@@ -172,5 +175,110 @@ describe("safeFetch — pre-flight guards", () => {
 
   test("rejects malformed URLs", async () => {
     await expect(safeFetch("not a url")).rejects.toBeInstanceOf(SsrfError);
+  });
+});
+
+describe("safeFetch — DNS rebinding", () => {
+  const PUBLIC_IP: string = "93.184.216.34";
+  const PRIVATE_IP: string = "169.254.169.254";
+
+  /** Answers a public address the first time and a private one after that, like a rebinding DNS server. */
+  function rebindingResolver(): Resolver & { mock: { calls: unknown[][] } } {
+    let calls: number = 0;
+    return mock((_hostname: string) => {
+      calls++;
+      return Promise.resolve([{ address: calls === 1 ? PUBLIC_IP : PRIVATE_IP, family: 4 }]);
+    });
+  }
+
+  function okRequest() {
+    return mock((_url: URL, _address: string, _init: PinnedRequestInit) =>
+      Promise.resolve(new Response("<html><title>hi</title></html>", { status: 200, headers: { "content-type": "text/html" } })),
+    );
+  }
+
+  test("connects to the address it checked, never resolving the host a second time", async () => {
+    const resolve = rebindingResolver();
+    const request = okRequest();
+
+    const result = await safeFetch("https://rebind.example/page", { resolve, request });
+
+    expect(result.status).toBe(200);
+    expect(resolve).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledTimes(1);
+    const [url, address] = request.mock.calls[0];
+    expect(url.hostname).toBe("rebind.example");
+    expect(address).toBe(PUBLIC_IP);
+    expect(request.mock.calls.some((call) => call[1] === PRIVATE_IP)).toBe(false);
+  });
+
+  test("re-checks every redirect hop and refuses one that now resolves privately", async () => {
+    const resolve = rebindingResolver();
+    const request = mock((_url: URL, _address: string, _init: PinnedRequestInit) =>
+      Promise.resolve(new Response(null, { status: 302, headers: { location: "https://rebind.example/next" } })),
+    );
+
+    await expect(safeFetch("https://rebind.example/start", { resolve, request })).rejects.toBeInstanceOf(SsrfError);
+
+    expect(resolve).toHaveBeenCalledTimes(2);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls[0][1]).toBe(PUBLIC_IP);
+  });
+
+  test("refuses a host with any private address", async () => {
+    const resolve: Resolver = () =>
+      Promise.resolve([
+        { address: PUBLIC_IP, family: 4 },
+        { address: "10.0.0.1", family: 4 },
+      ]);
+    const request = okRequest();
+    await expect(safeFetch("https://mixed.example/", { resolve, request })).rejects.toBeInstanceOf(SsrfError);
+    expect(request).not.toHaveBeenCalled();
+  });
+});
+
+describe("pinnedFetch", () => {
+  test("refuses schemes other than http(s)", async () => {
+    await expect(pinnedFetch(new URL("ftp://example.com/"), {})).rejects.toBeInstanceOf(SsrfError);
+  });
+
+  test("allowPrivate skips the address check but still pins the resolved address", async () => {
+    const request = mock((_url: URL, _address: string, _init: PinnedRequestInit) => Promise.resolve(new Response("ok")));
+    const resolve: Resolver = () => Promise.resolve([{ address: "10.0.0.5", family: 4 }]);
+    await pinnedFetch(new URL("http://lan.example/hook"), { method: "POST" }, { resolve, request, allowPrivate: true });
+    expect(request.mock.calls[0][1]).toBe("10.0.0.5");
+    await expect(pinnedFetch(new URL("http://lan.example/hook"), {}, { resolve, request })).rejects.toBeInstanceOf(
+      SsrfError,
+    );
+  });
+});
+
+describe("requestPinned", () => {
+  // Loopback only: proves the runtime connects to the given address while
+  // sending the URL's own host, with no DNS lookup of that host at all.
+  test("connects to the pinned address and keeps the URL's Host header", async () => {
+    const seen: { host?: string; method?: string; url?: string; body: string }[] = [];
+    const server = http.createServer((req, res) => {
+      let body: string = "";
+      req.on("data", (chunk: Buffer) => (body += chunk.toString()));
+      req.on("end", () => {
+        seen.push({ host: req.headers.host, method: req.method, url: req.url, body });
+        res.writeHead(201, { "content-type": "text/plain", "set-cookie": ["a=1", "b=2"] });
+        res.end("pinned");
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const { port } = server.address() as AddressInfo;
+    try {
+      const url = new URL(`http://does-not-resolve.invalid:${port}/hook?x=1`);
+      const res: Response = await requestPinned(url, "127.0.0.1", { method: "POST", body: "payload" });
+      expect(res.status).toBe(201);
+      expect(await res.text()).toBe("pinned");
+      expect(seen).toEqual([
+        { host: `does-not-resolve.invalid:${port}`, method: "POST", url: "/hook?x=1", body: "payload" },
+      ]);
+    } finally {
+      server.close();
+    }
   });
 });

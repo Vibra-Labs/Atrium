@@ -55,12 +55,6 @@ type AuthReq = Partial<
 @Injectable()
 export class SessionMiddleware implements NestMiddleware {
   /**
-   * API-key sessions, keyed by the key hash. Deliberately a separate map: the
-   * cookie branch trusts an attacker-controlled token, so a shared map would
-   * let anyone who learns a stored keyHash replay it as a session cookie.
-   */
-  private bearerCache = new Map<string, CachedSession>();
-  /**
    * Bad API keys cost a database lookup each, and the MCP controller skips the
    * global throttle, so failures are capped per IP before the lookup runs.
    */
@@ -79,7 +73,7 @@ export class SessionMiddleware implements NestMiddleware {
     private config: ConfigService,
     private lastSeen: LastSeenTracker,
     private prisma: PrismaService,
-    /** Cookie sessions, keyed by the raw session token. Shared so others can drop a user's entries. */
+    /** Cookie and bearer sessions. Shared so revocation elsewhere can drop a user's entries. */
     private cache: SessionCache = new SessionCache(),
   ) {}
 
@@ -115,11 +109,8 @@ export class SessionMiddleware implements NestMiddleware {
   private async applyBearer(authReq: AuthReq, token: string, kind: BearerKind): Promise<void> {
     // Cache under the hash so raw tokens are not held in memory.
     const cacheKey: string = `${kind}:${hashApiKey(token)}`;
-    let entry: CachedSession | undefined = this.bearerCache.get(cacheKey);
-    if (entry && entry.expiresAt <= Date.now()) {
-      this.bearerCache.delete(cacheKey);
-      entry = undefined;
-    }
+    // Kept apart from cookie sessions in the shared cache, so revocation can drop it.
+    let entry: CachedSession | undefined = this.cache.getBearer(cacheKey);
 
     if (!entry) {
       const ip: string = clientIp(authReq);
@@ -162,8 +153,7 @@ export class SessionMiddleware implements NestMiddleware {
         },
         expiresAt: now.getTime() + SESSION_CACHE_TTL,
       };
-      this.bearerCache.set(cacheKey, entry);
-      if (this.bearerCache.size > 1000) this.evict(this.bearerCache);
+      this.cache.setBearer(cacheKey, entry);
     }
 
     authReq.user = entry.user;
@@ -180,14 +170,6 @@ export class SessionMiddleware implements NestMiddleware {
     if (!user) return false;
     if (hasSecondFactor(user)) return !authReq.session?.secondFactor;
     return authReq.workspaceRequiresTwoFactor === true && isPrivilegedRole(authReq.member?.role);
-  }
-
-  /** Drops expired entries from a cache that has grown past its soft cap. */
-  private evict(cache: Map<string, CachedSession>): void {
-    const now: number = Date.now();
-    for (const [key, val] of cache) {
-      if (val.expiresAt < now) cache.delete(key);
-    }
   }
 
   async use(req: Request, _res: Response, next: NextFunction) {

@@ -116,6 +116,20 @@ docker compose up --build -d
 
 The unified image (`vibralabs/atrium`) bundles the API, web app, and a Caddy reverse proxy into a single container on port 8080. It works with any container platform — Docker Compose, Coolify, Portainer, Unraid, etc.
 
+### Upgrading
+
+Back up your database before upgrading. Releases are tagged (`vibralabs/atrium:X.Y.Z`, `X.Y`, `X`), so you can pin a version instead of `latest`.
+
+The schema is managed with versioned migrations, applied on startup with `prisma migrate deploy`.
+
+- **First start on a version with migrations:** an install created before migrations gets a one-time upgrade. Old columns are moved into their new homes (`task.completed` becomes `task.status`, and document details move from `file` to `document`), then the install is marked as migrated. If any other change would delete data, the container stops and says why. Back up, then either pin your previous version or start once with `ATRIUM_ACCEPT_DATA_LOSS=true`.
+- **Every start after that** applies only new migrations. Nothing else in the database is changed.
+- **Don't roll back to an image from before migrations.** Restore your backup instead.
+- **Using a connection pooler** (Supabase, PgBouncer): set `DIRECT_URL` to a direct or session connection (port 5432), not the transaction pooler (6543). Migrations need a session.
+- If `SKIP_DB_MIGRATE=true` (or the older `SKIP_DB_PUSH=true`) is set, nothing runs and you apply migrations yourself.
+
+See [Database migrations](docs/docker.md#database-migrations) for details.
+
 ### First Use
 
 1. Open [localhost:3000/signup](http://localhost:3000/signup) and create your account

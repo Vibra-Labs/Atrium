@@ -35,6 +35,16 @@ describe("isPrivateAddress — IPv4", () => {
     expect(isPrivateAddress("255.255.255.255")).toBe(true);
   });
 
+  test("flags the remaining special-purpose ranges", () => {
+    expect(isPrivateAddress("0.1.2.3")).toBe(true);
+    expect(isPrivateAddress("192.0.0.8")).toBe(true);
+    expect(isPrivateAddress("198.18.0.1")).toBe(true);
+    expect(isPrivateAddress("198.19.255.255")).toBe(true);
+    expect(isPrivateAddress("239.255.255.250")).toBe(true);
+    expect(isPrivateAddress("240.0.0.1")).toBe(true);
+    expect(isPrivateAddress("198.20.0.1")).toBe(false);
+  });
+
   test("allows typical public addresses", () => {
     expect(isPrivateAddress("1.1.1.1")).toBe(false);
     expect(isPrivateAddress("8.8.8.8")).toBe(false);
@@ -80,6 +90,59 @@ describe("isPrivateAddress — IPv6", () => {
     expect(isPrivateAddress("::ffff:7f00:1")).toBe(true); // ::ffff:127.0.0.1
     expect(isPrivateAddress("::ffff:a9fe:a9fe")).toBe(true); // ::ffff:169.254.169.254
     expect(isPrivateAddress("::ffff:101:101")).toBe(false); // ::ffff:1.1.1.1
+  });
+
+  test("flags IPv4-compatible addresses (::/96)", () => {
+    expect(isPrivateAddress("::127.0.0.1")).toBe(true);
+    expect(isPrivateAddress("::7f00:1")).toBe(true);
+    expect(isPrivateAddress("::a9fe:a9fe")).toBe(true);
+  });
+
+  test("flags NAT64 prefixes embedding a private IPv4", () => {
+    expect(isPrivateAddress("64:ff9b::127.0.0.1")).toBe(true);
+    expect(isPrivateAddress("64:ff9b::7f00:1")).toBe(true);
+    expect(isPrivateAddress("64:ff9b::a9fe:a9fe")).toBe(true);
+    expect(isPrivateAddress("64:ff9b:1::7f00:1")).toBe(true);
+    // NAT64 to a public IPv4 is fine.
+    expect(isPrivateAddress("64:ff9b::1.1.1.1")).toBe(false);
+  });
+
+  test("flags 6to4 (2002::/16) embedding a private IPv4", () => {
+    expect(isPrivateAddress("2002:7f00:1::")).toBe(true);
+    expect(isPrivateAddress("2002:c0a8:101::1")).toBe(true); // 192.168.1.1
+    expect(isPrivateAddress("2002:a9fe:a9fe::")).toBe(true);
+    expect(isPrivateAddress("2002:101:101::1")).toBe(false); // 1.1.1.1
+  });
+
+  test("flags the whole link-local fe80::/10 and site-local fec0::/10", () => {
+    expect(isPrivateAddress("fe90::1")).toBe(true);
+    expect(isPrivateAddress("feb0::1")).toBe(true);
+    expect(isPrivateAddress("febf:ffff::1")).toBe(true);
+    expect(isPrivateAddress("fec0::1")).toBe(true);
+    expect(isPrivateAddress("feff::1")).toBe(true);
+  });
+
+  test("flags Teredo, documentation and discard-only prefixes", () => {
+    expect(isPrivateAddress("2001::1")).toBe(true);
+    expect(isPrivateAddress("2001:0:4136:e378:8000:63bf:3fff:fdd2")).toBe(true);
+    expect(isPrivateAddress("2001:db8::1")).toBe(true);
+    expect(isPrivateAddress("100::1")).toBe(true);
+  });
+
+  test("handles zone ids, brackets, uppercase and dotted tails", () => {
+    expect(isPrivateAddress("fe80::1%eth0")).toBe(true);
+    expect(isPrivateAddress("[::1]")).toBe(true);
+    expect(isPrivateAddress("FE80::ABCD")).toBe(true);
+    expect(isPrivateAddress("::FFFF:127.0.0.1")).toBe(true);
+    expect(isPrivateAddress("0:0:0:0:0:ffff:127.0.0.1")).toBe(true);
+    expect(isPrivateAddress("[2606:4700:4700::1111]")).toBe(false);
+  });
+
+  test("malformed IPv6 is treated as unsafe", () => {
+    expect(isPrivateAddress("1::2::3")).toBe(true);
+    expect(isPrivateAddress("12345::1")).toBe(true);
+    expect(isPrivateAddress("1:2:3:4:5:6:7:8:9")).toBe(true);
+    expect(isPrivateAddress("::ffff:300.0.0.1")).toBe(true);
   });
 
   test("allows typical public IPv6", () => {

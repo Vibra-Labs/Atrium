@@ -5,6 +5,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  ServiceUnavailableException,
 } from "@nestjs/common";
 import * as Sentry from "@sentry/nestjs";
 import type { Member } from "@atrium/database";
@@ -13,9 +14,18 @@ import { ContactsService } from "../contacts/contacts.service";
 import type { PortalProfile } from "../contacts/contacts.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuthService } from "../auth/auth.service";
+import { OTHER_WORKSPACE_MESSAGE, tiedToOtherWorkspace } from "../auth/admin-reset";
+import { MailService } from "../mail/mail.service";
 import { UpdateClientProfileDto } from "./client-profile.dto";
 import type { MemberKind } from "./clients.dto";
 import { MCP_ACTOR_ROLES, paginatedResponse, revokeMemberCredentials } from "../common";
+
+/**
+ * An admin's "Send password reset link". When this workspace can send email
+ * the link goes only to the person; the admin sees it only when nothing could
+ * deliver it (self-hosted without email).
+ */
+export type AdminResetResult = { emailed: true; email: string } | { emailed: false; email: string; url: string };
 
 @Injectable()
 export class ClientsService {
@@ -26,6 +36,7 @@ export class ClientsService {
     private authService: AuthService,
     private contactSync: ContactSyncService,
     private contacts: ContactsService,
+    private mail: MailService,
   ) {}
 
   async generateResetLink(
@@ -33,12 +44,7 @@ export class ClientsService {
     orgId: string,
     requestingUserId: string,
     requestingRole: string,
-  ): Promise<{
-    url: string;
-    email: string;
-    emailSent: boolean;
-    emailViaOrgConfig: boolean;
-  }> {
+  ): Promise<AdminResetResult> {
     const member = await this.prisma.member.findFirst({
       where: { id: memberId, organizationId: orgId },
       include: { user: { select: { id: true, email: true } } },
@@ -53,26 +59,22 @@ export class ClientsService {
       throw new ForbiddenException("Only owners can reset another owner");
     }
     // The password is account-wide: resetting it from here would hand this
-    // workspace's admin a way into every other workspace the person is in.
-    const otherWorkspace = await this.prisma.member.findFirst({
-      where: { userId: member.userId, organizationId: { not: orgId } },
-      select: { id: true },
-    });
-    if (otherWorkspace) {
-      throw new ConflictException(
-        "This person also belongs to another workspace, so their password can't be reset from here. " +
-          "They can use \"Forgot password\" on the sign-in page.",
-      );
+    // workspace's admin a way into every other workspace the person is in, or
+    // is about to join. Checked again when the link is used (see admin-reset.ts).
+    if (await tiedToOtherWorkspace(this.prisma, member.user, orgId)) {
+      throw new ConflictException(OTHER_WORKSPACE_MESSAGE);
     }
 
-    const { url, emailSent, emailViaOrgConfig } =
-      await this.authService.generateResetLink(member.user.email);
-    return {
-      url,
-      email: member.user.email,
-      emailSent,
-      emailViaOrgConfig,
-    };
+    const email: string = member.user.email;
+    const canEmail: boolean = await this.mail.canSend(orgId);
+    const { url, emailSent } = await this.authService.generateResetLink(email, orgId);
+    if (!canEmail) return { emailed: false, email, url };
+    if (!emailSent) {
+      throw new ServiceUnavailableException(
+        "The reset email couldn't be sent. Check your workspace's email settings and try again.",
+      );
+    }
+    return { emailed: true, email };
   }
 
   async removeMember(

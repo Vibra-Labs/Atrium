@@ -3,6 +3,7 @@ import {
   BadRequestException,
   NotFoundException,
   ForbiddenException,
+  ServiceUnavailableException,
   Logger,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
@@ -23,6 +24,13 @@ import { getCurrency } from "../common/helpers/currency";
 interface StripeConfig {
   stripe: Stripe;
   stripeAccount?: string;
+}
+
+/** True when Stripe says the requested object does not exist. */
+function isStripeResourceMissing(err: unknown): boolean {
+  if (typeof err !== "object" || err === null) return false;
+  const { code, statusCode } = err as { code?: unknown; statusCode?: unknown };
+  return code === "resource_missing" || statusCode === 404;
 }
 
 @Injectable()
@@ -485,8 +493,14 @@ export class PaymentsService {
           config.stripeAccount ? { stripeAccount: config.stripeAccount } : undefined,
         );
       } catch (err) {
-        // Session expired or invalid, create a new one
-        this.logger.warn(`Could not retrieve checkout session for invoice ${invoice.id}`, err);
+        // Only a session Stripe no longer has may be replaced. Any other error
+        // (network, Stripe outage) could hide a debit that is still clearing,
+        // and a new session would let the client pay twice.
+        if (!isStripeResourceMissing(err)) {
+          this.logger.error(`Could not retrieve checkout session for invoice ${invoice.id}`, err);
+          throw new ServiceUnavailableException("Could not check this invoice's payment status. Try again shortly.");
+        }
+        this.logger.warn(`Checkout session for invoice ${invoice.id} no longer exists; creating a new one`);
       }
       if (existingSession?.status === "open" && existingSession.url) {
         return { url: existingSession.url };

@@ -1,33 +1,73 @@
 import type { PrismaClient } from "@atrium/database";
 
-export type UnprovenAccessClient = Pick<PrismaClient, "$transaction" | "account" | "session">;
+export type UnprovenAccessClient = Pick<
+  PrismaClient,
+  | "$transaction"
+  | "account"
+  | "session"
+  | "passkey"
+  | "twoFactor"
+  | "user"
+  | "apiKey"
+  | "mcpGrant"
+  | "mcpPendingGrant"
+  | "oauthAccessToken"
+  | "oauthRefreshToken"
+>;
 
 export interface RevokedAccess {
   passwords: number;
   sessions: number;
+  passkeys: number;
+  twoFactor: number;
+  apiKeys: number;
+  mcpGrants: number;
+  oauthTokens: number;
 }
 
 /**
- * Removes the password and every other session of an account whose email
- * address a magic link has just proven for the first time, keeping only the
- * session that proved it.
+ * Removes every way into an account whose email address has just been proven
+ * for the first time, keeping only the session that proved it: passwords,
+ * other sessions, passkeys, the authenticator app, API keys and connected MCP
+ * apps.
  *
- * Whoever holds an invite link can sign up with the invitee's address and a
- * password of their own. When the real person later signs in by magic link
- * they land in that same account, so that password may belong to someone else.
+ * Whoever holds an invite link (or simply knows the address) can create the
+ * account first and set all of these up. When the real person later proves
+ * the inbox is theirs, by a magic link or a verify-email link opened away from
+ * the browser that signed up, anything set up before that may belong to
+ * someone else.
  *
- * Better Auth 1.7 already does this on /magic-link/verify; this keeps it true
- * if that ever changes. Second factors are deliberately left alone: removing
- * them would let the link alone skip 2FA.
+ * Second factors go too: the account never had a proven owner, so a factor on
+ * it proves nothing, and leaving an attacker's TOTP would lock the real person
+ * out. Enrolling one now requires a confirmed email (see email-proof.ts).
+ * OAuth consent rows stay: they grant nothing without an McpGrant (see
+ * McpAuthService.revokeGrant).
  */
 export async function revokeUnprovenAccess(
   prisma: UnprovenAccessClient,
   userId: string,
   keepSessionToken: string,
 ): Promise<RevokedAccess> {
-  const [passwords, sessions] = await prisma.$transaction([
-    prisma.account.deleteMany({ where: { userId, providerId: "credential" } }),
-    prisma.session.deleteMany({ where: { userId, token: { not: keepSessionToken } } }),
-  ]);
-  return { passwords: passwords.count, sessions: sessions.count };
+  const [passwords, sessions, passkeys, twoFactor, , apiKeys, mcpGrants, , accessTokens, refreshTokens] =
+    await prisma.$transaction([
+      prisma.account.deleteMany({ where: { userId, providerId: "credential" } }),
+      prisma.session.deleteMany({ where: { userId, token: { not: keepSessionToken } } }),
+      prisma.passkey.deleteMany({ where: { userId } }),
+      prisma.twoFactor.deleteMany({ where: { userId } }),
+      prisma.user.update({ where: { id: userId }, data: { twoFactorEnabled: false } }),
+      prisma.apiKey.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } }),
+      prisma.mcpGrant.deleteMany({ where: { userId } }),
+      prisma.mcpPendingGrant.deleteMany({ where: { userId } }),
+      prisma.oauthAccessToken.deleteMany({ where: { userId } }),
+      prisma.oauthRefreshToken.deleteMany({ where: { userId } }),
+    ]);
+  return {
+    passwords: passwords.count,
+    sessions: sessions.count,
+    passkeys: passkeys.count,
+    twoFactor: twoFactor.count,
+    apiKeys: apiKeys.count,
+    mcpGrants: mcpGrants.count,
+    oauthTokens: accessTokens.count + refreshTokens.count,
+  };
 }

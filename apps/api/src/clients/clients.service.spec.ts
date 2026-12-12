@@ -5,6 +5,7 @@ import {
   ConflictException,
   BadRequestException,
   ForbiddenException,
+  ServiceUnavailableException,
 } from "@nestjs/common";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { AuthService } from "../auth/auth.service";
@@ -32,6 +33,9 @@ const mockPrisma = {
   projectClient: {
     deleteMany: mock(() => Promise.resolve({ count: 0 })),
   },
+  invitation: {
+    findFirst: mock((_args: unknown): Promise<unknown> => Promise.resolve(null)),
+  },
   apiKey: {
     updateMany: mock(() => Promise.resolve({ count: 0 })),
   },
@@ -54,6 +58,10 @@ const mockAuthService = {
       emailViaOrgConfig: true,
     }),
   ),
+};
+
+const mockMail = {
+  canSend: mock((_organizationId?: string): Promise<boolean> => Promise.resolve(false)),
 };
 
 // ---------------------------------------------------------------------------
@@ -86,6 +94,7 @@ describe("ClientsService", () => {
       mockAuthService as unknown as AuthService,
       mockContactSync as never,
       {} as never,
+      mockMail as never,
     );
     mockContactSync.detachMember.mockClear();
     mockContactSync.syncRoleChange.mockClear();
@@ -98,6 +107,10 @@ describe("ClientsService", () => {
     mockPrisma.projectClient.deleteMany.mockClear();
     mockPrisma.$transaction.mockClear();
     mockAuthService.generateResetLink.mockClear();
+    mockPrisma.invitation.findFirst.mockReset();
+    mockPrisma.invitation.findFirst.mockImplementation(() => Promise.resolve(null));
+    mockMail.canSend.mockReset();
+    mockMail.canSend.mockImplementation(() => Promise.resolve(false));
   });
 
   // -------------------------------------------------------------------------
@@ -592,39 +605,12 @@ describe("ClientsService", () => {
       expect(result.email).toBe("user-owner-2@test.com");
       expect(mockAuthService.generateResetLink).toHaveBeenCalledWith(
         "user-owner-2@test.com",
-      );
-    });
-
-    it("returns the URL and email when admin resets a regular member", async () => {
-      const member = memberWithUser({
-        id: "member-1",
-        userId: "user-target",
-        role: "member",
-      });
-      givenMember(member);
-
-      const result = await service.generateResetLink(
-        "member-1",
         "org-1",
-        "user-admin",
-        "admin",
-      );
-
-      expect(result.email).toBe("user-target@test.com");
-      expect(result.url).toContain("/reset-password/");
-      expect(result.emailSent).toBe(true);
-      expect(mockAuthService.generateResetLink).toHaveBeenCalledWith(
-        "user-target@test.com",
       );
     });
 
-    it("propagates emailSent=false when email delivery is not configured", async () => {
-      const member = memberWithUser({
-        id: "member-1",
-        userId: "user-target",
-        role: "member",
-      });
-      givenMember(member);
+    it("returns the URL for the admin to share when the workspace can't send email", async () => {
+      givenMember(memberWithUser({ id: "member-1", userId: "user-target", role: "member" }));
       mockAuthService.generateResetLink.mockReturnValueOnce(
         Promise.resolve({
           url: "https://api.test/api/auth/reset-password/xyz",
@@ -633,15 +619,57 @@ describe("ClientsService", () => {
         }),
       );
 
-      const result = await service.generateResetLink(
-        "member-1",
-        "org-1",
-        "user-admin",
-        "admin",
+      const result = await service.generateResetLink("member-1", "org-1", "user-admin", "admin");
+
+      expect(result).toEqual({
+        emailed: false,
+        email: "user-target@test.com",
+        url: "https://api.test/api/auth/reset-password/xyz",
+      });
+      expect(mockMail.canSend).toHaveBeenCalledWith("org-1");
+      expect(mockAuthService.generateResetLink).toHaveBeenCalledWith("user-target@test.com", "org-1");
+    });
+
+    it("emails the link and never returns it when the workspace can send email", async () => {
+      givenMember(memberWithUser({ id: "member-1", userId: "user-target", role: "member" }));
+      mockMail.canSend.mockImplementation(() => Promise.resolve(true));
+
+      const result = await service.generateResetLink("member-1", "org-1", "user-admin", "admin");
+
+      expect(result).toEqual({ emailed: true, email: "user-target@test.com" });
+      expect(JSON.stringify(result)).not.toContain("reset-password");
+    });
+
+    it("says so when the email could not be sent, still without the link", async () => {
+      givenMember(memberWithUser({ id: "member-1", userId: "user-target", role: "member" }));
+      mockMail.canSend.mockImplementation(() => Promise.resolve(true));
+      mockAuthService.generateResetLink.mockReturnValueOnce(
+        Promise.resolve({
+          url: "https://api.test/api/auth/reset-password/xyz",
+          emailSent: false,
+          emailViaOrgConfig: true,
+        }),
       );
 
-      expect(result.emailSent).toBe(false);
-      expect(result.emailViaOrgConfig).toBe(false);
+      await expect(
+        service.generateResetLink("member-1", "org-1", "user-admin", "admin"),
+      ).rejects.toBeInstanceOf(ServiceUnavailableException);
+    });
+
+    it("refuses when the person has an open invitation to another workspace", async () => {
+      givenMember(memberWithUser({ id: "member-1", userId: "user-target", role: "member" }));
+      mockPrisma.invitation.findFirst.mockImplementation(() => Promise.resolve({ id: "inv-elsewhere" }));
+
+      await expect(
+        service.generateResetLink("member-1", "org-1", "user-admin", "admin"),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(mockAuthService.generateResetLink).not.toHaveBeenCalled();
+      const [args] = mockPrisma.invitation.findFirst.mock.calls[0] as unknown as [
+        { where: { email: unknown; organizationId: unknown; status: string } },
+      ];
+      expect(args.where.email).toEqual({ equals: "user-target@test.com", mode: "insensitive" });
+      expect(args.where.organizationId).toEqual({ not: "org-1" });
+      expect(args.where.status).toBe("pending");
     });
 
     it("scopes member lookup to the caller's org", async () => {

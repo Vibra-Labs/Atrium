@@ -210,7 +210,7 @@ test.describe("Admin Reset Password", () => {
     await ownerPage.getByRole("button", { name: /generate link/i }).click();
 
     // No link is shown; the admin is told why and where the person can go instead.
-    await expect(ownerPage.getByText(/also belongs to another workspace/i)).toBeVisible({ timeout: 10000 });
+    await expect(ownerPage.getByText(/also belongs to, or is invited to, another workspace/i)).toBeVisible({ timeout: 10000 });
     await expect(ownerPage.getByRole("heading", { name: /password reset link/i })).toHaveCount(0);
 
     await ownerCtx.close();

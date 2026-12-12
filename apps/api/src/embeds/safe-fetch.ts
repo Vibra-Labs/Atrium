@@ -7,97 +7,146 @@ import { isIP } from "net";
  * unfurler to fetch arbitrary URLs safely.
  */
 
-// IPv4 CIDR ranges we refuse to connect to.
-const PRIVATE_V4: [number, number][] = [
-  // [network, mask-bit-count]
-  ipv4ToInt("0.0.0.0") >>> 0 as unknown as [number, number][][0] as any, // placeholder, filled below
-];
-
-function ipv4ToInt(ip: string): number {
-  const parts = ip.split(".").map((p) => parseInt(p, 10));
-  if (parts.length !== 4 || parts.some((n) => isNaN(n) || n < 0 || n > 255)) {
-    return -1;
-  }
-  return (
-    ((parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3]) >>> 0
-  );
-}
+// ── IPv4 ──
 
 interface CidrV4 {
   network: number;
-  maskBits: number;
+  bits: number;
 }
 
-function cidr(ip: string, bits: number): CidrV4 {
-  return { network: ipv4ToInt(ip), maskBits: bits };
+/** Parses a dotted quad to an unsigned 32-bit number, or null if malformed. */
+function parseIPv4(ip: string): number | null {
+  const parts: string[] = ip.split(".");
+  if (parts.length !== 4) return null;
+  let n: number = 0;
+  for (const part of parts) {
+    if (!/^\d{1,3}$/.test(part)) return null;
+    const octet: number = parseInt(part, 10);
+    if (octet > 255) return null;
+    n = n * 256 + octet;
+  }
+  return n;
 }
 
-// Reset PRIVATE_V4 with real data now that helpers exist.
-(PRIVATE_V4 as unknown as CidrV4[]).length = 0;
-(PRIVATE_V4 as unknown as CidrV4[]).push(
-  cidr("0.0.0.0", 8), // "this network"
-  cidr("10.0.0.0", 8), // private
-  cidr("100.64.0.0", 10), // carrier-grade NAT
-  cidr("127.0.0.0", 8), // loopback
-  cidr("169.254.0.0", 16), // link-local (incl. 169.254.169.254 AWS metadata)
-  cidr("172.16.0.0", 12), // private
-  cidr("192.0.0.0", 24), // IETF protocol assignments
-  cidr("192.0.2.0", 24), // TEST-NET-1
-  cidr("192.168.0.0", 16), // private
-  cidr("198.18.0.0", 15), // network interconnect benchmarks
-  cidr("198.51.100.0", 24), // TEST-NET-2
-  cidr("203.0.113.0", 24), // TEST-NET-3
-  cidr("224.0.0.0", 4), // multicast
-  cidr("240.0.0.0", 4), // reserved + broadcast (255.255.255.255)
-);
+function cidrV4(ip: string, bits: number): CidrV4 {
+  return { network: parseIPv4(ip) as number, bits };
+}
+
+// IPv4 ranges we refuse to connect to.
+const PRIVATE_V4: readonly CidrV4[] = [
+  cidrV4("0.0.0.0", 8), // "this network"
+  cidrV4("10.0.0.0", 8), // private
+  cidrV4("100.64.0.0", 10), // carrier-grade NAT
+  cidrV4("127.0.0.0", 8), // loopback
+  cidrV4("169.254.0.0", 16), // link-local (incl. 169.254.169.254 cloud metadata)
+  cidrV4("172.16.0.0", 12), // private
+  cidrV4("192.0.0.0", 24), // IETF protocol assignments
+  cidrV4("192.0.2.0", 24), // TEST-NET-1
+  cidrV4("192.168.0.0", 16), // private
+  cidrV4("198.18.0.0", 15), // network interconnect benchmarks
+  cidrV4("198.51.100.0", 24), // TEST-NET-2
+  cidrV4("203.0.113.0", 24), // TEST-NET-3
+  cidrV4("224.0.0.0", 4), // multicast
+  cidrV4("240.0.0.0", 4), // reserved + broadcast (255.255.255.255)
+];
+
+function isPrivateIPv4Int(n: number): boolean {
+  return PRIVATE_V4.some((range: CidrV4): boolean => {
+    const mask: number = range.bits === 0 ? 0 : (~0 << (32 - range.bits)) >>> 0;
+    return ((n & mask) >>> 0) === ((range.network & mask) >>> 0);
+  });
+}
 
 function isPrivateIPv4(ip: string): boolean {
-  const n = ipv4ToInt(ip);
-  if (n === -1) return true; // malformed → treat as unsafe
-  for (const range of PRIVATE_V4 as unknown as CidrV4[]) {
-    const mask = range.maskBits === 0 ? 0 : (~0 << (32 - range.maskBits)) >>> 0;
-    if ((n & mask) === (range.network & mask)) return true;
-  }
-  return false;
+  const n: number | null = parseIPv4(ip);
+  return n === null || isPrivateIPv4Int(n); // malformed → treat as unsafe
 }
+
+// ── IPv6 ──
 
 /**
- * The canonical text form of an IPv6 address, so "0:0::1" compares as "::1".
- * A mapped IPv4 address comes back as dotted quad ("::ffff:7f00:1" → "::ffff:127.0.0.1").
+ * Parses an IPv6 address (any compressed form, optional dotted-quad tail,
+ * zone id and brackets already stripped) to a 128-bit value, or null if malformed.
  */
-function canonicalIPv6(ip: string): string {
-  let canonical: string;
-  try {
-    canonical = new URL(`http://[${ip}]`).hostname.slice(1, -1);
-  } catch {
-    return ip.toLowerCase(); // e.g. a zone id ("fe80::1%eth0"), which URL rejects
+function parseIPv6(ip: string): bigint | null {
+  let text: string = ip.toLowerCase();
+  // A dotted-quad tail ("::ffff:1.2.3.4") stands for the last two groups.
+  const lastColon: number = text.lastIndexOf(":");
+  if (text.includes(".", lastColon)) {
+    const v4: number | null = parseIPv4(text.slice(lastColon + 1));
+    if (v4 === null) return null;
+    text = `${text.slice(0, lastColon + 1)}${(v4 >>> 16).toString(16)}:${(v4 & 0xffff).toString(16)}`;
   }
-  const mappedHex = canonical.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
-  if (!mappedHex) return canonical;
-  const high = parseInt(mappedHex[1], 16);
-  const low = parseInt(mappedHex[2], 16);
-  return `::ffff:${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`;
+
+  const halves: string[] = text.split("::");
+  if (halves.length > 2) return null;
+  const toGroups = (part: string): string[] => (part === "" ? [] : part.split(":"));
+  const head: string[] = toGroups(halves[0]);
+  const tail: string[] = halves.length === 2 ? toGroups(halves[1]) : [];
+  const given: number = head.length + tail.length;
+  if (halves.length === 2 ? given > 7 : given !== 8) return null;
+
+  const groups: string[] = [...head, ...Array<string>(8 - given).fill("0"), ...tail];
+  let value: bigint = 0n;
+  for (const group of groups) {
+    if (!/^[0-9a-f]{1,4}$/.test(group)) return null;
+    value = (value << 16n) | BigInt(parseInt(group, 16));
+  }
+  return value;
 }
 
+interface CidrV6 {
+  network: bigint;
+  bits: number;
+  /** Bit offset (from the top) of an embedded IPv4 address to check instead of blocking outright. */
+  embeddedV4At?: number;
+}
+
+function cidrV6(ip: string, bits: number, embeddedV4At?: number): CidrV6 {
+  return { network: parseIPv6(ip) as bigint, bits, embeddedV4At };
+}
+
+function inCidrV6(value: bigint, range: CidrV6): boolean {
+  const shift: bigint = BigInt(128 - range.bits);
+  return value >> shift === range.network >> shift;
+}
+
+// IPv6 ranges we refuse to connect to, or whose embedded IPv4 we check.
+const SPECIAL_V6: readonly CidrV6[] = [
+  cidrV6("::ffff:0:0", 96, 96), // IPv4-mapped
+  cidrV6("::ffff:0:0:0", 96, 96), // IPv4-translated (SIIT)
+  cidrV6("64:ff9b::", 96, 96), // NAT64 well-known prefix
+  cidrV6("2002::", 16, 16), // 6to4: IPv4 in bits 16..47
+  cidrV6("::", 96), // unspecified, loopback and deprecated IPv4-compatible
+  cidrV6("64:ff9b:1::", 48), // NAT64 local-use (network-specific layout)
+  cidrV6("100::", 64), // discard-only
+  cidrV6("2001::", 32), // Teredo (tunnels to an arbitrary IPv4)
+  cidrV6("2001:db8::", 32), // documentation
+  cidrV6("fc00::", 7), // unique local
+  cidrV6("fe80::", 10), // link-local
+  cidrV6("fec0::", 10), // site-local (deprecated)
+  cidrV6("ff00::", 8), // multicast
+];
+
 function isPrivateIPv6(ip: string): boolean {
-  const lower = canonicalIPv6(ip);
-  if (lower === "::1") return true; // loopback
-  if (lower === "::") return true; // unspecified
-  if (lower.startsWith("fe80:") || lower.startsWith("fe80::")) return true; // link-local
-  if (lower.startsWith("fc") || lower.startsWith("fd")) return true; // ULA fc00::/7
-  if (lower.startsWith("ff")) return true; // multicast ff00::/8
-  // IPv4-mapped: ::ffff:a.b.c.d
-  const mapped = lower.match(/^::ffff:(.+)$/);
-  if (mapped) {
-    return isPrivateIPv4(mapped[1]);
-  }
-  return false;
+  const value: bigint | null = parseIPv6(ip.replace(/%.*$/, "")); // drop a zone id ("fe80::1%eth0")
+  if (value === null) return true; // malformed → treat as unsafe
+  const range: CidrV6 | undefined = SPECIAL_V6.find((r: CidrV6): boolean => inCidrV6(value, r));
+  if (!range) return false;
+  if (range.embeddedV4At === undefined) return true;
+  const v4: number = Number((value >> BigInt(96 - range.embeddedV4At)) & 0xffffffffn);
+  return isPrivateIPv4Int(v4);
+}
+
+/** Strips the brackets a URL puts around an IPv6 host ("[::1]" → "::1"). */
+function unbracket(host: string): string {
+  return host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
 }
 
 export function isPrivateAddress(ip: string): boolean {
-  const family = isIP(ip);
-  if (family === 4) return isPrivateIPv4(ip);
-  if (family === 6) return isPrivateIPv6(ip);
+  const address: string = unbracket(ip.trim());
+  if (isIP(address) === 4) return isPrivateIPv4(address);
+  if (address.includes(":")) return isPrivateIPv6(address);
   return true; // not a valid IP
 }
 
@@ -112,8 +161,9 @@ export class SsrfError extends Error {
  * Check that `hostname` resolves to a public IP. Throws `SsrfError` otherwise.
  * If the hostname IS an IP literal, validates that directly.
  */
-export async function assertHostnameIsPublic(hostname: string): Promise<void> {
-  if (isIP(hostname)) {
+export async function assertHostnameIsPublic(host: string): Promise<void> {
+  const hostname: string = unbracket(host);
+  if (isIP(hostname) || hostname.includes(":")) {
     if (isPrivateAddress(hostname)) {
       throw new SsrfError(`Refusing to fetch private address: ${hostname}`);
     }

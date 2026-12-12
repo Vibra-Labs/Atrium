@@ -11,7 +11,7 @@ function build(contact: { id: string } | null, role = "admin") {
     updatePortalProfile: mock(() => Promise.resolve(profile)),
   };
   const prisma = { member: { findFirst: mock(() => Promise.resolve({ role })) } };
-  const service = new ClientsService(prisma as never, {} as never, contactSync as never, contacts as never);
+  const service = new ClientsService(prisma as never, {} as never, contactSync as never, contacts as never, {} as never);
   return { service, contactSync, contacts };
 }
 

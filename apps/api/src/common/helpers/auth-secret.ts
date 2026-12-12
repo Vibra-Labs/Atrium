@@ -1,9 +1,12 @@
-/** Placeholder secrets that ship in this repo's compose files, .env.example and docs. */
+/** Secret values that are public: this repo's compose files, .env.example, docs, CI workflows and specs. */
 const KNOWN_PLACEHOLDERS: ReadonlySet<string> = new Set([
   "change-me-in-production",
   "change-me-in-production-min-32-chars",
   "change-me-to-a-random-string-at-least-32-chars",
   "your-secret-here",
+  "ci-test-secret-that-is-at-least-32-chars",
+  "ci-smoke-secret-that-is-at-least-32-chars",
+  "a-very-long-secret-for-testing-purposes-at-least-32",
 ]);
 
 const MIN_LENGTH: number = 32;

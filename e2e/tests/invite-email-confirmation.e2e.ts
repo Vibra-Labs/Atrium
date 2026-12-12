@@ -151,15 +151,47 @@ test.describe("Invites need a confirmed email when the workspace can send one", 
       await expect(page).toHaveURL(/\/portal/, { timeout: 20000 });
       expect(await memberCount(invitationId, clientEmail)).toBe(1);
 
-      // They confirmed their own sign-up, so their password still works.
+      // Opened away from the browser that signed up, so whoever set the password is unproven:
+      // the password and that browser's session are gone, and only the inbox holder is in.
+      const signIn = await page.request.post(`${API_URL}/api/auth/sign-in/email`, {
+        data: { email: clientEmail, password },
+        headers: { Origin: WEB_URL },
+      });
+      expect(signIn.ok()).toBe(false);
+      const oldSession = await signUpPage.request.get(`${API_URL}/api/auth/get-session`);
+      expect(await oldSession.json()).toBeNull();
+    } finally {
+      await signUpContext.close();
+      await mailContext.close();
+      await ownerContext.close();
+    }
+  });
+
+  test("confirming in the same browser that signed up keeps the password", async ({ browser }) => {
+    const { ownerContext, owner } = await workspaceWithEmail(browser, "iec-same");
+    const clientEmail: string = uniqueEmail("iec-same-client");
+    const password = "Invitee123!";
+    const invitationId: string = await inviteClient(owner, clientEmail);
+    const context: BrowserContext = await browser.newContext({ storageState: undefined });
+
+    try {
+      const page: Page = await context.newPage();
+      await signUpWithPassword(page, invitationId, clientEmail, password);
+      await expect(page.getByRole("heading", { name: /check your inbox/i })).toBeVisible({ timeout: 20000 });
+
+      await page.goto(
+        emailVerificationLink(clientEmail, await userIdFor(clientEmail), `${WEB_URL}/accept-invite?id=${invitationId}`),
+      );
+      await expect(page).toHaveURL(/\/portal/, { timeout: 20000 });
+      expect(await memberCount(invitationId, clientEmail)).toBe(1);
+
       const signIn = await page.request.post(`${API_URL}/api/auth/sign-in/email`, {
         data: { email: clientEmail, password },
         headers: { Origin: WEB_URL },
       });
       expect(signIn.ok()).toBe(true);
     } finally {
-      await signUpContext.close();
-      await mailContext.close();
+      await context.close();
       await ownerContext.close();
     }
   });

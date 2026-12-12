@@ -74,7 +74,7 @@ beforeAll(async () => {
   await prisma.user.create({ data: { id: `admin-${stamp}`, name: "Admin", email: `admin-${stamp}@test.com` } });
   await prisma.member.create({ data: { id: `m-${stamp}`, organizationId: orgId, userId: `admin-${stamp}`, role: "admin" } });
 
-  apiKeys = new ApiKeysService(prisma);
+  apiKeys = new ApiKeysService(prisma, { canSend: async (): Promise<boolean> => false } as never);
   const created = await apiKeys.create("integration", `admin-${stamp}`, orgId);
   adminKey = created.key;
 
@@ -86,7 +86,7 @@ beforeAll(async () => {
   // the tools do not depend on; every method is a resolved no-op.
   const noop = new Proxy({}, { get: () => () => Promise.resolve() }) as never;
   const contacts = new ContactsService(prisma, new ContactRevenueService(prisma));
-  clients = new ClientsService(prisma, {} as never, new ContactSyncService(prisma), contacts);
+  clients = new ClientsService(prisma, {} as never, new ContactSyncService(prisma), contacts, {} as never);
   const lastSeenStub = { touch: async (): Promise<void> => undefined } as never;
   const middleware = new SessionMiddleware(authStub, apiKeys, mcpAuthStub, configStub, lastSeenStub, prisma);
   const mcp = new McpService(

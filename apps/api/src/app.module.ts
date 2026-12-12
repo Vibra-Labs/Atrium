@@ -54,6 +54,7 @@ import { PreviewModeGuard } from "./auth/preview-mode.guard";
 import { AllExceptionsFilter } from "./common";
 import { CsrfGuard } from "./common/guards/csrf.guard";
 import { PlanGuard } from "./common/guards/plan.guard";
+import { redactUrl } from "./common/helpers/redact-url";
 
 @Module({
   imports: [
@@ -71,7 +72,8 @@ import { PlanGuard } from "./common/guards/plan.guard";
         serializers: {
           req: (req: IncomingMessage) => ({
             method: req.method,
-            url: req.url,
+            // Query values and path tokens (magic links, signing links, reset tokens) stay out of logs.
+            url: redactUrl(req.url),
           }),
           res: (res: ServerResponse) => ({
             statusCode: res.statusCode,

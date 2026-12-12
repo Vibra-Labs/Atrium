@@ -22,8 +22,8 @@ function makeRes() {
   return { status, send, _codes: codes } as unknown as Response & { status: typeof status; _codes: number[] };
 }
 
-function makeReq(ip: string) {
-  return { socket: { remoteAddress: ip } } as unknown as Request;
+function makeReq(ip: string, headers: Record<string, string> = {}) {
+  return { socket: { remoteAddress: ip }, headers } as unknown as Request;
 }
 
 const makeBilling = (entitled = true) =>
@@ -89,6 +89,17 @@ describe("HealthController", () => {
       const res = makeRes();
       await controller.domainCheck("example.com", makeReq("8.8.8.8"), res);
       expect(res.status).toHaveBeenCalledWith(403);
+    });
+
+    // A reverse proxy on the same host (Caddy's public site, Next.js) connects from
+    // loopback too, but always adds X-Forwarded-For; Caddy's own "ask" call doesn't.
+    it("returns 403 for loopback requests relayed by a proxy", async () => {
+      const prisma = makePrisma({ dbOk: true, org: { id: "org-1" } });
+      const controller = new HealthController(prisma as unknown as PrismaService, makeConfig(), makeBilling());
+      const res = makeRes();
+      await controller.domainCheck("portal.acme.com", makeReq("127.0.0.1", { "x-forwarded-for": "8.8.8.8" }), res);
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(prisma.organization.findUnique).not.toHaveBeenCalled();
     });
 
     it("returns 400 when domain param is missing", async () => {

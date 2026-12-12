@@ -474,7 +474,9 @@ describe("MailService", () => {
       expect(await serviceWith({}, { provider: "smtp", smtp: null, isOrgConfigured: true }).canSend("org-1")).toBe(false);
     });
 
-    test("logs and answers false when the workspace's config can't be read", async () => {
+    // Fails closed: the invite rule treats "can send" as "verification required",
+    // so a read error must not switch that rule off.
+    test("logs and answers true when the workspace's config can't be read", async () => {
       const settings = makeSettingsService();
       settings.getEffectiveEmailConfig.mockImplementation(() => Promise.reject(new Error("db down")));
       const service = new MailService(
@@ -483,7 +485,7 @@ describe("MailService", () => {
         mockLogger as unknown as PinoLogger,
       );
       mockLogger.warn.mockClear();
-      expect(await service.canSend("org-1")).toBe(false);
+      expect(await service.canSend("org-1")).toBe(true);
       expect(mockLogger.warn).toHaveBeenCalled();
     });
   });

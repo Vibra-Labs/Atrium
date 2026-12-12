@@ -1,6 +1,13 @@
 import { describe, expect, it, mock, beforeEach, afterEach } from "bun:test";
 import "../common/testing/mock-email";
-import { BadRequestException, ForbiddenException, InternalServerErrorException, NotFoundException } from "@nestjs/common";
+import {
+  BadRequestException,
+  ForbiddenException,
+  InternalServerErrorException,
+  NotFoundException,
+  ServiceUnavailableException,
+} from "@nestjs/common";
+import { createHmac } from "node:crypto";
 import { APIError } from "better-auth/api";
 import { AuthService } from "./auth.service";
 import type { ConfigService } from "@nestjs/config";
@@ -373,7 +380,7 @@ describe("AuthService", () => {
         api: { requestPasswordReset: typeof requestPasswordReset };
       }).api.requestPasswordReset = requestPasswordReset;
 
-      const result = await service.generateResetLink("alice@example.com");
+      const result = await service.generateResetLink("alice@example.com", "org-1");
 
       expect(result).toEqual({
         url: expectedUrl,
@@ -410,7 +417,7 @@ describe("AuthService", () => {
         api: { requestPasswordReset: typeof requestPasswordReset };
       }).api.requestPasswordReset = requestPasswordReset;
 
-      const result = await service.generateResetLink("alice@example.com");
+      const result = await service.generateResetLink("alice@example.com", "org-1");
 
       expect(result.emailSent).toBe(false);
       expect(result.emailViaOrgConfig).toBe(false);
@@ -423,7 +430,7 @@ describe("AuthService", () => {
         // intentionally do not populate the ALS context
       });
 
-      await expect(service.generateResetLink("ghost@example.com")).rejects.toBeInstanceOf(
+      await expect(service.generateResetLink("ghost@example.com", "org-1")).rejects.toBeInstanceOf(
         InternalServerErrorException,
       );
     });
@@ -583,8 +590,8 @@ describe("AuthService", () => {
       });
 
       const [a, b] = await Promise.all([
-        service.generateResetLink("a@example.com"),
-        service.generateResetLink("b@example.com"),
+        service.generateResetLink("a@example.com", "org-1"),
+        service.generateResetLink("b@example.com", "org-1"),
       ]);
 
       expect(a.url).toBe("https://example.test/reset/a@example.com");
@@ -768,6 +775,24 @@ describe("AuthService", () => {
     });
 
     describe("startInviteSignIn", () => {
+      beforeEach(() => {
+        mockMail.canSend.mockReset();
+        mockMail.canSend.mockImplementation(() => Promise.resolve(true));
+      });
+
+      it("refuses rather than claim to email a link when nothing can send it", async () => {
+        mockPrisma.invitation.findUnique.mockImplementation(() => Promise.resolve(portalInvite));
+        mockMail.canSend.mockImplementation(() => Promise.resolve(false));
+        const signIn = stubSignInMagicLink();
+
+        const err: unknown = await service.startInviteSignIn("inv-1").catch((e: unknown) => e);
+
+        expect(err).toBeInstanceOf(ServiceUnavailableException);
+        expect((err as Error).message).toMatch(/use a password instead/i);
+        expect(mockMail.canSend).toHaveBeenCalledWith("org-1");
+        expect(signIn).not.toHaveBeenCalled();
+      });
+
       it("emails the link to a new invitee instead of handing it back to the caller", async () => {
         mockPrisma.invitation.findUnique.mockImplementation(() => Promise.resolve(portalInvite));
         mockPrisma.contact.findFirst.mockImplementation(() => Promise.resolve({ name: "Jane Doe" }));
@@ -1235,6 +1260,14 @@ describe("AuthService magic-link sign-in into an unproven account", () => {
       ...mockPrisma,
       account: { deleteMany: count(1) },
       session: { deleteMany: count(1) },
+      passkey: { deleteMany: count(1) },
+      twoFactor: { deleteMany: count(1) },
+      user: { ...mockPrisma.user, update: mock((_args: unknown) => Promise.resolve({})) },
+      apiKey: { updateMany: count(1) },
+      mcpGrant: { deleteMany: count(0) },
+      mcpPendingGrant: { deleteMany: count(0) },
+      oauthAccessToken: { deleteMany: count(0) },
+      oauthRefreshToken: { deleteMany: count(0) },
       $transaction: mock((ops: Promise<unknown>[]) => Promise.all(ops)),
     };
     const cache = new SessionCache();
@@ -1261,10 +1294,149 @@ describe("AuthService magic-link sign-in into an unproven account", () => {
       providerId: "credential",
     });
     expect(cache.get("squatter-token")).toBeUndefined();
+    expect(prisma.passkey.deleteMany).toHaveBeenCalled();
+    expect(prisma.twoFactor.deleteMany).toHaveBeenCalled();
+    expect(prisma.apiKey.updateMany).toHaveBeenCalled();
   });
 
   it("logs rather than fails the sign-in when stripping fails", async () => {
     const service = makeService();
     await service.stripUnprovenAccess("u-1", "owner-token");
+  });
+});
+
+describe("AuthService verify-email link into an unproven account", () => {
+  const SECRET: string = "x".repeat(32);
+
+  function verifyToken(payload: object, secret: string = SECRET): string {
+    const encode = (part: object): string => Buffer.from(JSON.stringify(part)).toString("base64url");
+    const now: number = Math.floor(Date.now() / 1000);
+    const unsigned = `${encode({ alg: "HS256" })}.${encode({ iat: now, exp: now + 3600, ...payload })}`;
+    return `${unsigned}.${createHmac("sha256", secret).update(unsigned).digest("base64url")}`;
+  }
+
+  beforeEach(() => {
+    mockPrisma.user.findFirst.mockReset();
+    mockPrisma.user.findFirst.mockImplementation(() => Promise.resolve({ id: "u-1", emailVerified: false }));
+  });
+
+  it("names the account when the link is opened without that account's session", async () => {
+    const token: string = verifyToken({ email: "jane@acme.com", userId: "u-1" });
+    expect(await makeService().unprovenVerifyEmailUser(token, null)).toBe("u-1");
+    expect(await makeService().unprovenVerifyEmailUser(token, "someone-else")).toBe("u-1");
+  });
+
+  it("leaves the account alone when opened in the browser that signed up", async () => {
+    const token: string = verifyToken({ email: "jane@acme.com", userId: "u-1" });
+    expect(await makeService().unprovenVerifyEmailUser(token, "u-1")).toBeNull();
+  });
+
+  it("ignores verified accounts, forged or mismatched tokens", async () => {
+    const service = makeService();
+    expect(await service.unprovenVerifyEmailUser(verifyToken({ email: "jane@acme.com" }, "y".repeat(32)), null)).toBeNull();
+    expect(await service.unprovenVerifyEmailUser(verifyToken({ email: "jane@acme.com", userId: "u-2" }), null)).toBeNull();
+    expect(await service.unprovenVerifyEmailUser("junk", null)).toBeNull();
+    mockPrisma.user.findFirst.mockImplementation(() => Promise.resolve({ id: "u-1", emailVerified: true }));
+    expect(await service.unprovenVerifyEmailUser(verifyToken({ email: "jane@acme.com" }), null)).toBeNull();
+  });
+
+  it("logs and carries on when the lookup fails", async () => {
+    mockPrisma.user.findFirst.mockImplementation(() => Promise.reject(new Error("db down")));
+    expect(await makeService().unprovenVerifyEmailUser(verifyToken({ email: "jane@acme.com" }), null)).toBeNull();
+  });
+});
+
+describe("AuthService refuses new sign-in methods before the email is confirmed", () => {
+  beforeEach(() => {
+    mockMail.canSend.mockReset();
+    mockPrisma.user.findUnique.mockReset();
+    mockPrisma.member.findFirst.mockReset();
+    mockPrisma.member.findFirst.mockImplementation(() => Promise.resolve({ organizationId: "org-1" }));
+  });
+
+  it("refuses an unconfirmed user when a confirmation email could be sent", async () => {
+    mockPrisma.user.findUnique.mockImplementation((() => Promise.resolve({ emailVerified: false })) as never);
+    mockMail.canSend.mockImplementation(() => Promise.resolve(true));
+
+    const err: unknown = await makeService().assertEmailProvenForSignInMethod("u-1").catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(APIError);
+    expect((err as APIError).status).toBe("FORBIDDEN");
+    expect((err as APIError).body?.code).toBe("EMAIL_NOT_VERIFIED");
+    expect((err as APIError).message).toMatch(/confirm your email address first/i);
+    expect(mockMail.canSend).toHaveBeenCalledWith("org-1");
+  });
+
+  it("allows it when nothing could send the confirmation email", async () => {
+    mockPrisma.user.findUnique.mockImplementation((() => Promise.resolve({ emailVerified: false })) as never);
+    mockMail.canSend.mockImplementation(() => Promise.resolve(false));
+    await makeService().assertEmailProvenForSignInMethod("u-1");
+  });
+
+  it("allows a confirmed user", async () => {
+    mockPrisma.user.findUnique.mockImplementation((() => Promise.resolve({ emailVerified: true })) as never);
+    await makeService().assertEmailProvenForSignInMethod("u-1");
+    expect(mockMail.canSend).not.toHaveBeenCalled();
+  });
+});
+
+describe("AuthService admin-issued password resets", () => {
+  type SendReset = (data: { user: { id: string; email: string }; url: string; token: string }) => Promise<void>;
+
+  beforeEach(() => {
+    mockPrisma.verification.create.mockClear();
+    mockPrisma.verification.findFirst.mockReset();
+    mockPrisma.verification.findFirst.mockImplementation(() => Promise.resolve(null));
+    mockPrisma.member.findFirst.mockReset();
+    mockPrisma.member.findFirst.mockImplementation(() => Promise.resolve(null));
+    mockPrisma.invitation.findFirst.mockReset();
+    mockPrisma.invitation.findFirst.mockImplementation(() => Promise.resolve(null));
+    mockMail.send.mockReset();
+    mockMail.send.mockImplementation(() => Promise.resolve({ sent: false, viaOrgConfig: false }));
+  });
+
+  it("marks a token an admin asked for with the issuing workspace", async () => {
+    const service = makeService();
+    const send: SendReset = (service.auth as unknown as {
+      options: { emailAndPassword: { sendResetPassword: SendReset } };
+    }).options.emailAndPassword.sendResetPassword;
+    (service.auth as unknown as { api: { requestPasswordReset: () => Promise<void> } }).api.requestPasswordReset =
+      () => send({ user: { id: "u-1", email: "jane@acme.com" }, url: "http://x/reset-password/tok-1", token: "tok-1" });
+
+    await service.generateResetLink("jane@acme.com", "org-1");
+
+    const [args] = mockPrisma.verification.create.mock.calls[0] as unknown as [
+      { data: { identifier: string; value: string; expiresAt: Date } },
+    ];
+    expect(args.data.identifier).toBe("admin-reset:tok-1");
+    expect(args.data.value).toBe("org-1");
+    expect(args.data.expiresAt.getTime()).toBeGreaterThan(Date.now());
+  });
+
+  it("does not mark a reset the person asked for themselves", async () => {
+    const send: SendReset = (makeService().auth as unknown as {
+      options: { emailAndPassword: { sendResetPassword: SendReset } };
+    }).options.emailAndPassword.sendResetPassword;
+    await send({ user: { id: "u-1", email: "jane@acme.com" }, url: "http://x/reset-password/tok-1", token: "tok-1" });
+    expect(mockPrisma.verification.create).not.toHaveBeenCalled();
+  });
+
+  it("refuses an admin token once the person is in another workspace", async () => {
+    mockPrisma.verification.findFirst.mockImplementation(((args: { where: { identifier: string } }) =>
+      Promise.resolve(args.where.identifier.startsWith("admin-reset:") ? { value: "org-1" } : { value: "u-1" })) as never);
+    mockPrisma.user.findUnique.mockImplementation((() => Promise.resolve({ id: "u-1", email: "jane@acme.com" })) as never);
+    mockPrisma.member.findFirst.mockImplementation(() => Promise.resolve({ id: "m-2" }));
+
+    const err: unknown = await makeService().assertAdminResetStillAllowed("tok-1").catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(APIError);
+    expect((err as APIError).status).toBe("FORBIDDEN");
+    expect((err as APIError).message).toMatch(/forgot password/i);
+  });
+
+  it("allows tokens without an admin marker, and ignores a missing token", async () => {
+    const service = makeService();
+    await service.assertAdminResetStillAllowed("tok-1");
+    await service.assertAdminResetStillAllowed(undefined);
   });
 });

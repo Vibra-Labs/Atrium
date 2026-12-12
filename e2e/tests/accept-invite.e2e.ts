@@ -1,5 +1,12 @@
 import { test, expect } from "@playwright/test";
-import { latestMagicLinkToken } from "./helpers";
+import { enableWorkspaceEmail, latestMagicLinkToken } from "./helpers";
+
+/** One-click invites email the sign-in link, so the inviting workspace needs email set up. */
+async function turnOnWorkspaceEmail(ownerPage: import("@playwright/test").Page): Promise<void> {
+  const cookies = await ownerPage.context().cookies();
+  const csrf: string = cookies.find((c) => c.name === "csrf-token")?.value || "";
+  await enableWorkspaceEmail(ownerPage.request, csrf);
+}
 
 const API_URL = "http://localhost:3001";
 const WEB_URL = "http://localhost:3000";
@@ -118,6 +125,7 @@ async function joinWithEmailedLink(
 /** A client who joined by emailed link and so has no password, signed in on their own page. */
 async function joinByLink(browser: import("@playwright/test").Browser, prefix: string) {
   const { context: ownerCtx, page: ownerPage } = await createOwnerUser(browser, `${prefix}-owner`);
+  await turnOnWorkspaceEmail(ownerPage);
   const clientEmail = `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}@test.local`;
   const invitationId = await inviteClient(ownerPage, clientEmail);
   await ownerCtx.close();
@@ -181,6 +189,7 @@ test.describe("Accept Invite", () => {
     browser,
   }) => {
     const { context: ownerCtx, page: ownerPage, orgName } = await createOwnerUser(browser, "inv-oneclick");
+    await turnOnWorkspaceEmail(ownerPage);
     const clientEmail = `inv-oneclick-${Date.now()}-${Math.random().toString(36).slice(2, 6)}@test.local`;
     const invitationId = await inviteClient(ownerPage, clientEmail);
     await ownerCtx.close();
@@ -210,6 +219,7 @@ test.describe("Accept Invite", () => {
     browser,
   }) => {
     const { context: ownerCtx, page: ownerPage } = await createOwnerUser(browser, "inv-nolink");
+    await turnOnWorkspaceEmail(ownerPage);
     const clientEmail = `inv-nolink-${Date.now()}-${Math.random().toString(36).slice(2, 6)}@test.local`;
     const invitationId = await inviteClient(ownerPage, clientEmail);
 
@@ -224,10 +234,33 @@ test.describe("Accept Invite", () => {
     await ownerCtx.close();
   });
 
+  test("without email set up, the one-click button says so instead of pretending to send", async ({
+    browser,
+  }) => {
+    const { context: ownerCtx, page: ownerPage } = await createOwnerUser(browser, "inv-noemail");
+    const clientEmail = `inv-noemail-${Date.now()}-${Math.random().toString(36).slice(2, 6)}@test.local`;
+    const invitationId = await inviteClient(ownerPage, clientEmail);
+    await ownerCtx.close();
+
+    // Its own client address: the sign-in endpoint allows 5 tries a minute per address,
+    // which this file's other tests already use.
+    const clientCtx = await browser.newContext({
+      storageState: undefined,
+      extraHTTPHeaders: { "X-Forwarded-For": "203.0.113.77" },
+    });
+    const clientPage = await clientCtx.newPage();
+    await clientPage.goto(`${WEB_URL}/accept-invite?id=${invitationId}`);
+    await clientPage.getByRole("button", { name: /email me a sign-in link/i }).click();
+    await expect(clientPage.getByText(/email isn't set up on this server/i)).toBeVisible({ timeout: 15000 });
+    await expect(clientPage.getByRole("heading", { name: /check your email/i })).toHaveCount(0);
+    await clientCtx.close();
+  });
+
   test("invitee who already has an account is emailed a sign-in link that joins them", async ({
     browser,
   }) => {
     const { context: ownerCtx, page: ownerPage } = await createOwnerUser(browser, "inv-emailed");
+    await turnOnWorkspaceEmail(ownerPage);
     const clientEmail = `inv-emailed-${Date.now()}-${Math.random().toString(36).slice(2, 6)}@test.local`;
     const invitationId = await inviteClient(ownerPage, clientEmail);
     await ownerCtx.close();

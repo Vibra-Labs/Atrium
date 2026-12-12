@@ -130,12 +130,20 @@ jobs:
       - name: Build unified image
         run: docker build -f docker/unified.Dockerfile -t atrium:smoke .
 
+      # The image runs with NODE_ENV=production, which refuses any secret that
+      # appears in this repo. One value per job, so the recreate below reuses it.
+      - name: Generate auth secret
+        run: |
+          secret="$(openssl rand -base64 32)"
+          echo "::add-mask::$secret"
+          echo "SMOKE_AUTH_SECRET=$secret" >> "$GITHUB_ENV"
+
       - name: Start container on a remapped port
         run: &start-container |
           docker run -d --name atrium -p 9000:8080 \
             -v atrium-uploads:/app/uploads -v atrium-db:/var/lib/postgresql/data \
             -e WEB_URL=http://localhost:9000 \
-            -e BETTER_AUTH_SECRET=ci-smoke-secret-that-is-at-least-32-chars \
+            -e BETTER_AUTH_SECRET="$SMOKE_AUTH_SECRET" \
             atrium:smoke
           for i in $(seq 1 120); do
             curl -sf http://localhost:9000/api/health >/dev/null && exit 0

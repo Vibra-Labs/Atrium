@@ -6,6 +6,10 @@ const SHIPPED_PLACEHOLDERS: string[] = [
   "change-me-in-production-min-32-chars",
   "change-me-to-a-random-string-at-least-32-chars",
   "your-secret-here",
+  // Public values from .github/workflows/test.yml and the API's own specs.
+  "ci-test-secret-that-is-at-least-32-chars",
+  "ci-smoke-secret-that-is-at-least-32-chars",
+  "a-very-long-secret-for-testing-purposes-at-least-32",
 ];
 
 describe("isPlaceholderSecret", () => {
@@ -43,6 +47,6 @@ describe("authSecretError", () => {
 
   it("accepts a random secret of 32+ characters", () => {
     expect(authSecretError("x".repeat(32))).toBeNull();
-    expect(authSecretError("ci-test-secret-that-is-at-least-32-chars")).toBeNull();
+    expect(authSecretError("q8Zk3vP1+Yx0bN7mR2sT9wL4hJ6fD5cA0eG8iU3oK1M=")).toBeNull();
   });
 });

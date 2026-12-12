@@ -90,6 +90,10 @@ export class MailService {
    * Whether send() has a provider for this workspace: its own Resend or SMTP
    * settings (as deliver() would use them), or the server's RESEND_API_KEY.
    * Says nothing about whether a send would actually succeed.
+   *
+   * Fails closed: if the settings can't be read it answers true, so callers
+   * that relax a rule when mail is unavailable (invite email verification)
+   * keep the rule on instead of switching it off on a transient error.
    */
   async canSend(organizationId?: string): Promise<boolean> {
     if (this.resend) return true;
@@ -103,9 +107,9 @@ export class MailService {
     } catch (err) {
       this.logger.warn(
         { error: err instanceof Error ? err.message : String(err), organizationId },
-        "Could not read the workspace's email settings",
+        "Could not read the workspace's email settings; assuming mail can be sent",
       );
-      return false;
+      return true;
     }
   }
 

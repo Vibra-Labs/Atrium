@@ -1,6 +1,8 @@
 import { ForbiddenException, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { createHash, randomBytes } from "crypto";
 import { PrismaService } from "../prisma/prisma.service";
+import { MailService } from "../mail/mail.service";
+import { CONFIRM_EMAIL_FIRST_MESSAGE, EMAIL_NOT_VERIFIED, needsEmailProof } from "../common/helpers/email-proof";
 import { MCP_ACTOR_ROLES, ORG_MEMBER_FIELDS } from "../common";
 import type { Actor } from "../common";
 
@@ -35,12 +37,19 @@ export function hashApiKey(token: string): string {
 export class ApiKeysService {
   private readonly logger = new Logger(ApiKeysService.name);
 
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private mail: MailService,
+  ) {}
 
   async create(name: string, userId: string, organizationId: string): Promise<CreatedApiKey> {
     const member = await this.prisma.member.findFirst({ where: { userId, organizationId } });
     if (!member || !MCP_ACTOR_ROLES.includes(member.role)) {
       throw new ForbiddenException("Only owners and admins can create API keys");
+    }
+    // An unconfirmed account may not be the address's owner; see needsEmailProof.
+    if (await needsEmailProof({ prisma: this.prisma, mail: this.mail }, userId)) {
+      throw new ForbiddenException({ message: CONFIRM_EMAIL_FIRST_MESSAGE, code: EMAIL_NOT_VERIFIED });
     }
     const key: string = API_KEY_PREFIX + randomBytes(32).toString("base64url");
     const keyPrefix: string = key.slice(0, KEY_PREFIX_LENGTH);

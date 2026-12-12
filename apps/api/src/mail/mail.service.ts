@@ -7,8 +7,9 @@ import { SettingsService } from "../settings/settings.service";
 import type { EffectiveEmailConfig } from "../settings/settings.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { firstOrganizationId } from "../common/helpers/first-organization";
-import { lookupAll, resolveSmtpConnection, smtpAllowsPrivateHosts } from "./smtp-host-guard";
+import { lookupAll, resolveSmtpConnection } from "./smtp-host-guard";
 import type { LookupAll } from "./smtp-host-guard";
+import { smtpErrorLogFields } from "./smtp-security";
 import type { SmtpConfig, SmtpTransportOptions } from "./smtp-security";
 
 const MAX_CONCURRENT_SENDS = 2;
@@ -76,7 +77,6 @@ export class MailService {
   private from: string;
   private static readonly SMTP_CACHE_TTL_MS = 5 * 60 * 1000;
   private smtpTransporters = new Map<string, { transporter: nodemailer.Transporter; createdAt: number }>();
-  private readonly allowPrivateSmtp: boolean;
   /** Resolves SMTP hosts for the private-address check; replaced in tests. */
   lookupHost: LookupAll = lookupAll;
 
@@ -90,7 +90,6 @@ export class MailService {
     const apiKey = this.config.get("RESEND_API_KEY");
     this.resend = apiKey ? new Resend(apiKey) : null;
     this.from = this.config.get("EMAIL_FROM", "noreply@atrium.local");
-    this.allowPrivateSmtp = smtpAllowsPrivateHosts(this.config);
   }
 
   /**
@@ -98,7 +97,9 @@ export class MailService {
    * re-pointed at a private address is only reached again after a fresh check.
    */
   private async getSmtpTransporter(smtp: SmtpConfig, organizationId?: string): Promise<nodemailer.Transporter> {
-    const key = `${organizationId ?? "default"}:${smtp.host}:${smtp.port}:${smtp.user}:${smtp.security}`;
+    // The private-host permission can change (e.g. signups reopened), so it is part of the key.
+    const allowPrivate: boolean = await this.settingsService.smtpAllowsPrivateHosts(organizationId);
+    const key = `${organizationId ?? "default"}:${smtp.host}:${smtp.port}:${smtp.user}:${smtp.security}:${allowPrivate}`;
     const cached = this.smtpTransporters.get(key);
     if (cached && Date.now() - cached.createdAt < MailService.SMTP_CACHE_TTL_MS) {
       return cached.transporter;
@@ -106,7 +107,7 @@ export class MailService {
     if (cached) {
       this.smtpTransporters.delete(key);
     }
-    const options: SmtpTransportOptions = await resolveSmtpConnection(smtp, this.allowPrivateSmtp, this.lookupHost);
+    const options: SmtpTransportOptions = await resolveSmtpConnection(smtp, allowPrivate, this.lookupHost);
     const transporter = nodemailer.createTransport(options);
     this.smtpTransporters.set(key, { transporter, createdAt: Date.now() });
     return transporter;
@@ -203,8 +204,10 @@ export class MailService {
     organizationId?: string,
   ): Promise<{ sent: boolean; viaOrgConfig: boolean }> {
     if (organizationId) {
+      let smtp: SmtpConfig | null = null;
       try {
         const emailConfig = await this.settingsService.getEffectiveEmailConfig(organizationId);
+        smtp = emailConfig.smtp;
 
         if (
           emailConfig.isOrgConfigured &&
@@ -243,7 +246,7 @@ export class MailService {
         }
       } catch (err) {
         this.logger.warn(
-          { error: err instanceof Error ? err.message : String(err), organizationId },
+          { ...smtpErrorLogFields(err, smtp), organizationId },
           "Failed to send via DB email config, falling back to env vars",
         );
       }

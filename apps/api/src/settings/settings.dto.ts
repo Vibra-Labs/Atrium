@@ -12,7 +12,7 @@ import {
   Matches,
 } from "class-validator";
 import { Type, Transform } from "class-transformer";
-import { SMTP_SECURITY_VALUES } from "@atrium/shared";
+import { SMTP_ALLOWED_PORTS, SMTP_PORT_MESSAGE, SMTP_SECURITY_VALUES } from "@atrium/shared";
 import type { SmtpSecurity } from "@atrium/shared";
 
 export class UpdateSettingsDto {
@@ -47,8 +47,7 @@ export class UpdateSettingsDto {
   @IsOptional()
   @Type(() => Number)
   @IsInt()
-  @Min(1)
-  @Max(65535)
+  @IsIn(SMTP_ALLOWED_PORTS, { message: SMTP_PORT_MESSAGE })
   smtpPort?: number;
 
   @IsOptional()

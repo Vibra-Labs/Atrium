@@ -62,7 +62,13 @@ export async function resolveSmtpConnection(
     return smtpTransportOptions({ ...smtp, host });
   }
 
-  const addresses: string[] = await lookupFn(host);
+  // A lookup failure is refused like a private address, so callers can't tell the two apart.
+  let addresses: string[];
+  try {
+    addresses = await lookupFn(host);
+  } catch (err: unknown) {
+    throw new SsrfError(`Could not resolve SMTP host ${host}: ${err instanceof Error ? err.message : String(err)}`);
+  }
   if (addresses.length === 0) throw new SsrfError(`Could not resolve SMTP host ${host}`);
   const blocked: string | undefined = addresses.find((address: string) => isPrivateAddress(address));
   if (blocked) throw new SsrfError(`SMTP host ${host} resolves to private address ${blocked}`);

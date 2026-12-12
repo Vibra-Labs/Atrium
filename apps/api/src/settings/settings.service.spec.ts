@@ -719,6 +719,30 @@ describe("SettingsService SMTP host guard", () => {
     expect(result.message).not.toContain("10.0.0.5");
   });
 
+  test("a host that doesn't resolve is refused with the same message as a private one", async () => {
+    // Different wording would let a workspace probe which internal hostnames exist.
+    const { service } = smtpService({ BILLING_ENABLED: "true" }, []);
+    service.resolver.lookupAll = async (): Promise<string[]> => {
+      throw Object.assign(new Error("getaddrinfo ENOTFOUND db.internal"), { code: "ENOTFOUND" });
+    };
+    const err: unknown = await service.updateSettings("org-1", { smtpHost: "db.internal" }).catch((e: unknown) => e);
+    expect((err as Error).message).toBe("SMTP host must resolve to a public address");
+  });
+
+  test("the test email gives the same message for a host that doesn't resolve", async () => {
+    const { service, prisma } = smtpService({ BILLING_ENABLED: "true" }, []);
+    service.resolver.lookupAll = async (): Promise<string[]> => {
+      throw Object.assign(new Error("getaddrinfo ENOTFOUND db.internal"), { code: "ENOTFOUND" });
+    };
+    prisma.systemSettings.findUnique.mockImplementation(() =>
+      Promise.resolve(baseSettings({ emailProvider: "smtp", smtpHost: "db.internal", emailFrom: "a@example.com" })),
+    );
+
+    const result = await service.testEmailConfig("org-1", "to@example.com");
+
+    expect(result.message).toBe("Failed to send test email: SMTP host must resolve to a public address");
+  });
+
   test("the first workspace of a self-hosted install may save a local relay without a lookup", async () => {
     const { service, lookups, prisma } = smtpService({}, ["127.0.0.1"], "org-1");
     await service.updateSettings("org-1", { smtpHost: "localhost" });

@@ -4,6 +4,7 @@ import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
 import { Resend } from "resend";
 import * as nodemailer from "nodemailer";
 import { SettingsService } from "../settings/settings.service";
+import type { EffectiveEmailConfig } from "../settings/settings.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { lookupAll, resolveSmtpConnection } from "./smtp-host-guard";
 import type { LookupAll } from "./smtp-host-guard";
@@ -30,12 +31,20 @@ export interface SendResult {
 }
 
 /**
- * Who may carry an email that signs someone in or changes their credentials:
- * the server's own provider (`organizationId: undefined`) or one workspace's
- * mail settings. See MailService.authEmailSender.
+ * The trusted channel for emails that sign someone in or change their
+ * credentials: the server's own provider (no `organizationId`) or the only
+ * workspace's mail settings. See MailService.authEmailChannel.
  */
-export interface AuthEmailSender {
-  organizationId: string | undefined;
+export interface AuthEmailChannel {
+  organizationId?: string;
+}
+
+/** Whether these settings are a workspace's own provider that deliver() would use. */
+function hasOwnEmailSettings(config: EffectiveEmailConfig): boolean {
+  if (!config.isOrgConfigured) return false;
+  if (config.provider === "resend") return Boolean(config.apiKey);
+  if (config.provider === "smtp") return Boolean(config.smtp);
+  return false;
 }
 
 export function isDemoRecipient(to: string): boolean {
@@ -87,7 +96,9 @@ export class MailService {
    * re-pointed at a private address is only reached again after a fresh check.
    */
   private async getSmtpTransporter(smtp: SmtpConfig, organizationId?: string): Promise<nodemailer.Transporter> {
-    const key = `${organizationId ?? "default"}:${smtp.host}:${smtp.port}:${smtp.user}:${smtp.security}`;
+    // The private-host permission can change (e.g. signups reopened), so it is part of the key.
+    const allowPrivate: boolean = await this.settingsService.smtpAllowsPrivateHosts(organizationId);
+    const key = `${organizationId ?? "default"}:${smtp.host}:${smtp.port}:${smtp.user}:${smtp.security}:${allowPrivate}`;
     const cached = this.smtpTransporters.get(key);
     if (cached && Date.now() - cached.createdAt < MailService.SMTP_CACHE_TTL_MS) {
       return cached.transporter;
@@ -95,7 +106,6 @@ export class MailService {
     if (cached) {
       this.smtpTransporters.delete(key);
     }
-    const allowPrivate: boolean = await this.settingsService.smtpAllowsPrivateHosts(organizationId);
     const options: SmtpTransportOptions = await resolveSmtpConnection(smtp, allowPrivate, this.lookupHost);
     const transporter = nodemailer.createTransport(options);
     this.smtpTransporters.set(key, { transporter, createdAt: Date.now() });
@@ -103,99 +113,47 @@ export class MailService {
   }
 
   /**
-   * Whether send() has a provider for this workspace: its own Resend or SMTP
-   * settings (as deliver() would use them), or the server's RESEND_API_KEY.
-   * Says nothing about whether a send would actually succeed.
-   *
-   * Fails closed: if the settings can't be read it answers true, so callers
-   * that relax a rule when mail is unavailable (invite email verification)
-   * keep the rule on instead of switching it off on a transient error.
-   */
-  async canSend(organizationId?: string): Promise<boolean> {
-    if (this.resend) return true;
-    if (!organizationId) return false;
-    try {
-      const emailConfig = await this.settingsService.getEffectiveEmailConfig(organizationId);
-      if (!emailConfig.isOrgConfigured) return false;
-      if (emailConfig.provider === "resend") return Boolean(emailConfig.apiKey);
-      if (emailConfig.provider === "smtp") return Boolean(emailConfig.smtp);
-      return false;
-    } catch (err) {
-      this.logger.warn(
-        { error: err instanceof Error ? err.message : String(err), organizationId },
-        "Could not read the workspace's email settings; assuming mail can be sent",
-      );
-      return true;
-    }
-  }
-
-  /**
-   * Who may deliver an email carrying a sign-in or credential token (magic link,
-   * email verification, password reset) to this address, or null when no one may.
+   * The trusted channel for emails carrying a sign-in or credential token
+   * (magic link, email verification, password reset), or null when there is none.
    *
    * A workspace's own mail settings can point at a server its admin controls,
-   * so whatever goes through them can be read by that admin. Hence:
+   * so whatever goes through them can be read by that admin. Hence the channel
+   * is instance-wide, never chosen per recipient:
    * - the server's provider (RESEND_API_KEY) whenever there is one;
-   * - otherwise a workspace's settings only when every membership of the
-   *   account (`userId`, or the account with this address) and every open
-   *   invitation to the address is in that one workspace, so the admin who
-   *   could read the link could only ever reach their own workspace with it;
-   * - otherwise no one.
+   * - otherwise, when the install has exactly one workspace, that workspace's
+   *   own settings (it is the operator's own);
+   * - otherwise none. Installs with several workspaces should set RESEND_API_KEY.
    * Throws when the database can't be read; callers decide how to fail.
    */
-  async authEmailSender(to: string, userId?: string): Promise<AuthEmailSender | null> {
-    if (this.resend) return { organizationId: undefined };
-    const organizationIds: Set<string> = await this.tiedOrganizationIds(to, userId);
-    if (organizationIds.size !== 1) return null;
-    const [organizationId] = organizationIds;
-    return (await this.canSend(organizationId)) ? { organizationId } : null;
-  }
-
-  /** Whether sendAuthEmail could send to this address. See authEmailSender. */
-  async canSendAuthEmail(to: string, userId?: string): Promise<boolean> {
-    return (await this.authEmailSender(to, userId)) !== null;
+  async authEmailChannel(): Promise<AuthEmailChannel | null> {
+    if (this.resend) return {};
+    const organizations: { id: string }[] = await this.prisma.organization.findMany({ select: { id: true }, take: 2 });
+    if (organizations.length !== 1) return null;
+    const organizationId: string = organizations[0].id;
+    const emailConfig: EffectiveEmailConfig = await this.settingsService.getEffectiveEmailConfig(organizationId);
+    return hasOwnEmailSettings(emailConfig) ? { organizationId } : null;
   }
 
   /**
    * Sends an email that signs someone in or changes their credentials, through
-   * only the provider authEmailSender allows. Every other email uses send().
+   * only the trusted channel (see authEmailChannel). Every other email uses send().
    */
-  async sendAuthEmail(to: string, subject: string, html: string, userId?: string): Promise<SendResult> {
-    let sender: AuthEmailSender | null;
+  async sendAuthEmail(to: string, subject: string, html: string): Promise<SendResult> {
+    let channel: AuthEmailChannel | null;
     try {
-      sender = await this.authEmailSender(to, userId);
+      channel = await this.authEmailChannel();
     } catch (err) {
-      this.logger.error({ error: err instanceof Error ? err.message : String(err), subject }, "Auth email not sent: could not check who may send it");
+      this.logger.error({ error: err instanceof Error ? err.message : String(err), subject }, "Auth email not sent: could not check the auth email channel");
       return { sent: false, viaOrgConfig: false };
     }
-    if (!sender) {
+    if (!channel) {
       this.logger.warn(
         { subject },
-        "Auth email not sent: no server email provider, and the recipient is not tied to exactly one workspace with its own email settings",
+        "Auth email not sent: no server email provider (RESEND_API_KEY), and the install is not a single workspace with its own email settings",
       );
       return { sent: false, viaOrgConfig: false };
     }
-    return this.send(to, subject, html, sender.organizationId);
-  }
-
-  /** Every workspace the address is a member of or has an open invitation to. */
-  private async tiedOrganizationIds(email: string, userId?: string): Promise<Set<string>> {
-    let accountId: string | undefined = userId;
-    if (!accountId) {
-      const user: { id: string } | null = await this.prisma.user.findFirst({
-        where: { email: { equals: email, mode: "insensitive" } },
-        select: { id: true },
-      });
-      accountId = user?.id;
-    }
-    const members: { organizationId: string }[] = accountId
-      ? await this.prisma.member.findMany({ where: { userId: accountId }, select: { organizationId: true } })
-      : [];
-    const invitations: { organizationId: string }[] = await this.prisma.invitation.findMany({
-      where: { email: { equals: email, mode: "insensitive" }, status: "pending", expiresAt: { gt: new Date() } },
-      select: { organizationId: true },
-    });
-    return new Set([...members, ...invitations].map((row: { organizationId: string }) => row.organizationId));
+    return this.send(to, subject, html, channel.organizationId);
   }
 
   /** Sends are capped at MAX_CONCURRENT_SENDS at a time so a burst stays under provider rate limits. */

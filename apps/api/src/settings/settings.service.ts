@@ -19,6 +19,8 @@ import type { DomainVerificationRecord } from "./custom-domain-verification";
 
 const ENCRYPTION_ALGORITHM = "aes-256-gcm";
 const EMAIL_CONFIG_TTL_MS = 60_000;
+/** Why an SMTP host was refused, whether it is private or does not resolve at all. */
+const SMTP_HOST_REFUSED_MESSAGE = "SMTP host must resolve to a public address";
 
 /** A DNS lookup that found no such record (as opposed to a resolver failure). */
 function isDnsNotFound(err: unknown): boolean {
@@ -326,10 +328,8 @@ export class SettingsService {
       );
     } catch (err: unknown) {
       this.logger.warn({ host, error: err instanceof Error ? err.message : String(err) }, "Refused SMTP host");
-      if (err instanceof SsrfError) {
-        throw new BadRequestException("SMTP host must resolve to a public address");
-      }
-      throw new BadRequestException("SMTP host could not be resolved");
+      // One message whatever the reason, so a workspace can't probe which internal hostnames exist.
+      throw new BadRequestException(SMTP_HOST_REFUSED_MESSAGE);
     }
   }
 
@@ -497,7 +497,7 @@ export class SettingsService {
   /** Only our own wording: the mail server's reply is never shown (see SMTP_ERROR). */
   private testEmailErrorMessage(err: unknown, smtp: SmtpConfig | null): string {
     if (err instanceof SmtpPortError) return SMTP_PORT_MESSAGE;
-    if (err instanceof SsrfError) return "SMTP host must resolve to a public address";
+    if (err instanceof SsrfError) return SMTP_HOST_REFUSED_MESSAGE;
     if (!smtp) return "The email couldn't be sent";
     return smtpErrorMessage(err, smtp.security, smtp.port);
   }

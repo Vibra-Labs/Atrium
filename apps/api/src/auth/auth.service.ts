@@ -54,7 +54,8 @@ import type { RevokedAccess } from "./unproven-access";
 import { readVerifyEmailToken } from "./verify-email-token";
 import type { VerifyEmailClaims } from "./verify-email-token";
 import { adminResetStillAllowed, recordAdminReset, resetPasswordToken } from "./admin-reset";
-import { CONFIRM_EMAIL_FIRST_MESSAGE, EMAIL_NOT_VERIFIED, needsEmailProof } from "../common/helpers/email-proof";
+import { CONFIRM_EMAIL_FIRST_MESSAGE, EMAIL_NOT_VERIFIED, emailProofRequired, needsEmailProof } from "../common/helpers/email-proof";
+import { onWebOrigin } from "./auth-email-links";
 import { stampFor } from "../two-factor/second-factor";
 import { TWO_FACTOR_BEFORE_PATHS, twoFactorAfterHook, twoFactorBeforeHook } from "../two-factor/two-factor-hooks";
 import { INTERNAL_CHECK_TOKEN, verifyOwnCode } from "../two-factor/verify-own-code";
@@ -565,12 +566,11 @@ export class AuthService {
             // admin only gets the URL (and the email only goes out) once it is recorded.
             // Same lifetime as Better Auth's own token row (its 1 hour default).
             await recordAdminReset(this.prisma, token, ctx.issuingOrgId, new Date(Date.now() + 60 * 60 * 1000));
-            ctx.capturedUrl = url;
+            ctx.capturedUrl = onWebOrigin(url, { webUrl, apiUrl });
           }
-          const html = await render(ResetPasswordEmail({ url }));
-          // Carries a credential token: only through a sender the token's
-          // recipient could not be taken over by (see MailService.authEmailSender).
-          const result = await this.mail.sendAuthEmail(user.email, "Reset your password", html, user.id);
+          const html = await render(ResetPasswordEmail({ url: onWebOrigin(url, { webUrl, apiUrl }) }));
+          // Carries a credential token: only through the trusted channel (see MailService.authEmailChannel).
+          const result = await this.mail.sendAuthEmail(user.email, "Reset your password", html);
           if (ctx) {
             ctx.emailSent = result.sent;
             ctx.emailViaOrgConfig = result.viaOrgConfig;
@@ -582,8 +582,8 @@ export class AuthService {
         autoSignInAfterVerification: true,
         sendVerificationEmail: async ({ user, url }) => {
           try {
-            const html = await render(VerifyEmail({ url }));
-            await this.mail.sendAuthEmail(user.email, "Verify your email address", html, user.id);
+            const html = await render(VerifyEmail({ url: onWebOrigin(url, { webUrl, apiUrl }) }));
+            await this.mail.sendAuthEmail(user.email, "Verify your email address", html);
           } catch (err) {
             // Never fail the sign-up over it; the page offers "Resend confirmation email".
             this.logger.error(`Verification email not sent: ${err instanceof Error ? err.message : String(err)}`);
@@ -912,15 +912,14 @@ export class AuthService {
 
   /**
    * Holding an invite link is not proof of owning the invited inbox: anyone
-   * with it can sign up as the invitee with their own password. So when a
-   * confirmation link can be emailed to them (under the rules for emails that
-   * carry a sign-in token, see needsEmailProof), an unconfirmed account may not
-   * join. When none could be, nothing could be confirmed, so the rule stays off
-   * and invites work as before.
+   * with it can sign up as the invitee with their own password. So an
+   * unconfirmed account may not join, while the install has a trusted channel
+   * for the confirmation email (see emailProofRequired). Without one nothing
+   * could be confirmed, so the rule is off and invites work as before.
    */
-  async assertEmailProvenForInvite(user: { id: string; email: string; emailVerified: boolean }): Promise<void> {
+  async assertEmailProvenForInvite(user: { emailVerified: boolean }): Promise<void> {
     if (user.emailVerified) return;
-    if (!(await this.mail.canSendAuthEmail(user.email, user.id))) return;
+    if (!(await emailProofRequired(this.mail))) return;
     throw new APIError("FORBIDDEN", {
       message: "Confirm your email address to join. We've emailed you a link.",
       code: EMAIL_NOT_VERIFIED,
@@ -1198,7 +1197,7 @@ export class AuthService {
     if (!invitation) throw new NotFoundException("This invitation has expired or was already used");
     if (!isPortalInviteRole(invitation.role)) throw new BadRequestException("Team invitations are accepted with a password");
     // Otherwise the page would say "check your email" for an email that never leaves.
-    if (!(await this.mail.canSendAuthEmail(invitation.email))) {
+    if (!(await this.mail.authEmailChannel())) {
       throw new ServiceUnavailableException("Email isn't set up on this server — use a password instead");
     }
 
@@ -1329,45 +1328,26 @@ export class AuthService {
    * Emails a sign-in link. It opens a web page with a button: mail scanners
    * fetch every link they see, and fetching the verify endpoint itself would
    * spend the single-use token before the person clicks. Carries a sign-in
-   * token, so it goes only through MailService.sendAuthEmail.
+   * token, so it goes only through MailService.sendAuthEmail, and opens on
+   * WEB_URL, never a workspace's custom domain (see onWebOrigin).
    */
   private async emailMagicLink(email: string, url: string): Promise<void> {
     if (!this.magicLinkEmails.allow(email.toLowerCase())) {
       this.logger.warn("Sign-in link not sent: too many requested for this address recently");
       return;
     }
-    const origin: string = await this.signInPageOrigin(email, url);
-    const confirmUrl = `${origin}/magic-link${new URL(url).search}`;
+    const webUrl: string = this.config.get("WEB_URL", "http://localhost:3000");
+    const link: string = onWebOrigin(url, { webUrl, apiUrl: publicApiUrl(this.config) });
+    const confirmUrl = `${webUrl}/magic-link${new URL(link).search}`;
     const html = await render(MagicLinkEmail({ url: confirmUrl }));
     await this.mail.sendAuthEmail(email, "Sign in to Atrium", html);
   }
 
   /**
-   * Where the emailed link opens. A client who asked from their agency's custom
-   * domain gets it on that domain, so the session lands there too. Only for a
-   * member of that workspace: anyone can save a domain on a workspace, and the
-   * link must never point a stranger's sign-in at it.
-   */
-  private async signInPageOrigin(email: string, verifyUrl: string): Promise<string> {
-    const webUrl: string = this.config.get("WEB_URL", "http://localhost:3000");
-    const callbackURL: string | null = new URL(verifyUrl).searchParams.get("callbackURL");
-    if (!callbackURL || !URL.canParse(callbackURL)) return webUrl;
-    const host: string = new URL(callbackURL).hostname;
-    if (host === new URL(webUrl).hostname) return webUrl;
-
-    const organizationId: string | null = await this.customDomainOrgId(host);
-    if (!organizationId) return webUrl;
-    const member = await this.prisma.member.findFirst({
-      where: { organizationId, user: { email: { equals: email, mode: "insensitive" } } },
-      select: { id: true },
-    });
-    return member ? `https://${host}` : webUrl;
-  }
-
-  /**
    * The web and API origins, plus the custom domain a request arrived on when a
-   * workspace serves its portal there. Lets the login page on that domain ask
-   * for a sign-in link that returns to it.
+   * workspace serves its portal there. Lets pages on that domain call the auth
+   * API and pass callbacks on it; links in auth emails still open on WEB_URL
+   * (see onWebOrigin).
    */
   async trustedOriginsFor(request?: Request): Promise<string[]> {
     const webUrl: string = this.config.get("WEB_URL", "http://localhost:3000");
@@ -1392,10 +1372,14 @@ export class AuthService {
     }
   }
 
-  /** Whether "Email me a sign-in link" can work: the server or some workspace can send email. */
+  /** Whether "Email me a sign-in link" can work: the install has a trusted auth-email channel. */
   async signInLinksAvailable(): Promise<boolean> {
-    if (this.config.get("RESEND_API_KEY")) return true;
-    return (await this.prisma.systemSettings.count({ where: { emailProvider: { not: null } } })) > 0;
+    try {
+      return (await this.mail.authEmailChannel()) !== null;
+    } catch (err) {
+      this.logger.error(`Could not check the auth email channel: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
+    }
   }
 
   /**

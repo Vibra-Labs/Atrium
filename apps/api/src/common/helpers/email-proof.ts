@@ -1,3 +1,4 @@
+import { Logger } from "@nestjs/common";
 import type { PrismaClient } from "@atrium/database";
 
 /** Error code for something that needs a confirmed email address first. The web app branches on it. */
@@ -6,28 +7,47 @@ export const EMAIL_NOT_VERIFIED = "EMAIL_NOT_VERIFIED";
 export const CONFIRM_EMAIL_FIRST_MESSAGE: string =
   "Confirm your email address first. Check your inbox for the confirmation email, or resend it.";
 
+export interface EmailProofMail {
+  authEmailChannel: () => Promise<{ organizationId?: string } | null>;
+}
+
 export interface EmailProofDeps {
   prisma: Pick<PrismaClient, "user">;
-  mail: { canSendAuthEmail: (to: string, userId?: string) => Promise<boolean> };
+  mail: EmailProofMail;
+}
+
+const logger: Logger = new Logger("EmailProof");
+
+/**
+ * Whether the email-proof rules are on: accepting an invite, and adding a
+ * passkey, authenticator app or API key, need a confirmed email address.
+ *
+ * Anyone can create an account for an address they don't own; holding an
+ * invite link doesn't prove owning the inbox either. The rules are on only when
+ * the install has a trusted channel for confirmation emails
+ * (MailService.authEmailChannel). Without one nothing could ever be confirmed,
+ * so the rules are off. Fails closed: if the channel can't be checked, they stay on.
+ */
+export async function emailProofRequired(mail: EmailProofMail): Promise<boolean> {
+  try {
+    return (await mail.authEmailChannel()) !== null;
+  } catch (err) {
+    logger.warn(`Could not check the auth email channel; keeping the email-proof rules on: ${err instanceof Error ? err.message : String(err)}`);
+    return true;
+  }
 }
 
 /**
  * Whether this user must confirm their email before adding a way to sign in
- * (passkey, authenticator app, API key).
- *
- * Anyone can create an account for an address they don't own. Anything such an
- * account sets up before the address is proven is removed when the real owner
- * proves it (see revokeUnprovenAccess), so it is refused up front instead.
- * Only when a confirmation email could actually be delivered to them under the
- * rules for emails that carry a sign-in token (MailService.authEmailSender,
- * which the confirmation email itself goes out through). When none could be,
- * nothing could ever be confirmed, so nothing is refused.
+ * (passkey, authenticator app, API key). Anything an unproven account sets up
+ * is removed when the real owner proves the address (see revokeUnprovenAccess),
+ * so it is refused up front instead. See emailProofRequired.
  */
 export async function needsEmailProof(deps: EmailProofDeps, userId: string): Promise<boolean> {
-  const user: { email: string; emailVerified: boolean } | null = await deps.prisma.user.findUnique({
+  const user: { emailVerified: boolean } | null = await deps.prisma.user.findUnique({
     where: { id: userId },
-    select: { email: true, emailVerified: true },
+    select: { emailVerified: true },
   });
   if (!user || user.emailVerified) return false;
-  return deps.mail.canSendAuthEmail(user.email, userId);
+  return emailProofRequired(deps.mail);
 }

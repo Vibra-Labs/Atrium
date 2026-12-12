@@ -155,6 +155,10 @@ export async function createOwner(browser: Browser, prefix = "vac-owner"): Promi
   if (!res.ok()) {
     throw new Error(`Owner signup failed (${res.status()}): ${await res.text()}`);
   }
+  // As if the owner had followed their confirmation email: the e2e API has a
+  // trusted auth-email channel, so 2FA, passkeys, API keys and joining another
+  // workspace need it. Tests about unconfirmed owners set it back to false.
+  await markEmailVerified(email);
 
   await page.goto(`${WEB_URL}/dashboard`, {
     waitUntil: "networkidle",
@@ -224,10 +228,42 @@ export async function inviteAndAcceptClient(
   await clientPage.locator("#email").fill(clientEmail);
   await clientPage.locator("#password").fill(password);
   await clientPage.getByRole("button", { name: /create account & join/i }).click();
+  await confirmInviteEmail(clientPage, clientEmail, invitationId);
   await expect(clientPage).toHaveURL(/\/portal/, { timeout: 20000 });
   await clientCtx.close();
 
   return { clientEmail, clientName, password };
+}
+
+/**
+ * After a password sign-up on the invite page: the e2e API has a trusted
+ * auth-email channel, so the page asks the invitee to confirm their email
+ * first. Opens the confirmation link the email carries, in the same browser,
+ * which returns to the invite page and joins the workspace.
+ */
+export async function confirmInviteEmail(page: Page, email: string, invitationId: string): Promise<void> {
+  await expect(page.getByRole("heading", { name: /check your inbox/i })).toBeVisible({ timeout: 20000 });
+  await page.goto(emailVerificationLink(email, await userIdFor(email), `${WEB_URL}/accept-invite?id=${invitationId}`));
+}
+
+/** The id of the account with this email. */
+export async function userIdFor(email: string): Promise<string> {
+  const user: { id: string } | null = await withDb((prisma) =>
+    prisma.user.findFirst({ where: { email: { equals: email, mode: "insensitive" } }, select: { id: true } }),
+  );
+  if (!user) throw new Error(`No user ${email}`);
+  return user.id;
+}
+
+/**
+ * Marks an account's email confirmed, standing in for following the
+ * confirmation email. The e2e API has a trusted auth-email channel, so adding
+ * a passkey, authenticator app or API key, or joining a workspace, needs it.
+ */
+export async function markEmailVerified(email: string): Promise<void> {
+  await withDb((prisma) =>
+    prisma.user.updateMany({ where: { email: { equals: email, mode: "insensitive" } }, data: { emailVerified: true } }),
+  );
 }
 
 /** The id of the contact with this email in the page's workspace (portal clients have one). */
@@ -338,31 +374,6 @@ export async function createPortalClientProject(
 }
 
 /**
- * Gives the test workspace an email provider (an SMTP port nothing listens on),
- * so the login page offers "Email me a sign-in link" even where the server has
- * none, as in CI. Undo it with disableWorkspaceEmail. Pass the CSRF token of a
- * context other than the stored test user's to set up that context's workspace.
- */
-export async function enableWorkspaceEmail(
-  request: APIRequestContext,
-  csrfToken: string = getCsrfToken(),
-): Promise<void> {
-  const res = await request.patch(`${API}/settings`, {
-    data: { emailProvider: "smtp", smtpHost: "127.0.0.1", smtpPort: 2525, emailFrom: "e2e@test.local" },
-    headers: { "x-csrf-token": csrfToken },
-  });
-  if (!res.ok()) throw new Error(`Enabling workspace email failed (${res.status()}): ${await res.text()}`);
-}
-
-export async function disableWorkspaceEmail(request: APIRequestContext): Promise<void> {
-  const res = await request.patch(`${API}/settings`, {
-    data: { emailProvider: null, smtpHost: null, smtpPort: null, emailFrom: null },
-    headers: { "x-csrf-token": getCsrfToken() },
-  });
-  if (!res.ok()) throw new Error(`Disabling workspace email failed (${res.status()}): ${await res.text()}`);
-}
-
-/**
  * The newest magic link token issued for this address. Stands in for opening
  * the email: the token is stored in plain text in the verification table.
  */
@@ -383,6 +394,25 @@ export async function latestMagicLinkToken(email: string): Promise<string> {
   } finally {
     await prisma.$disconnect();
   }
+}
+
+/**
+ * The link the newest password-reset email for this address carries, standing
+ * in for opening that email: Better Auth stores the token in plain text, as
+ * "reset-password:<token>" with the user id as its value.
+ */
+export async function latestResetLink(email: string): Promise<string> {
+  const userId: string = await userIdFor(email);
+  const row: { identifier: string } | null = await withDb((prisma) =>
+    prisma.verification.findFirst({
+      where: { value: userId, identifier: { startsWith: "reset-password:" } },
+      orderBy: { createdAt: "desc" },
+      select: { identifier: true },
+    }),
+  );
+  if (!row) throw new Error(`No password reset issued for ${email}`);
+  const token: string = row.identifier.replace(/^reset-password:/, "");
+  return `${API}/auth/reset-password/${token}?callbackURL=${encodeURIComponent(`${WEB_URL}/reset-password`)}`;
 }
 
 /**

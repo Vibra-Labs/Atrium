@@ -1,21 +1,15 @@
 import { randomBytes, randomUUID } from "crypto";
 import { test, expect } from "@playwright/test";
 import type { Browser, BrowserContext, Page } from "@playwright/test";
-import {
-  createOwner,
-  emailVerificationLink,
-  enableWorkspaceEmail,
-  getCsrfTokenFromContext,
-  withDb,
-} from "./helpers";
+import { createOwner, emailVerificationLink, userIdFor, withDb } from "./helpers";
 
 const API_URL = "http://localhost:3001";
 const WEB_URL = "http://localhost:3000";
 
 /**
  * Holding an invite link is not proof of owning the invited inbox. When the
- * inviting workspace can send email, an account must confirm its address
- * before it joins, and a magic-link sign-in strips a password someone else set.
+ * install has a trusted auth-email channel (in e2e, the server's RESEND_API_KEY;
+ * see playwright.config.ts), an account must confirm its address before it joins, and a magic-link sign-in strips a password someone else set.
  * A confirmation link opened in a browser without that account's session
  * strips every earlier sign-in method, invite or not, and the landing page
  * says so once; opened in the browser that signed up, everything is kept.
@@ -23,15 +17,14 @@ const WEB_URL = "http://localhost:3000";
 
 const CREDENTIALS_RESET_NOTICE = /sign-in methods set up before confirmation were removed/i;
 
-interface EmailWorkspace {
+interface Workspace {
   ownerContext: BrowserContext;
   owner: Page;
 }
 
-/** A fresh workspace with an email provider (an SMTP port nothing listens on: sends fail, but count as set up). */
-async function workspaceWithEmail(browser: Browser, prefix: string): Promise<EmailWorkspace> {
+/** A fresh workspace. Auth emails go through the server's channel, whatever the workspace's own settings. */
+async function newWorkspace(browser: Browser, prefix: string): Promise<Workspace> {
   const { context, page } = await createOwner(browser, prefix);
-  await enableWorkspaceEmail(page.request, await getCsrfTokenFromContext(context));
   return { ownerContext: context, owner: page };
 }
 
@@ -54,12 +47,6 @@ async function signUpWithPassword(page: Page, invitationId: string, email: strin
   await page.locator("#email").fill(email);
   await page.locator("#password").fill(password);
   await page.getByRole("button", { name: /create account & join/i }).click();
-}
-
-async function userIdFor(email: string): Promise<string> {
-  const user = await withDb((prisma) => prisma.user.findUnique({ where: { email }, select: { id: true } }));
-  if (!user) throw new Error(`No user ${email}`);
-  return user.id;
 }
 
 async function memberCount(invitationId: string, email: string): Promise<number> {
@@ -90,9 +77,9 @@ function uniqueEmail(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}@test.local`;
 }
 
-test.describe("Invites need a confirmed email when the workspace can send one", () => {
+test.describe("Invites need a confirmed email when the install can send one", () => {
   test("a password sign-up from the invite link must confirm its email before joining", async ({ browser }) => {
-    const { ownerContext, owner } = await workspaceWithEmail(browser, "iec-refuse");
+    const { ownerContext, owner } = await newWorkspace(browser, "iec-refuse");
     const clientEmail: string = uniqueEmail("iec-refuse-client");
     const invitationId: string = await inviteClient(owner, clientEmail);
     const context: BrowserContext = await browser.newContext({ storageState: undefined });
@@ -133,7 +120,7 @@ test.describe("Invites need a confirmed email when the workspace can send one", 
   });
 
   test("following the confirmation link signs the invitee in and joins the workspace", async ({ browser }) => {
-    const { ownerContext, owner } = await workspaceWithEmail(browser, "iec-confirm");
+    const { ownerContext, owner } = await newWorkspace(browser, "iec-confirm");
     const clientEmail: string = uniqueEmail("iec-confirm-client");
     const password = "Invitee123!";
     const invitationId: string = await inviteClient(owner, clientEmail);
@@ -181,7 +168,7 @@ test.describe("Invites need a confirmed email when the workspace can send one", 
   });
 
   test("confirming in the same browser that signed up keeps the password", async ({ browser }) => {
-    const { ownerContext, owner } = await workspaceWithEmail(browser, "iec-same");
+    const { ownerContext, owner } = await newWorkspace(browser, "iec-same");
     const clientEmail: string = uniqueEmail("iec-same-client");
     const password = "Invitee123!";
     const invitationId: string = await inviteClient(owner, clientEmail);
@@ -266,7 +253,7 @@ test.describe("Invites need a confirmed email when the workspace can send one", 
   test("a magic-link sign-in by the real invitee removes a password set by whoever had the link", async ({
     browser,
   }) => {
-    const { ownerContext, owner } = await workspaceWithEmail(browser, "iec-squat");
+    const { ownerContext, owner } = await newWorkspace(browser, "iec-squat");
     const clientEmail: string = uniqueEmail("iec-squat-client");
     const squatterPassword = "Squatter123!";
     const invitationId: string = await inviteClient(owner, clientEmail);

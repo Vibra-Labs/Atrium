@@ -68,6 +68,13 @@ describe("resolveSmtpConnection", () => {
     ).rejects.toBeInstanceOf(SsrfError);
   });
 
+  test("a lookup failure is refused like a private address", async () => {
+    const lookup: LookupAll = async (): Promise<string[]> => {
+      throw Object.assign(new Error("getaddrinfo ENOTFOUND db.internal"), { code: "ENOTFOUND" });
+    };
+    await expect(resolveSmtpConnection(smtp("db.internal"), false, lookup)).rejects.toBeInstanceOf(SsrfError);
+  });
+
   test("refuses a private IP literal without a DNS lookup", async () => {
     const lookup: LookupAll = async (): Promise<string[]> => { throw new Error("should not resolve"); };
     await expect(resolveSmtpConnection(smtp("169.254.169.254"), false, lookup)).rejects.toBeInstanceOf(SsrfError);

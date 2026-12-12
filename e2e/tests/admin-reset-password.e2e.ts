@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { openClientContact } from "./helpers";
+import { confirmInviteEmail, latestResetLink, openClientContact } from "./helpers";
 
 const API_URL = "http://localhost:3001";
 const WEB_URL = "http://localhost:3000";
@@ -88,6 +88,7 @@ async function createAndAcceptClient(
   await clientPage.getByLabel(/email/i).fill(clientEmail);
   await clientPage.getByLabel(/password/i).fill(originalPassword);
   await clientPage.getByRole("button", { name: /create account & join/i }).click();
+  await confirmInviteEmail(clientPage, clientEmail, invitationId);
   await expect(clientPage).toHaveURL(/\/portal/, { timeout: 20000 });
   await clientCtx.close();
 
@@ -127,7 +128,7 @@ async function joinSecondWorkspace(
 }
 
 test.describe("Admin Reset Password", () => {
-  test("owner generates a reset link for a client and the client uses it to set a new password", async ({
+  test("owner sends a client a reset link and the client uses it to set a new password", async ({
     browser,
   }) => {
     const { context: ownerCtx, page: ownerPage } = await createOwnerUser(
@@ -149,19 +150,15 @@ test.describe("Admin Reset Password", () => {
     // Confirm modal appears
     await ownerPage.getByRole("button", { name: /generate link/i }).click();
 
-    // Modal with reset URL appears
-    await expect(
-      ownerPage.getByRole("heading", { name: /password reset link/i }),
-    ).toBeVisible({ timeout: 10000 });
-
-    // Pull the URL out of the readonly input
-    const resetUrl = await ownerPage
-      .locator('input[readonly][value*="/reset-password/"]')
-      .first()
-      .inputValue();
-    expect(resetUrl).toMatch(/\/reset-password\//);
-
+    // The install has a trusted auth-email channel, so the link is emailed and
+    // never shown to the admin. The e2e provider can't deliver (see
+    // playwright.config.ts), so the admin is told the email couldn't be sent.
+    await expect(ownerPage.getByText(/the reset email couldn't be sent/i)).toBeVisible({ timeout: 10000 });
+    await expect(ownerPage.getByRole("heading", { name: /password reset link/i })).toHaveCount(0);
     await ownerCtx.close();
+
+    // The stored token stands in for the email.
+    const resetUrl: string = await latestResetLink(clientEmail);
 
     // Client uses the link in a fresh context
     const clientCtx = await browser.newContext({ storageState: undefined });

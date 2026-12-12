@@ -62,7 +62,7 @@ const mockAuthService = {
 };
 
 const mockMail = {
-  canSendAuthEmail: mock((_to: string, _userId?: string): Promise<boolean> => Promise.resolve(false)),
+  authEmailChannel: mock((): Promise<{ organizationId?: string } | null> => Promise.resolve(null)),
 };
 
 // ---------------------------------------------------------------------------
@@ -113,8 +113,8 @@ describe("ClientsService", () => {
     mockAuthService.generateResetLink.mockClear();
     mockPrisma.invitation.findFirst.mockReset();
     mockPrisma.invitation.findFirst.mockImplementation(() => Promise.resolve(null));
-    mockMail.canSendAuthEmail.mockReset();
-    mockMail.canSendAuthEmail.mockImplementation(() => Promise.resolve(false));
+    mockMail.authEmailChannel.mockReset();
+    mockMail.authEmailChannel.mockImplementation(() => Promise.resolve(null));
   });
 
   // -------------------------------------------------------------------------
@@ -651,13 +651,13 @@ describe("ClientsService", () => {
         email: "user-target@test.com",
         url: "https://api.test/api/auth/reset-password/xyz",
       });
-      expect(mockMail.canSendAuthEmail).toHaveBeenCalledWith("user-target@test.com", "user-target");
+      expect(mockMail.authEmailChannel).toHaveBeenCalled();
       expect(mockAuthService.generateResetLink).toHaveBeenCalledWith("user-target@test.com", "org-1");
     });
 
-    it("emails the link and never returns it when the workspace can send email", async () => {
+    it("emails the link and never returns it when the install has a trusted auth-email channel", async () => {
       givenMember(memberWithUser({ id: "member-1", userId: "user-target", role: "member" }));
-      mockMail.canSendAuthEmail.mockImplementation(() => Promise.resolve(true));
+      mockMail.authEmailChannel.mockImplementation(() => Promise.resolve({}));
 
       const result = await service.generateResetLink("member-1", "org-1", "user-admin", "admin");
 
@@ -667,7 +667,7 @@ describe("ClientsService", () => {
 
     it("says so when the email could not be sent, still without the link", async () => {
       givenMember(memberWithUser({ id: "member-1", userId: "user-target", role: "member" }));
-      mockMail.canSendAuthEmail.mockImplementation(() => Promise.resolve(true));
+      mockMail.authEmailChannel.mockImplementation(() => Promise.resolve({}));
       mockAuthService.generateResetLink.mockReturnValueOnce(
         Promise.resolve({
           url: "https://api.test/api/auth/reset-password/xyz",

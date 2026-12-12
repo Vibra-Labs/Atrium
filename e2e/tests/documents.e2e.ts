@@ -6,6 +6,7 @@ import {
   getCsrfTokenFromContext,
   getOrCreateProject,
   getPlanFeatures,
+  markEmailVerified,
   openProjectTab,
 } from "./helpers";
 import type { PortalClientProject } from "./helpers";
@@ -1181,6 +1182,8 @@ test.describe("Document access for portal clients", () => {
         headers: { Origin: WEB_URL },
       });
       expect(clientSignup.ok(), await clientSignup.text()).toBe(true);
+      // Joining needs a confirmed email while the install can send one (see playwright.config.ts).
+      await markEmailVerified(clientEmail);
       const accept = await client.page.request.post(`${API_URL}/api/auth/organization/accept-invitation`, {
         data: { invitationId },
         headers: { Origin: WEB_URL },

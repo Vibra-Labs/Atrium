@@ -64,26 +64,12 @@ function makeSettingsService(emailConfig: EmailConfig | null = null, allowPrivat
   };
 }
 
-interface Ties {
-  userId?: string | null;
-  members?: string[];
-  invitations?: string[];
-}
-
-/** The account with the address, its memberships and the open invitations to it. */
-function makePrisma(ties: Ties = {}) {
+/** The install's workspaces (ids), as the auth-email channel reads them. */
+function makePrisma(organizationIds: string[] = []) {
   return {
-    user: {
-      findFirst: mock((_args: unknown): Promise<unknown> => Promise.resolve(ties.userId ? { id: ties.userId } : null)),
-    },
-    member: {
+    organization: {
       findMany: mock((_args: unknown): Promise<unknown> =>
-        Promise.resolve((ties.members ?? []).map((organizationId: string) => ({ organizationId }))),
-      ),
-    },
-    invitation: {
-      findMany: mock((_args: unknown): Promise<unknown> =>
-        Promise.resolve((ties.invitations ?? []).map((organizationId: string) => ({ organizationId }))),
+        Promise.resolve(organizationIds.map((id: string) => ({ id }))),
       ),
     },
   };
@@ -481,59 +467,6 @@ describe("MailService", () => {
     }
   });
 
-  // --- canSend: whether send() has any provider for a workspace ---
-
-  describe("canSend", () => {
-    function serviceWith(env: Record<string, string | undefined>, emailConfig: EmailConfig | null): MailService {
-      return new MailService(
-        makeConfig(env) as unknown as ConfigService,
-        makeSettingsService(emailConfig) as unknown as SettingsService,
-        mockLogger as unknown as PinoLogger,
-        makePrisma() as unknown as PrismaService,
-      );
-    }
-
-    test("is true when the server has RESEND_API_KEY, whatever the workspace has", async () => {
-      expect(await serviceWith({ RESEND_API_KEY: "re_env" }, { provider: null }).canSend("org-1")).toBe(true);
-      expect(await serviceWith({ RESEND_API_KEY: "re_env" }, null).canSend(undefined)).toBe(true);
-    });
-
-    test("is true when the workspace has its own SMTP server", async () => {
-      const smtp = { host: "smtp.example.com", port: 587, user: "u", pass: "p", security: "starttls" };
-      expect(await serviceWith({}, { provider: "smtp", smtp, isOrgConfigured: true }).canSend("org-1")).toBe(true);
-    });
-
-    test("is true when the workspace has its own Resend key", async () => {
-      expect(await serviceWith({}, { provider: "resend", apiKey: "re_org", isOrgConfigured: true }).canSend("org-1")).toBe(true);
-    });
-
-    test("is false when neither the server nor the workspace can send", async () => {
-      expect(await serviceWith({}, { provider: null, isOrgConfigured: false }).canSend("org-1")).toBe(false);
-      expect(await serviceWith({}, null).canSend(undefined)).toBe(false);
-    });
-
-    test("is false for a half-configured workspace send() would not use", async () => {
-      expect(await serviceWith({}, { provider: "resend", apiKey: null, isOrgConfigured: true }).canSend("org-1")).toBe(false);
-      expect(await serviceWith({}, { provider: "smtp", smtp: null, isOrgConfigured: true }).canSend("org-1")).toBe(false);
-    });
-
-    // Fails closed: the invite rule treats "can send" as "verification required",
-    // so a read error must not switch that rule off.
-    test("logs and answers true when the workspace's config can't be read", async () => {
-      const settings = makeSettingsService();
-      settings.getEffectiveEmailConfig.mockImplementation(() => Promise.reject(new Error("db down")));
-      const service = new MailService(
-        makeConfig() as unknown as ConfigService,
-        settings as unknown as SettingsService,
-        mockLogger as unknown as PinoLogger,
-        makePrisma() as unknown as PrismaService,
-      );
-      mockLogger.warn.mockClear();
-      expect(await service.canSend("org-1")).toBe(true);
-      expect(mockLogger.warn).toHaveBeenCalled();
-    });
-  });
-
   // --- Connect-time SMTP rules ---
 
   test("a workspace refused private hosts never connects to a local relay", async () => {
@@ -577,9 +510,32 @@ describe("MailService", () => {
     expect(result).toEqual({ sent: false, viaOrgConfig: false });
   });
 
+  test("a transporter built while private hosts were allowed is not reused once they are not", async () => {
+    let allowPrivate: boolean = true;
+    const settings = makeSettingsService({
+      provider: "smtp",
+      from: "noreply@example.com",
+      smtp: { host: "127.0.0.1", port: 25, user: null, pass: null, security: "none" },
+      isOrgConfigured: true,
+    });
+    settings.smtpAllowsPrivateHosts.mockImplementation(() => Promise.resolve(allowPrivate));
+    const service = new MailService(
+      makeConfig() as unknown as ConfigService,
+      settings as unknown as SettingsService,
+      mockLogger as unknown as PinoLogger,
+      makePrisma() as unknown as PrismaService,
+    );
+
+    expect(await service.send("a@test.com", "Hi", "<p>Hi</p>", "org-1")).toEqual({ sent: true, viaOrgConfig: true });
+    allowPrivate = false;
+    expect(await service.send("a@test.com", "Hi", "<p>Hi</p>", "org-1")).toEqual({ sent: false, viaOrgConfig: false });
+    expect(createdTransporters.length).toBe(1);
+    expect(mockSendMail).toHaveBeenCalledTimes(1);
+  });
+
   // --- Emails carrying a sign-in or credential token ---
 
-  describe("sendAuthEmail", () => {
+  describe("auth emails", () => {
     const orgSmtp: EmailConfig = {
       provider: "smtp",
       from: "noreply@agency.example",
@@ -587,9 +543,9 @@ describe("MailService", () => {
       isOrgConfigured: true,
     };
 
-    function authService(env: Record<string, string | undefined>, ties: Ties, emailConfig: EmailConfig | null = orgSmtp) {
+    function authService(env: Record<string, string | undefined>, organizationIds: string[], emailConfig: EmailConfig | null = orgSmtp) {
       const settings = makeSettingsService(emailConfig, true);
-      const prisma = makePrisma(ties);
+      const prisma = makePrisma(organizationIds);
       const service = new MailService(
         makeConfig(env) as unknown as ConfigService,
         settings as unknown as SettingsService,
@@ -599,55 +555,43 @@ describe("MailService", () => {
       return { service, settings, prisma };
     }
 
-    test("uses the server's provider whenever there is one, never the workspace's settings", async () => {
-      const { service, settings, prisma } = authService({ RESEND_API_KEY: "re_env" }, { members: ["org-1"] });
+    test("go through the server's provider whenever there is one, never a workspace's settings", async () => {
+      const { service, settings, prisma } = authService({ RESEND_API_KEY: "re_env" }, ["org-1"]);
 
-      const result = await service.sendAuthEmail("victim@x.com", "Reset your password", "<p>link</p>", "u-1");
+      expect(await service.authEmailChannel()).toEqual({});
+      const result = await service.sendAuthEmail("victim@x.com", "Reset your password", "<p>link</p>");
 
       expect(result).toEqual({ sent: true, viaOrgConfig: false });
       expect(mockResendSend).toHaveBeenCalledTimes(1);
       expect(settings.getEffectiveEmailConfig).not.toHaveBeenCalled();
       expect(createdTransporters.length).toBe(0);
-      expect(prisma.member.findMany).not.toHaveBeenCalled();
+      expect(prisma.organization.findMany).not.toHaveBeenCalled();
     });
 
-    test("without a server provider, uses the workspace's settings when the user belongs only to it", async () => {
-      const { service } = authService({}, { members: ["org-1"], invitations: ["org-1"] });
+    test("without a server provider, go through the only workspace's own settings", async () => {
+      const { service, prisma } = authService({}, ["org-1"]);
 
-      const result = await service.sendAuthEmail("client@x.com", "Sign in to Atrium", "<p>link</p>", "u-1");
+      expect(await service.authEmailChannel()).toEqual({ organizationId: "org-1" });
+      const result = await service.sendAuthEmail("client@x.com", "Sign in to Atrium", "<p>link</p>");
 
       expect(result).toEqual({ sent: true, viaOrgConfig: true });
       expect(mockSendMail).toHaveBeenCalledTimes(1);
-    });
-
-    test("without a server provider, a brand-new invitee gets it through the inviting workspace", async () => {
-      const { service, prisma } = authService({}, { userId: null, invitations: ["org-1"] });
-
-      expect(await service.authEmailSender("new@x.com")).toEqual({ organizationId: "org-1" });
-      expect(prisma.member.findMany).not.toHaveBeenCalled();
-    });
-
-    test("looks up the account by address when no user id is given", async () => {
-      const { service, prisma } = authService({}, { userId: "u-9", members: ["org-1", "org-2"] });
-
-      expect(await service.authEmailSender("Jane@X.com")).toBeNull();
-      expect(prisma.user.findFirst).toHaveBeenCalledWith({
-        where: { email: { equals: "Jane@X.com", mode: "insensitive" } },
-        select: { id: true },
-      });
-      expect(prisma.member.findMany).toHaveBeenCalledWith({ where: { userId: "u-9" }, select: { organizationId: true } });
+      // Two rows are enough to tell "exactly one" apart from "several".
+      expect(prisma.organization.findMany).toHaveBeenCalledWith({ select: { id: true }, take: 2 });
     });
 
     test.each([
-      ["a member of another workspace too", { members: ["org-1", "org-2"] }],
-      ["invited to another workspace", { members: ["org-1"], invitations: ["org-2"] }],
-      ["invited by two workspaces", { userId: null, invitations: ["org-1", "org-2"] }],
-      ["tied to no workspace", { members: [], invitations: [] }],
-    ])("without a server provider, is not sent when the user is %s", async (_label: string, ties: Ties) => {
-      const { service } = authService({}, ties);
+      ["the install has several workspaces", ["org-1", "org-2"], orgSmtp],
+      ["the install has no workspace", [], orgSmtp],
+      ["the only workspace has no mail settings of its own", ["org-1"], { provider: null, isOrgConfigured: false }],
+      ["the only workspace has a Resend provider with no key", ["org-1"], { provider: "resend", apiKey: null, isOrgConfigured: true }],
+      ["the only workspace has SMTP with no server", ["org-1"], { provider: "smtp", smtp: null, isOrgConfigured: true }],
+    ])("without a server provider, are not sent when %s", async (_label: string, organizationIds: string[], emailConfig: EmailConfig) => {
+      const { service } = authService({}, organizationIds, emailConfig);
       mockLogger.warn.mockClear();
 
-      const result = await service.sendAuthEmail("victim@x.com", "Reset your password", "<p>link</p>", "u-1");
+      expect(await service.authEmailChannel()).toBeNull();
+      const result = await service.sendAuthEmail("victim@x.com", "Reset your password", "<p>link</p>");
 
       expect(result).toEqual({ sent: false, viaOrgConfig: false });
       expect(mockSendMail).not.toHaveBeenCalled();
@@ -655,23 +599,36 @@ describe("MailService", () => {
       expect(mockLogger.warn).toHaveBeenCalled();
     });
 
-    test("is not sent when the one workspace has no mail settings of its own", async () => {
-      const { service } = authService({}, { members: ["org-1"] }, { provider: null, isOrgConfigured: false });
-
-      expect(await service.canSendAuthEmail("client@x.com", "u-1")).toBe(false);
-    });
-
-    test("logs and reports not sent when the ties can't be read", async () => {
-      const { service, prisma } = authService({}, {});
-      prisma.member.findMany.mockImplementation(() => Promise.reject(new Error("db down")));
+    test("the channel check throws when the database can't be read, and nothing is sent", async () => {
+      const { service, prisma } = authService({}, []);
+      prisma.organization.findMany.mockImplementation(() => Promise.reject(new Error("db down")));
       mockLogger.error.mockClear();
 
-      expect(await service.sendAuthEmail("a@x.com", "Sign in", "<p/>", "u-1")).toEqual({ sent: false, viaOrgConfig: false });
+      await expect(service.authEmailChannel()).rejects.toThrow("db down");
+      expect(await service.sendAuthEmail("a@x.com", "Sign in", "<p/>")).toEqual({ sent: false, viaOrgConfig: false });
       expect(mockLogger.error).toHaveBeenCalled();
+      expect(mockSendMail).not.toHaveBeenCalled();
+    });
+
+    test("the channel check throws when the workspace's settings can't be read", async () => {
+      const { service, settings } = authService({}, ["org-1"]);
+      settings.getEffectiveEmailConfig.mockImplementation(() => Promise.reject(new Error("decrypt failed")));
+
+      await expect(service.authEmailChannel()).rejects.toThrow("decrypt failed");
+      expect(await service.sendAuthEmail("a@x.com", "Sign in", "<p/>")).toEqual({ sent: false, viaOrgConfig: false });
+    });
+
+    test("a configured server provider that fails reports not sent instead of throwing", async () => {
+      const { service } = authService({ RESEND_API_KEY: "re_dummy" }, []);
+      mockResendSend.mockImplementation(() =>
+        Promise.resolve({ data: null, error: { name: "application_error", message: "Unable to fetch data." } }),
+      );
+
+      expect(await service.sendAuthEmail("a@x.com", "Sign in", "<p/>")).toEqual({ sent: false, viaOrgConfig: false });
     });
 
     test("an ordinary email still goes through the workspace's settings with a server provider present", async () => {
-      const { service } = authService({ RESEND_API_KEY: "re_env" }, { members: ["org-1", "org-2"] });
+      const { service } = authService({ RESEND_API_KEY: "re_env" }, ["org-1", "org-2"]);
 
       const result = await service.send("client@x.com", "New invoice", "<p>invoice</p>", "org-1");
 

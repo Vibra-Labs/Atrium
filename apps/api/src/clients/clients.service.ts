@@ -69,15 +69,15 @@ export class ClientsService {
     }
 
     const email: string = member.user.email;
-    // The reset email may only go where MailService.authEmailSender allows; when it
-    // can't, the admin gets the link to pass on (safe here: the person is tied to
+    // The reset email goes only through the trusted channel (MailService.authEmailChannel);
+    // without one, the admin gets the link to pass on (safe here: the person is tied to
     // no other workspace, checked above).
-    const canEmail: boolean = await this.mail.canSendAuthEmail(email, member.user.id);
+    const canEmail: boolean = (await this.mail.authEmailChannel()) !== null;
     const { url, emailSent } = await this.authService.generateResetLink(email, orgId);
     if (!canEmail) return { emailed: false, email, url };
     if (!emailSent) {
       throw new ServiceUnavailableException(
-        "The reset email couldn't be sent. Check your workspace's email settings and try again.",
+        "The reset email couldn't be sent. Check the email settings and try again.",
       );
     }
     return { emailed: true, email };

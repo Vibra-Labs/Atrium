@@ -74,7 +74,7 @@ beforeAll(async () => {
   await prisma.user.create({ data: { id: `admin-${stamp}`, name: "Admin", email: `admin-${stamp}@test.com` } });
   await prisma.member.create({ data: { id: `m-${stamp}`, organizationId: orgId, userId: `admin-${stamp}`, role: "admin" } });
 
-  apiKeys = new ApiKeysService(prisma, { canSend: async (): Promise<boolean> => false } as never);
+  apiKeys = new ApiKeysService(prisma, { authEmailChannel: async (): Promise<null> => null } as never);
   const created = await apiKeys.create("integration", `admin-${stamp}`, orgId);
   adminKey = created.key;
 

@@ -34,7 +34,7 @@ export function usePasswordReset(): {
   async function sendReset(memberId: string, email: string): Promise<void> {
     const ok = await confirm({
       title: "Send Password Reset Link",
-      message: `Send a password reset link to ${email}? If email isn't set up for this workspace, you'll get the link here to share with them yourself.`,
+      message: `Send a password reset link to ${email}? If email isn't set up on this server, you'll get the link here to share with them yourself.`,
       confirmLabel: "Generate Link",
     });
     if (!ok) return;

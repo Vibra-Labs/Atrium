@@ -23,7 +23,8 @@ function keyRow(overrides: Record<string, unknown> = {}) {
   };
 }
 
-const mail = { canSendAuthEmail: mock((_to: string, _userId?: string): Promise<boolean> => Promise.resolve(true)) };
+type Channel = { organizationId?: string } | null;
+const mail = { authEmailChannel: mock((): Promise<Channel> => Promise.resolve({})) };
 
 function buildPrisma(opts: { key?: unknown; member?: unknown; emailVerified?: boolean } = {}) {
   return {
@@ -76,7 +77,14 @@ describe("ApiKeysService", () => {
     expect(stranger.apiKey.create).not.toHaveBeenCalled();
   });
 
-  it("create refuses an unconfirmed account while a confirmation email could be sent", async () => {
+  it("create allows an unconfirmed account when the install has no trusted auth-email channel", async () => {
+    const prisma = buildPrisma({ member: { id: "m1", role: "owner", organizationId: "org1" }, emailVerified: false });
+    const noChannel = { authEmailChannel: mock((): Promise<Channel> => Promise.resolve(null)) };
+    await new ApiKeysService(prisma as never, noChannel as never).create("Agent", "u1", "org1");
+    expect(prisma.apiKey.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("create refuses an unconfirmed account while the install has a trusted auth-email channel", async () => {
     const prisma = buildPrisma({ member: { id: "m1", role: "owner", organizationId: "org1" }, emailVerified: false });
     const err: unknown = await new ApiKeysService(prisma as never, mail as never)
       .create("Agent", "u1", "org1")

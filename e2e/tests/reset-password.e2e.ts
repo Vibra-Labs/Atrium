@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { confirmInviteEmail, latestResetLink } from "./helpers";
 
 const API_URL = "http://localhost:3001";
 const WEB_URL = "http://localhost:3000";
@@ -53,8 +54,8 @@ test.describe("Reset Password Page", () => {
   test("resets password successfully and old password no longer works", async ({
     browser,
   }) => {
-    // Create owner A and owner B, then have A generate a reset link for B via
-    // the admin reset endpoint (the only path that exposes the URL to tests).
+    // Create owner A and a client B, then have A issue a reset for B via the
+    // admin reset endpoint; the test reads the emailed token from the database.
     const adminCtx = await browser.newContext({ storageState: undefined });
     const adminPage = await adminCtx.newPage();
     const adminEmail = `reset-admin-${Date.now()}-${Math.random().toString(36).slice(2, 6)}@test.local`;
@@ -104,6 +105,7 @@ test.describe("Reset Password Page", () => {
     await clientPage
       .getByRole("button", { name: /create account & join/i })
       .click();
+    await confirmInviteEmail(clientPage, clientEmail, invitationId);
     await expect(clientPage).toHaveURL(/\/portal/, { timeout: 20000 });
     await clientCtx.close();
 
@@ -124,9 +126,12 @@ test.describe("Reset Password Page", () => {
       `${API_URL}/api/clients/${target.id}/reset-password`,
       { headers: { "x-csrf-token": csrfToken, Origin: WEB_URL } },
     );
-    expect(resetRes.ok()).toBe(true);
-    const { url: resetUrl } = await resetRes.json();
-    expect(resetUrl).toMatch(/\/reset-password\//);
+    // With a trusted auth-email channel the link is emailed, never handed to the
+    // admin. The e2e provider can't deliver (see playwright.config.ts), so the API
+    // says so; the stored token stands in for the email.
+    expect(resetRes.status()).toBe(503);
+    expect(await resetRes.text()).not.toContain("/reset-password/");
+    const resetUrl: string = await latestResetLink(clientEmail);
     await adminCtx.close();
 
     // Client follows the reset URL → set new password
@@ -208,6 +213,7 @@ test.describe("Reset Password Page", () => {
     await clientPage
       .getByRole("button", { name: /create account & join/i })
       .click();
+    await confirmInviteEmail(clientPage, clientEmail, invitationId);
     await expect(clientPage).toHaveURL(/\/portal/, { timeout: 20000 });
     await clientCtx.close();
 
@@ -225,7 +231,8 @@ test.describe("Reset Password Page", () => {
       `${API_URL}/api/clients/${target.id}/reset-password`,
       { headers: { "x-csrf-token": csrfToken, Origin: WEB_URL } },
     );
-    const { url: resetUrl } = await resetRes.json();
+    expect(resetRes.status()).toBe(503);
+    const resetUrl: string = await latestResetLink(clientEmail);
     await adminCtx.close();
 
     // First use: success

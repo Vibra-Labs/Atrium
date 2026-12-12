@@ -25,7 +25,7 @@ bun run test            # Unit tests (Bun test runner)
 bun run test:e2e        # Playwright e2e tests
 bun run test:all        # Unit + e2e
 bun run db:generate     # Regenerate Prisma client
-bun run db:migrate --name x  # Create a migration from schema.prisma edits (not applied)
+bun run db:migrate:new x      # Write a migration from schema.prisma edits (uses a scratch shadow DB, never your dev DB)
 bun run db:migrate:deploy    # Apply pending migrations
 bun run db:migrate:check     # Fail if schema.prisma and migrations differ (needs SHADOW_DATABASE_URL)
 bun run db:push         # Push schema without a migration (prototyping only)
@@ -86,7 +86,7 @@ Schema: `packages/database/prisma/schema.prisma`
 
 Migrations: `packages/database/prisma/migrations/` (Prisma Migrate; `0_init` is the baseline and also
 creates `pg_trgm` and the partial unique index `time_entry_one_running_per_user`).
-**Every schema change needs a migration**: edit schema.prisma, run `bun run db:migrate --name x`,
+**Every schema change needs a migration**: edit schema.prisma, run `bun run db:migrate:new x`,
 review the SQL, commit the folder. CI runs `db:migrate:check` and fails a PR whose schema and
 migrations differ. Never hand-edit an applied migration.
 

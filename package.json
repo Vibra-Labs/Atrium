@@ -18,6 +18,7 @@
     "db:generate": "turbo run db:generate",
     "db:push": "turbo run db:push",
     "db:migrate": "bun run --filter @atrium/database db:migrate",
+    "db:migrate:new": "bun run --filter @atrium/database db:migrate:new --",
     "db:migrate:deploy": "bun run --filter @atrium/database db:migrate:deploy",
     "db:migrate:check": "bun run --filter @atrium/database db:migrate:check",
     "db:seed": "bun run --filter @atrium/database db:seed",

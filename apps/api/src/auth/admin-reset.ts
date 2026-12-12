@@ -76,6 +76,20 @@ export async function adminResetStillAllowed(prisma: AdminResetClient, token: st
 }
 
 /**
+ * Whether this reset token was asked for by a workspace admin. Such a link
+ * may have been handed to the admin (when no trusted channel could email it),
+ * so using it proves nothing about owning the inbox. Unlike
+ * adminResetStillAllowed, an expired marker still counts.
+ */
+export async function isAdminResetLink(prisma: Pick<PrismaClient, "verification">, token: string): Promise<boolean> {
+  const marker: { id: string } | null = await prisma.verification.findFirst({
+    where: { identifier: `${MARKER_PREFIX}${token}` },
+    select: { id: true },
+  });
+  return marker !== null;
+}
+
+/**
  * The token a /reset-password request will use, picked exactly as Better Auth
  * picks it (`ctx.body.token || ctx.query?.token`), so an empty body token
  * cannot make this check look at a different token than Better Auth does.

@@ -11,6 +11,7 @@ import { insecureCookiesInProduction } from "../common/helpers/secure-cookies";
 import { SMTP_DEFAULT_PORTS, SMTP_PORT_MESSAGE } from "@atrium/shared";
 import { resolveSmtpSecurity, smtpErrorLogFields, smtpErrorMessage } from "../mail/smtp-security";
 import type { SmtpConfig } from "../mail/smtp-security";
+import { firstOrganizationId } from "../common/helpers/first-organization";
 import { isAllowedSmtpPort, lookupAll, resolveSmtpConnection, SmtpPortError, smtpAllowsPrivateHosts } from "../mail/smtp-host-guard";
 import type { LookupAll } from "../mail/smtp-host-guard";
 import { SsrfError } from "../embeds/safe-fetch";
@@ -299,17 +300,11 @@ export class SettingsService {
   }
 
   /**
-   * Whether this workspace may use a private SMTP host; see smtpAllowsPrivateHosts.
-   * The first workspace is the earliest created, ties broken by id.
+   * Whether this workspace may use a private SMTP host; see smtpAllowsPrivateHosts
+   * and firstOrganizationId.
    */
   smtpAllowsPrivateHosts(organizationId: string | undefined): Promise<boolean> {
-    return smtpAllowsPrivateHosts(this.config, organizationId, async (): Promise<string | null> => {
-      const first: { id: string } | null = await this.prisma.organization.findFirst({
-        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-        select: { id: true },
-      });
-      return first?.id ?? null;
-    });
+    return smtpAllowsPrivateHosts(this.config, organizationId, (): Promise<string | null> => firstOrganizationId(this.prisma));
   }
 
   /**

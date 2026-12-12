@@ -44,7 +44,7 @@ describe("needsEmailProof", () => {
   });
 
   it("asks nothing when there is no trusted channel", async () => {
-    // e.g. several workspaces and no RESEND_API_KEY.
+    // e.g. a hosted install with no RESEND_API_KEY.
     const { typed } = deps({ emailVerified: false }, null);
     expect(await needsEmailProof(typed, "u-1")).toBe(false);
   });

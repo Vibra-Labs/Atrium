@@ -53,3 +53,25 @@ describe("onWebOrigin", () => {
     expect(param(onWebOrigin(url, origins), "callbackURL")).toBe("https://app.atrium.test/x");
   });
 });
+
+describe("onWebOrigin with callbacks that aren't http(s)", () => {
+  function callback(value: string): string | null {
+    const url = "https://api.atrium.test/api/auth/verify-email?token=t&callbackURL=" + encodeURIComponent(value);
+    return param(onWebOrigin(url, origins), "callbackURL");
+  }
+
+  it("never splices a host out of a non-http(s) callback", () => {
+    // The old rebuild read `x.evil.com` as part of the path and glued it onto WEB_URL's host.
+    expect(callback("javascript:x.evil.com/")).toBe("https://app.atrium.test/");
+    expect(callback("data:text/html,hi")).toBe("https://app.atrium.test/");
+    expect(callback("mailto:a@evil.com")).toBe("https://app.atrium.test/");
+  });
+
+  it("replaces a callback that can't be parsed", () => {
+    expect(callback("http://")).toBe("https://app.atrium.test/");
+  });
+
+  it("keeps a path that starts with two slashes on WEB_URL", () => {
+    expect(callback("https://portal.acme.com//evil.test/x?y=1#z")).toBe("https://app.atrium.test//evil.test/x?y=1#z");
+  });
+});

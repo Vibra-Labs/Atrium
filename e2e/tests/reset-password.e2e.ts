@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { confirmInviteEmail, latestResetLink } from "./helpers";
+import { confirmInviteEmail, latestResetLink, withDb } from "./helpers";
 
 const API_URL = "http://localhost:3001";
 const WEB_URL = "http://localhost:3000";
@@ -260,5 +260,57 @@ test.describe("Reset Password Page", () => {
       secondPage.getByText(/invalid|expired|failed to reset/i),
     ).toBeVisible({ timeout: 10000 });
     await secondCtx.close();
+  });
+
+  test("an emailed reset link proves the address: a squatter's session ends and the account is verified", async ({
+    browser,
+  }) => {
+    // Someone who only knows the address signs up with it first (unconfirmed).
+    const email: string = `reset-squat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}@test.local`;
+    const squatterCtx = await browser.newContext({ storageState: undefined });
+    const signup = await squatterCtx.request.post(`${API_URL}/api/auth/sign-up/email`, {
+      data: { name: "Squatter", email, password: "SquatterPass123!" },
+      headers: { Origin: WEB_URL },
+    });
+    expect(signup.ok()).toBe(true);
+    const before = await (await squatterCtx.request.get(`${API_URL}/api/auth/get-session`)).json();
+    expect(before?.user?.email).toBe(email);
+
+    // The real owner uses "Forgot password"; the stored token stands in for the email.
+    const ownerCtx = await browser.newContext({ storageState: undefined });
+    const ownerPage = await ownerCtx.newPage();
+    const requested = await ownerPage.request.post(`${API_URL}/api/auth/request-password-reset`, {
+      data: { email, redirectTo: `${WEB_URL}/reset-password` },
+      headers: { Origin: WEB_URL },
+    });
+    expect(requested.ok()).toBe(true);
+    await ownerPage.goto(await latestResetLink(email));
+    await ownerPage.waitForURL(/\/reset-password\?token=/, { timeout: 15000 });
+    const newPassword: string = "OwnerNewPass456!";
+    await ownerPage.getByLabel(/^new password$/i).fill(newPassword);
+    await ownerPage.getByLabel(/confirm password/i).fill(newPassword);
+    await ownerPage.getByRole("button", { name: /reset password/i }).click();
+    await expect(ownerPage.getByRole("heading", { name: /^password reset$/i })).toBeVisible({ timeout: 10000 });
+
+    // The squatter is signed out and the address now counts as confirmed.
+    const after = await (await squatterCtx.request.get(`${API_URL}/api/auth/get-session`)).json().catch(() => null);
+    expect(after?.session ?? null).toBeNull();
+    const user: { emailVerified: boolean } | null = await withDb((prisma) =>
+      prisma.user.findFirst({
+        where: { email: { equals: email, mode: "insensitive" } },
+        select: { emailVerified: true },
+      }),
+    );
+    expect(user?.emailVerified).toBe(true);
+
+    // The new password is kept and works.
+    const signIn = await ownerPage.request.post(`${API_URL}/api/auth/sign-in/email`, {
+      data: { email, password: newPassword },
+      headers: { Origin: WEB_URL },
+    });
+    expect(signIn.ok()).toBe(true);
+
+    await squatterCtx.close();
+    await ownerCtx.close();
   });
 });

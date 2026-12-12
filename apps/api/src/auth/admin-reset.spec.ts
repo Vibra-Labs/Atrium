@@ -1,5 +1,5 @@
 import { describe, expect, it, mock } from "bun:test";
-import { adminResetStillAllowed, recordAdminReset, resetPasswordToken, tiedToOtherWorkspace } from "./admin-reset";
+import { adminResetStillAllowed, isAdminResetLink, recordAdminReset, resetPasswordToken, tiedToOtherWorkspace } from "./admin-reset";
 import type { AdminResetClient } from "./admin-reset";
 
 interface Rows {
@@ -85,6 +85,21 @@ describe("admin reset markers", () => {
   it("refuses an admin token once the person is invited to another workspace", async () => {
     const prisma = fakePrisma({ marker: { value: "org-1" }, reset: { value: "u-1" }, user, invitation: { id: "inv-2" } });
     expect(await adminResetStillAllowed(typed(prisma), "tok")).toBe(false);
+  });
+});
+
+describe("isAdminResetLink", () => {
+  it("is true for a token an admin asked for, whether or not its marker has expired", async () => {
+    const prisma = fakePrisma({ marker: { id: "v-1" } });
+    expect(await isAdminResetLink(typed(prisma), "tok-1")).toBe(true);
+    expect(prisma.verification.findFirst.mock.calls[0][0] as unknown).toEqual({
+      where: { identifier: "admin-reset:tok-1" },
+      select: { id: true },
+    });
+  });
+
+  it("is false for a token the person asked for themselves", async () => {
+    expect(await isAdminResetLink(typed(fakePrisma({})), "tok-1")).toBe(false);
   });
 });
 

@@ -64,12 +64,12 @@ function makeSettingsService(emailConfig: EmailConfig | null = null, allowPrivat
   };
 }
 
-/** The install's workspaces (ids), as the auth-email channel reads them. */
+/** The install's workspaces (ids, oldest first), as the auth-email channel reads them. */
 function makePrisma(organizationIds: string[] = []) {
   return {
     organization: {
-      findMany: mock((_args: unknown): Promise<unknown> =>
-        Promise.resolve(organizationIds.map((id: string) => ({ id }))),
+      findFirst: mock((_args: unknown): Promise<unknown> =>
+        Promise.resolve(organizationIds.length > 0 ? { id: organizationIds[0] } : null),
       ),
     },
   };
@@ -565,27 +565,53 @@ describe("MailService", () => {
       expect(mockResendSend).toHaveBeenCalledTimes(1);
       expect(settings.getEffectiveEmailConfig).not.toHaveBeenCalled();
       expect(createdTransporters.length).toBe(0);
-      expect(prisma.organization.findMany).not.toHaveBeenCalled();
+      expect(prisma.organization.findFirst).not.toHaveBeenCalled();
     });
 
-    test("without a server provider, go through the only workspace's own settings", async () => {
-      const { service, prisma } = authService({}, ["org-1"]);
+    test("self-hosted without a server provider, go through the operator's (first) workspace's own settings", async () => {
+      const { service, settings, prisma } = authService({}, ["org-1"]);
 
       expect(await service.authEmailChannel()).toEqual({ organizationId: "org-1" });
       const result = await service.sendAuthEmail("client@x.com", "Sign in to Atrium", "<p>link</p>");
 
       expect(result).toEqual({ sent: true, viaOrgConfig: true });
       expect(mockSendMail).toHaveBeenCalledTimes(1);
-      // Two rows are enough to tell "exactly one" apart from "several".
-      expect(prisma.organization.findMany).toHaveBeenCalledWith({ select: { id: true }, take: 2 });
+      expect(prisma.organization.findFirst).toHaveBeenCalledWith({
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        select: { id: true },
+      });
+      expect(settings.getEffectiveEmailConfig).toHaveBeenCalledWith("org-1");
+    });
+
+    test("a stranger's second workspace doesn't change the channel", async () => {
+      // Signups are open by default: a new workspace must not switch the channel (or the email-proof rules) off.
+      const { service, settings } = authService({}, ["org-1", "org-stranger"]);
+
+      expect(await service.authEmailChannel()).toEqual({ organizationId: "org-1" });
+      expect(settings.getEffectiveEmailConfig).toHaveBeenCalledWith("org-1");
+      expect(settings.getEffectiveEmailConfig).not.toHaveBeenCalledWith("org-stranger");
+    });
+
+    test("hosted (billing on) never falls back to a workspace's settings", async () => {
+      const { service, prisma, settings } = authService({ BILLING_ENABLED: "true" }, ["org-1"]);
+      mockLogger.warn.mockClear();
+
+      expect(await service.authEmailChannel()).toBeNull();
+      expect(await service.sendAuthEmail("victim@x.com", "Reset your password", "<p>link</p>")).toEqual({
+        sent: false,
+        viaOrgConfig: false,
+      });
+      expect(prisma.organization.findFirst).not.toHaveBeenCalled();
+      expect(settings.getEffectiveEmailConfig).not.toHaveBeenCalled();
+      expect(mockSendMail).not.toHaveBeenCalled();
+      expect(mockLogger.warn).toHaveBeenCalled();
     });
 
     test.each([
-      ["the install has several workspaces", ["org-1", "org-2"], orgSmtp],
       ["the install has no workspace", [], orgSmtp],
-      ["the only workspace has no mail settings of its own", ["org-1"], { provider: null, isOrgConfigured: false }],
-      ["the only workspace has a Resend provider with no key", ["org-1"], { provider: "resend", apiKey: null, isOrgConfigured: true }],
-      ["the only workspace has SMTP with no server", ["org-1"], { provider: "smtp", smtp: null, isOrgConfigured: true }],
+      ["the first workspace has no mail settings of its own", ["org-1", "org-2"], { provider: null, isOrgConfigured: false }],
+      ["the first workspace has a Resend provider with no key", ["org-1"], { provider: "resend", apiKey: null, isOrgConfigured: true }],
+      ["the first workspace has SMTP with no server", ["org-1"], { provider: "smtp", smtp: null, isOrgConfigured: true }],
     ])("without a server provider, are not sent when %s", async (_label: string, organizationIds: string[], emailConfig: EmailConfig) => {
       const { service } = authService({}, organizationIds, emailConfig);
       mockLogger.warn.mockClear();
@@ -601,7 +627,7 @@ describe("MailService", () => {
 
     test("the channel check throws when the database can't be read, and nothing is sent", async () => {
       const { service, prisma } = authService({}, []);
-      prisma.organization.findMany.mockImplementation(() => Promise.reject(new Error("db down")));
+      prisma.organization.findFirst.mockImplementation(() => Promise.reject(new Error("db down")));
       mockLogger.error.mockClear();
 
       await expect(service.authEmailChannel()).rejects.toThrow("db down");

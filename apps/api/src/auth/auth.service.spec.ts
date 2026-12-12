@@ -292,7 +292,6 @@ describe("AuthService", () => {
               getStore: () => {
                 capturedUrl: string | null;
                 emailSent: boolean;
-                emailViaOrgConfig: boolean;
               } | undefined;
             };
           }
@@ -300,7 +299,6 @@ describe("AuthService", () => {
         if (store) {
           store.capturedUrl = expectedUrl;
           store.emailSent = true;
-          store.emailViaOrgConfig = true;
         }
       });
       (service.auth as unknown as {
@@ -312,7 +310,6 @@ describe("AuthService", () => {
       expect(result).toEqual({
         url: expectedUrl,
         emailSent: true,
-        emailViaOrgConfig: true,
       });
       expect(requestPasswordReset).toHaveBeenCalledTimes(1);
       const callArg = requestPasswordReset.mock.calls[0][0] as {
@@ -330,14 +327,13 @@ describe("AuthService", () => {
               getStore: () => {
                 capturedUrl: string | null;
                 emailSent: boolean;
-                emailViaOrgConfig: boolean;
               } | undefined;
             };
           }
         ).adminResetStorage.getStore();
         if (store) {
           store.capturedUrl = "https://example.test/reset/abc";
-          // emailSent and emailViaOrgConfig stay false
+          // emailSent stays false
         }
       });
       (service.auth as unknown as {
@@ -347,7 +343,6 @@ describe("AuthService", () => {
       const result = await service.generateResetLink("alice@example.com", "org-1");
 
       expect(result.emailSent).toBe(false);
-      expect(result.emailViaOrgConfig).toBe(false);
     });
 
     it("throws InternalServerErrorException when no URL was captured", async () => {
@@ -503,7 +498,6 @@ describe("AuthService", () => {
               getStore: () => {
                 capturedUrl: string | null;
                 emailSent: boolean;
-                emailViaOrgConfig: boolean;
               } | undefined;
             };
           }
@@ -512,7 +506,6 @@ describe("AuthService", () => {
         if (store) {
           store.capturedUrl = `https://example.test/reset/${body.email}`;
           store.emailSent = true;
-          store.emailViaOrgConfig = true;
         }
       });
 
@@ -1505,5 +1498,129 @@ describe("AuthService admin-issued password resets", () => {
     const service = makeService();
     await service.assertAdminResetStillAllowed("tok-1");
     await service.assertAdminResetStillAllowed(undefined);
+  });
+});
+
+describe("AuthService password reset as first proof of the email", () => {
+  type OnPasswordReset = (data: { user: { id: string; emailVerified: boolean } }) => Promise<void>;
+  const count = (n: number) => mock((_args: unknown) => Promise.resolve({ count: n }));
+
+  function resetService(marker: { id: string } | null = null, transactionFails: boolean = false) {
+    const prisma = {
+      ...mockPrisma,
+      verification: {
+        ...mockPrisma.verification,
+        findFirst: mock((args: { where: { identifier: string } }): Promise<unknown> =>
+          Promise.resolve(args.where.identifier.startsWith("admin-reset:") ? marker : null),
+        ),
+      },
+      account: { deleteMany: count(0) },
+      session: { deleteMany: count(1) },
+      passkey: { deleteMany: count(1) },
+      twoFactor: { deleteMany: count(1) },
+      user: { ...mockPrisma.user, update: mock((_args: unknown) => Promise.resolve({})) },
+      apiKey: { updateMany: count(1) },
+      mcpGrant: { deleteMany: count(1) },
+      mcpPendingGrant: { deleteMany: count(0) },
+      oauthAccessToken: { deleteMany: count(0) },
+      oauthRefreshToken: { deleteMany: count(0) },
+      $transaction: mock((ops: Promise<unknown>[]): Promise<unknown> =>
+        transactionFails ? Promise.reject(new Error("db down")) : Promise.all(ops),
+      ),
+    };
+    const cache = new SessionCache();
+    cache.set("squatter-token", { user: { id: "u-1" }, session: {}, expiresAt: Date.now() + 60_000 } as never);
+    const service = new AuthService(
+      mockConfig as unknown as ConfigService,
+      prisma as unknown as PrismaService,
+      mockMail as unknown as MailService,
+      mockBilling as unknown as BillingService,
+      {} as never,
+      {} as never,
+      {} as never,
+      cache,
+    );
+    return { service, prisma, cache };
+  }
+
+  const verifiedCalls = (prisma: ReturnType<typeof resetService>["prisma"]): unknown[] =>
+    prisma.user.update.mock.calls
+      .map((call: unknown[]) => call[0])
+      .filter((args: unknown) => (args as { data: { emailVerified?: boolean } }).data.emailVerified === true);
+
+  it("strips a squatter's setup but keeps the new password, then marks the email verified", async () => {
+    const { service, prisma, cache } = resetService();
+
+    await service.proveEmailByPasswordReset({ id: "u-1", emailVerified: false }, "tok-1");
+
+    expect((prisma.account.deleteMany.mock.calls[0][0] as { where: unknown }).where).toEqual({ id: { in: [] } });
+    expect((prisma.session.deleteMany.mock.calls[0][0] as { where: unknown }).where).toEqual({ userId: "u-1" });
+    expect(prisma.passkey.deleteMany).toHaveBeenCalled();
+    expect(prisma.twoFactor.deleteMany).toHaveBeenCalled();
+    expect(prisma.apiKey.updateMany).toHaveBeenCalled();
+    expect(prisma.mcpGrant.deleteMany).toHaveBeenCalled();
+    expect(cache.get("squatter-token")).toBeUndefined();
+    expect(prisma.user.update).toHaveBeenLastCalledWith({ where: { id: "u-1" }, data: { emailVerified: true } });
+  });
+
+  it("does not count an admin-issued link as proof", async () => {
+    // Such a link may have been handed to the admin rather than emailed.
+    const { service, prisma } = resetService({ id: "marker-1" });
+
+    await service.proveEmailByPasswordReset({ id: "u-1", emailVerified: false }, "tok-1");
+
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(verifiedCalls(prisma)).toEqual([]);
+  });
+
+  it("does nothing for an account already verified, or without a token", async () => {
+    const { service, prisma } = resetService();
+
+    await service.proveEmailByPasswordReset({ id: "u-1", emailVerified: true }, "tok-1");
+    await service.proveEmailByPasswordReset({ id: "u-1", emailVerified: false }, null);
+
+    expect(prisma.verification.findFirst).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it("fails closed: when revoking fails, the email stays unverified and the request fails", async () => {
+    const { service, prisma } = resetService(null, true);
+
+    const err: unknown = await service
+      .proveEmailByPasswordReset({ id: "u-1", emailVerified: false }, "tok-1")
+      .catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(APIError);
+    expect((err as APIError).body?.code).toBe("EMAIL_PROOF_FAILED");
+    expect(verifiedCalls(prisma)).toEqual([]);
+  });
+
+  it("fails the request when the admin-link check fails, without marking the email verified", async () => {
+    const { service, prisma } = resetService();
+    prisma.verification.findFirst.mockImplementation(() => Promise.reject(new Error("db down")));
+
+    await expect(service.proveEmailByPasswordReset({ id: "u-1", emailVerified: false }, "tok-1")).rejects.toBeInstanceOf(APIError);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(verifiedCalls(prisma)).toEqual([]);
+  });
+
+  it("runs from Better Auth's onPasswordReset, with the token the request used", async () => {
+    const { service } = resetService();
+    const prove = spyOn(service, "proveEmailByPasswordReset").mockImplementation(() => Promise.resolve());
+    const onPasswordReset: OnPasswordReset = (service.auth as unknown as {
+      options: { emailAndPassword: { onPasswordReset: OnPasswordReset } };
+    }).options.emailAndPassword.onPasswordReset;
+    const store = (service as unknown as {
+      firstEmailProof: { run: <T>(value: { unprovenUserId: string | null; resetToken: string | null }, fn: () => T) => T };
+    }).firstEmailProof;
+
+    await store.run({ unprovenUserId: null, resetToken: "tok-1" }, () =>
+      onPasswordReset({ user: { id: "u-1", emailVerified: false } }),
+    );
+    await onPasswordReset({ user: { id: "u-1", emailVerified: false } });
+
+    expect(prove.mock.calls[0]).toEqual([{ id: "u-1", emailVerified: false }, "tok-1"]);
+    expect(prove.mock.calls[1]).toEqual([{ id: "u-1", emailVerified: false }, null]);
   });
 });

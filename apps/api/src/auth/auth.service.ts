@@ -53,7 +53,7 @@ import { credentialsResetLocation, firstProofErrorUrl, revokeUnprovenAccess } fr
 import type { RevokedAccess } from "./unproven-access";
 import { readVerifyEmailToken } from "./verify-email-token";
 import type { VerifyEmailClaims } from "./verify-email-token";
-import { adminResetStillAllowed, recordAdminReset, resetPasswordToken } from "./admin-reset";
+import { adminResetStillAllowed, isAdminResetLink, recordAdminReset, resetPasswordToken } from "./admin-reset";
 import { CONFIRM_EMAIL_FIRST_MESSAGE, EMAIL_NOT_VERIFIED, emailProofRequired, needsEmailProof } from "../common/helpers/email-proof";
 import { onWebOrigin } from "./auth-email-links";
 import { stampFor } from "../two-factor/second-factor";
@@ -88,7 +88,6 @@ interface AdminResetContext {
   issuingOrgId: string;
   capturedUrl: string | null;
   emailSent: boolean;
-  emailViaOrgConfig: boolean;
 }
 
 /** Holds the verify URL of a magic link minted for the browser that asked, instead of emailing it. */
@@ -104,6 +103,8 @@ interface MagicLinkCapture {
  */
 interface FirstEmailProof {
   unprovenUserId: string | null;
+  /** The token a /reset-password request used; read by onPasswordReset (see proveEmailByPasswordReset). */
+  resetToken: string | null;
 }
 
 /** Endpoints that add a way to sign in, refused until the email is confirmed (see needsEmailProof). */
@@ -444,7 +445,10 @@ export class AuthService {
             if (session) await this.assertEmailProvenForSignInMethod(session.user.id);
           }
           if (ctx.path === "/reset-password") {
-            await this.assertAdminResetStillAllowed(resetPasswordToken(ctx.body, ctx.query));
+            const token: unknown = resetPasswordToken(ctx.body, ctx.query);
+            await this.assertAdminResetStillAllowed(token);
+            const proof: FirstEmailProof | undefined = this.firstEmailProof.getStore();
+            if (proof && typeof token === "string" && token) proof.resetToken = token;
           }
           if (TWO_FACTOR_BEFORE_PATHS.has(ctx.path)) {
             const session = await getSessionFromCtx(ctx);
@@ -556,8 +560,10 @@ export class AuthService {
         // forgotten session can't be used after the user (or an admin) recovers
         // the account.
         revokeSessionsOnPasswordReset: true,
-        onPasswordReset: async ({ user }: { user: { id: string } }): Promise<void> => {
+        // Only called once the reset worked. `user` is as it was before the reset.
+        onPasswordReset: async ({ user }: { user: { id: string; emailVerified: boolean } }): Promise<void> => {
           await this.sendAlert(user.id, { kind: "password_changed", signedOut: true });
+          await this.proveEmailByPasswordReset(user, this.firstEmailProof.getStore()?.resetToken ?? null);
         },
         sendResetPassword: async ({ user, url, token }) => {
           const ctx = this.adminResetStorage.getStore();
@@ -571,10 +577,7 @@ export class AuthService {
           const html = await render(ResetPasswordEmail({ url: onWebOrigin(url, { webUrl, apiUrl }) }));
           // Carries a credential token: only through the trusted channel (see MailService.authEmailChannel).
           const result = await this.mail.sendAuthEmail(user.email, "Reset your password", html);
-          if (ctx) {
-            ctx.emailSent = result.sent;
-            ctx.emailViaOrgConfig = result.viaOrgConfig;
-          }
+          if (ctx) ctx.emailSent = result.sent;
         },
       },
       emailVerification: {
@@ -888,7 +891,7 @@ export class AuthService {
   }
 
   async handleRequest(request: Request) {
-    return this.firstEmailProof.run({ unprovenUserId: null }, () => this.auth.handler(request));
+    return this.firstEmailProof.run({ unprovenUserId: null, resetToken: null }, () => this.auth.handler(request));
   }
 
   /** Refuses adding a passkey, authenticator app or API key until the email is confirmed. See needsEmailProof. */
@@ -999,7 +1002,10 @@ export class AuthService {
    */
   async stripUnprovenAccess(userId: string, keepSessionToken: string, via: string = "/magic-link/verify"): Promise<void> {
     try {
-      const revoked: RevokedAccess = await revokeUnprovenAccess(this.prisma, userId, keepSessionToken);
+      const revoked: RevokedAccess = await revokeUnprovenAccess(this.prisma, userId, {
+        sessionToken: keepSessionToken,
+        password: false,
+      });
       this.sessionCache.deleteUser(userId);
       this.logger.warn(
         `First proof of email (${via}) for an unverified account (${userId}); removed ` +
@@ -1016,6 +1022,47 @@ export class AuthService {
       await this.undoEmailProof(userId, keepSessionToken);
       throw new APIError("INTERNAL_SERVER_ERROR", {
         message: "We couldn't confirm your email address. Please try the link again, or request a new one.",
+        code: "EMAIL_PROOF_FAILED",
+      });
+    }
+  }
+
+  /**
+   * Better Auth just reset this account's password with `token`. A reset link
+   * the person asked for themselves was emailed to them, so using it proves
+   * the address, like a magic link does (see stripUnprovenAccess). Better Auth
+   * neither marks the email verified nor clears what was set up before, so
+   * this does both: everything but the new password goes (Better Auth has
+   * already revoked every session), then the email is marked verified.
+   *
+   * An admin-issued link proves nothing (it may have been handed to the
+   * admin; see isAdminResetLink), nor does a reset without a token from a
+   * request (a server-side call), so neither changes anything.
+   *
+   * Fails closed: if anything fails, the email stays unverified and the
+   * request fails. The new password stays (Better Auth has already saved it)
+   * and the person can ask for another link, which tries again.
+   */
+  async proveEmailByPasswordReset(user: { id: string; emailVerified: boolean }, token: string | null): Promise<void> {
+    if (user.emailVerified || !token) return;
+    try {
+      if (await isAdminResetLink(this.prisma, token)) return;
+      const revoked: RevokedAccess = await revokeUnprovenAccess(this.prisma, user.id, { sessionToken: null, password: true });
+      this.sessionCache.deleteUser(user.id);
+      await this.prisma.user.update({ where: { id: user.id }, data: { emailVerified: true } });
+      this.logger.warn(
+        `First proof of email (/reset-password) for an unverified account (${user.id}); removed ` +
+          `${revoked.sessions} session(s), ${revoked.passkeys} passkey(s), ${revoked.twoFactor} authenticator app(s), ` +
+          `${revoked.apiKeys} API key(s), ${revoked.mcpGrants} connected app(s) and ${revoked.oauthTokens} OAuth token(s)`,
+      );
+    } catch (err) {
+      Sentry.captureException(err);
+      this.logger.error(
+        `Could not strip access from an unverified account (${user.id}) on /reset-password; email left unverified: ` +
+          `${err instanceof Error ? err.message : String(err)}`,
+      );
+      throw new APIError("INTERNAL_SERVER_ERROR", {
+        message: "Your password was changed, but we couldn't finish securing your account. Please request a new reset link.",
         code: "EMAIL_PROOF_FAILED",
       });
     }
@@ -1430,13 +1477,12 @@ export class AuthService {
   async generateResetLink(
     email: string,
     issuingOrgId: string,
-  ): Promise<{ url: string; emailSent: boolean; emailViaOrgConfig: boolean }> {
+  ): Promise<{ url: string; emailSent: boolean }> {
     const webUrl = this.config.get("WEB_URL", "http://localhost:3000");
     const ctx: AdminResetContext = {
       issuingOrgId,
       capturedUrl: null,
       emailSent: false,
-      emailViaOrgConfig: false,
     };
     await this.adminResetStorage.run(ctx, async () => {
       await this.auth.api.requestPasswordReset({
@@ -1453,7 +1499,6 @@ export class AuthService {
     return {
       url: ctx.capturedUrl,
       emailSent: ctx.emailSent,
-      emailViaOrgConfig: ctx.emailViaOrgConfig,
     };
   }
 }

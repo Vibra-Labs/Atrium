@@ -56,7 +56,6 @@ const mockAuthService = {
     Promise.resolve({
       url: "https://api.test/api/auth/reset-password/abc?callbackURL=foo",
       emailSent: true,
-      emailViaOrgConfig: true,
     }),
   ),
 };
@@ -640,7 +639,6 @@ describe("ClientsService", () => {
         Promise.resolve({
           url: "https://api.test/api/auth/reset-password/xyz",
           emailSent: false,
-          emailViaOrgConfig: false,
         }),
       );
 
@@ -672,7 +670,6 @@ describe("ClientsService", () => {
         Promise.resolve({
           url: "https://api.test/api/auth/reset-password/xyz",
           emailSent: false,
-          emailViaOrgConfig: true,
         }),
       );
 

@@ -6,6 +6,7 @@ import * as nodemailer from "nodemailer";
 import { SettingsService } from "../settings/settings.service";
 import type { EffectiveEmailConfig } from "../settings/settings.service";
 import { PrismaService } from "../prisma/prisma.service";
+import { firstOrganizationId } from "../common/helpers/first-organization";
 import { lookupAll, resolveSmtpConnection } from "./smtp-host-guard";
 import type { LookupAll } from "./smtp-host-guard";
 import { smtpErrorLogFields } from "./smtp-security";
@@ -32,8 +33,8 @@ export interface SendResult {
 
 /**
  * The trusted channel for emails that sign someone in or change their
- * credentials: the server's own provider (no `organizationId`) or the only
- * workspace's mail settings. See MailService.authEmailChannel.
+ * credentials: the server's own provider (no `organizationId`) or, self-hosted,
+ * the first workspace's mail settings. See MailService.authEmailChannel.
  */
 export interface AuthEmailChannel {
   organizationId?: string;
@@ -120,16 +121,18 @@ export class MailService {
    * so whatever goes through them can be read by that admin. Hence the channel
    * is instance-wide, never chosen per recipient:
    * - the server's provider (RESEND_API_KEY) whenever there is one;
-   * - otherwise, when the install has exactly one workspace, that workspace's
-   *   own settings (it is the operator's own);
-   * - otherwise none. Installs with several workspaces should set RESEND_API_KEY.
+   * - otherwise, self-hosted only (BILLING_ENABLED not "true"), the operator's
+   *   workspace's own settings: the instance's first workspace
+   *   (firstOrganizationId), however many others exist. A stranger's signup
+   *   adds a later workspace, which never changes the channel;
+   * - otherwise none. Hosted installs need RESEND_API_KEY.
    * Throws when the database can't be read; callers decide how to fail.
    */
   async authEmailChannel(): Promise<AuthEmailChannel | null> {
     if (this.resend) return {};
-    const organizations: { id: string }[] = await this.prisma.organization.findMany({ select: { id: true }, take: 2 });
-    if (organizations.length !== 1) return null;
-    const organizationId: string = organizations[0].id;
+    if (this.config.get("BILLING_ENABLED") === "true") return null;
+    const organizationId: string | null = await firstOrganizationId(this.prisma);
+    if (!organizationId) return null;
     const emailConfig: EffectiveEmailConfig = await this.settingsService.getEffectiveEmailConfig(organizationId);
     return hasOwnEmailSettings(emailConfig) ? { organizationId } : null;
   }
@@ -149,7 +152,7 @@ export class MailService {
     if (!channel) {
       this.logger.warn(
         { subject },
-        "Auth email not sent: no server email provider (RESEND_API_KEY), and the install is not a single workspace with its own email settings",
+        "Auth email not sent: no server email provider (RESEND_API_KEY), and (self-hosted only) the first workspace has no email settings of its own",
       );
       return { sent: false, viaOrgConfig: false };
     }

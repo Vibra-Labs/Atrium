@@ -24,7 +24,10 @@ describe("revokeUnprovenAccess", () => {
   it("removes every credential and other session in one transaction, keeping the new session", async () => {
     const prisma = fakePrisma();
 
-    const revoked = await revokeUnprovenAccess(prisma as unknown as UnprovenAccessClient, "u-1", "new-token");
+    const revoked = await revokeUnprovenAccess(prisma as unknown as UnprovenAccessClient, "u-1", {
+      sessionToken: "new-token",
+      password: false,
+    });
 
     expect(prisma.account.deleteMany.mock.calls[0][0]).toEqual({ where: { userId: "u-1", providerId: "credential" } });
     expect(prisma.session.deleteMany.mock.calls[0][0]).toEqual({ where: { userId: "u-1", token: { not: "new-token" } } });
@@ -48,6 +51,21 @@ describe("revokeUnprovenAccess", () => {
       mcpGrants: 1,
       oauthTokens: 3,
     });
+  });
+
+  it("can keep the password just set and revoke every session, for a password reset", async () => {
+    const prisma = fakePrisma();
+
+    await revokeUnprovenAccess(prisma as unknown as UnprovenAccessClient, "u-1", { sessionToken: null, password: true });
+
+    // Matches no row: the password the reset just set stays.
+    expect(prisma.account.deleteMany.mock.calls[0][0]).toEqual({ where: { id: { in: [] } } });
+    expect(prisma.session.deleteMany.mock.calls[0][0]).toEqual({ where: { userId: "u-1" } });
+    expect(prisma.passkey.deleteMany.mock.calls[0][0]).toEqual({ where: { userId: "u-1" } });
+    expect(prisma.twoFactor.deleteMany.mock.calls[0][0]).toEqual({ where: { userId: "u-1" } });
+    expect(prisma.apiKey.updateMany).toHaveBeenCalled();
+    expect(prisma.mcpGrant.deleteMany.mock.calls[0][0]).toEqual({ where: { userId: "u-1" } });
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -85,14 +85,41 @@ that follow the newest patch. `latest` follows `main`. Pin a version in producti
 so an upgrade happens when you choose, and so you can go back to the version you
 were running.
 
-On startup the schema sync stops if an upgrade would drop a column or table that
-still holds data: the container exits and the log says so. Back up the database,
-then either pin the previous version or start once with
-`ATRIUM_ACCEPT_DATA_LOSS=true` to apply the change. Remove the variable afterwards.
+### Database migrations
 
-The database schema is automatically applied on startup. To skip this (e.g. when using a connection pooler like PgBouncer), set `SKIP_DB_PUSH=true` and provide a `DIRECT_URL` pointing to the non-pooled connection.
+The database schema is versioned with Prisma Migrate. On every start the
+container applies any migrations the database doesn't have yet
+(`prisma migrate deploy`) before Atrium starts. A migration only ever does what
+its SQL file in `packages/database/prisma/migrations/` says; nothing is
+inferred from the schema at runtime. If a migration fails, the container exits
+with the error and Atrium does not start on a half-migrated database. Back up
+before upgrading: a failed migration is not rolled back for you, and going
+back to the version you were running may need that backup.
 
-If you skip it and apply the schema yourself, upgrading to the release built on Better Auth 1.7 needs one extra step first: run `bun run packages/database/scripts/drop-legacy-oauth-tables.ts` (with `DATABASE_URL` set to the direct connection). It removes the old MCP sign-in tables, which the new schema can't convert in place. AI assistants connected by signing in then sign in again.
+**Installs from before migrations** (any release up to 1.17) are upgraded once,
+automatically, on the first start of a newer image:
+
+1. Data still sitting in columns from old releases is moved to its new home
+   (completed tasks become `done`, and document details on old files move to
+   the documents table).
+2. The schema is brought to the current version with `prisma db push`, which
+   refuses to drop any column or table that still holds data. If it would, the
+   container exits and the log names what it would drop. Back up the
+   database, then either pin the previous version (`vibralabs/atrium:X.Y.Z`)
+   or start once with `ATRIUM_ACCEPT_DATA_LOSS=true` to drop it. Remove the
+   variable afterwards; later starts don't read it.
+3. The database is marked as being at the first migration, and later
+   upgrades use migrations only.
+
+To apply migrations yourself instead (for example from a CI job), set
+`SKIP_DB_MIGRATE=true` (`SKIP_DB_PUSH=true`, the old name, still works) and run
+`bun run db:migrate:deploy` from a checkout of the same version, with
+`DATABASE_URL` set to the direct connection. Do the same for a database the
+container can only reach through a transaction pooler such as PgBouncer:
+migrations need a direct or session connection, which the container uses when
+`DIRECT_URL` is set. An install from before migrations needs the one-time
+upgrade above: run `DATABASE_URL=... sh packages/database/scripts/migrate-on-start.sh`
+once instead.
 
 ## Public URL
 
@@ -234,8 +261,8 @@ That's all you need. Everything below is optional.
 | `USE_BUILT_IN_DB` | `true` | Set to `false` to use an external database |
 | `DATABASE_URL` | auto-generated | PostgreSQL connection string (required when built-in DB is disabled) |
 | `DIRECT_URL` | -- | Direct (non-pooled) database URL for schema sync |
-| `SKIP_DB_PUSH` | `false` | Skip automatic schema sync on startup |
-| `ATRIUM_ACCEPT_DATA_LOSS` | `false` | Let schema sync drop columns or tables that hold data. See [Versions and upgrades](#versions-and-upgrades) |
+| `SKIP_DB_MIGRATE` | `false` | Skip the database migrations applied on startup (`SKIP_DB_PUSH` still works). See [Database migrations](#database-migrations) |
+| `ATRIUM_ACCEPT_DATA_LOSS` | `false` | Let the one-time upgrade of an install from before migrations drop columns or tables that hold data. See [Database migrations](#database-migrations) |
 
 **File storage**
 

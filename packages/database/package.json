@@ -7,8 +7,9 @@
   "scripts": {
     "db:generate": "bunx prisma generate",
     "db:push": "bun run scripts/ensure-extensions.ts && bunx prisma db push",
-    "db:migrate": "bunx prisma migrate dev",
-    "db:migrate:deploy": "bunx prisma migrate deploy",
+    "db:migrate": "bunx prisma migrate dev --create-only",
+    "db:migrate:deploy": "bun run scripts/ensure-extensions.ts && bunx prisma migrate deploy",
+    "db:migrate:check": "bunx prisma migrate diff --from-migrations prisma/migrations --to-schema-datamodel prisma/schema.prisma --shadow-database-url \"$SHADOW_DATABASE_URL\" --exit-code",
     "db:seed": "bun run src/seed.ts",
     "db:rls": "bun run scripts/apply-rls.ts",
     "test": "bun test rls",

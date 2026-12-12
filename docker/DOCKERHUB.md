@@ -141,8 +141,8 @@ environment:
 | `EMAIL_FROM` | No | `noreply@yourdomain.com` | Sender address |
 | `MAX_FILE_SIZE_MB` | No | `50` | Max upload size in MB |
 | `SECURE_COOKIES` | No | from `WEB_URL` | Cookies are `Secure` unless `WEB_URL` starts with `http://`. Set this to force either way. **A reverse proxy with HTTPS (Caddy, nginx, Traefik) is strongly recommended.** |
-| `SKIP_DB_PUSH` | No | `false` | Skip schema sync on startup |
-| `ATRIUM_ACCEPT_DATA_LOSS` | No | `false` | Let schema sync drop columns or tables that hold data (back up first; the container exits otherwise) |
+| `SKIP_DB_MIGRATE` | No | `false` | Skip the database migrations applied on startup (`SKIP_DB_PUSH` still works) |
+| `ATRIUM_ACCEPT_DATA_LOSS` | No | `false` | Let the one-time upgrade of a pre-migrations install drop columns or tables that hold data (back up first; the container exits otherwise) |
 
 ## Volumes
 

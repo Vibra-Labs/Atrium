@@ -1395,9 +1395,9 @@ model TimeEntry {
   createdAt         DateTime         @default(now())
   updatedAt         DateTime         @updatedAt
   // Partial unique index "time_entry_one_running_per_user" on
-  // ("organizationId", "userId") WHERE "endedAt" IS NULL is applied
-  // out-of-band by packages/database/scripts/migrate-time-entry-running-unique.ts
-  // (Prisma 6 does not yet support `where:` on `@@unique`).
+  // ("organizationId", "userId") WHERE "endedAt" IS NULL is created in the
+  // 0_init migration (Prisma 6 does not yet support `where:` on `@@unique`,
+  // and ignores partial indexes when diffing, so it never shows as drift).
 
   @@index([organizationId, userId, startedAt])
   @@index([projectId, startedAt])

@@ -15,6 +15,8 @@ FROM base AS build
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/apps/api/node_modules ./apps/api/node_modules
 COPY . .
+# Prisma CLI for the entrypoint's migrations (COPY . . skips node_modules)
+COPY --from=deps /app/packages/database/node_modules ./packages/database/node_modules
 RUN bun run --filter @atrium/database db:generate
 RUN bun run --filter @atrium/email build
 RUN bun run --filter @atrium/api build

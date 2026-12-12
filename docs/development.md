@@ -29,13 +29,35 @@ Run from the repository root with `bun run <script>`.
 | `test:all`   | Run unit tests + e2e tests                           |
 | `lint`       | Lint all packages                                    |
 | `db:generate`| Regenerate the Prisma client                         |
-| `db:push`    | Push schema changes to the database                  |
-| `db:migrate` | Run Prisma migrations (development)                  |
-| `db:migrate:deploy` | Apply pending migrations (production)          |
+| `db:migrate` | Create a migration from your schema.prisma edits (`--name x`) |
+| `db:migrate:deploy` | Apply pending migrations                       |
+| `db:migrate:check` | Fail if schema.prisma and the migrations differ (needs `SHADOW_DATABASE_URL`) |
+| `db:push`    | Push schema.prisma straight to the database (prototyping only) |
 | `db:seed`    | Seed the database with demo data                     |
 | `clean`      | Remove build artifacts                               |
 
-## Testing
+## Schema changes
+
+The schema is versioned with Prisma Migrate (`packages/database/prisma/migrations/`).
+Every change to `schema.prisma` needs a migration:
+
+1. Edit `packages/database/prisma/schema.prisma`.
+2. Run `bun run db:migrate --name short_description`. It writes
+   `prisma/migrations/<timestamp>_short_description/migration.sql` without
+   applying it. Read it, and add any data backfill the change needs.
+3. Run `bun run dev` (or `bun run db:migrate:deploy`) to apply it.
+4. Commit the migration folder with the schema change.
+
+CI fails a pull request whose `schema.prisma` and migrations differ. To check
+locally, point `SHADOW_DATABASE_URL` at an empty scratch database and run
+`bun run db:migrate:check`.
+
+`bun run dev` applies migrations with `prisma migrate deploy`, which never
+resets a database. A dev database created before migrations is still synced
+with `prisma db push` (it never drops data); recreate it to move it to
+migrations. `db:migrate` needs a dev database on migrations: if Prisma reports
+drift and offers to reset, say no unless you are happy to lose its data.
+
 
 ```bash
 bun run test          # Unit tests (Bun test runner)

@@ -59,47 +59,16 @@ fi
 # Ensure DIRECT_URL is set (Prisma schema references it; falls back to DATABASE_URL)
 export DIRECT_URL="${DIRECT_URL:-$DATABASE_URL}"
 
-# Sync database schema (skip with SKIP_DB_PUSH=true for pooled connections)
+# Apply database migrations (see packages/database/scripts/migrate-on-start.sh).
+# SKIP_DB_MIGRATE=true (or the older SKIP_DB_PUSH=true) leaves the schema to you.
 cd /app
-if [ "${SKIP_DB_PUSH}" = "true" ]; then
-  echo "Skipping database schema push (SKIP_DB_PUSH=true)"
+if [ "${SKIP_DB_MIGRATE:-$SKIP_DB_PUSH}" = "true" ]; then
+  echo "Skipping database migrations (SKIP_DB_MIGRATE=true)"
 else
   MIGRATION_URL="${DIRECT_URL:-$DATABASE_URL}"
-
-  # Extensions the schema needs (pg_trgm for the search indexes); must exist before db push
-  DATABASE_URL="$MIGRATION_URL" bun run ./packages/database/scripts/ensure-extensions.ts
-
-  # Old MCP OAuth tables (Better Auth <1.7) clash with the new ones; must go before db push
-  DATABASE_URL="$MIGRATION_URL" bun run ./packages/database/scripts/drop-legacy-oauth-tables.ts
-
-  # First, create new tables without dropping old columns
-  echo "Creating new tables..."
-  DATABASE_URL="$MIGRATION_URL" ./packages/database/node_modules/.bin/prisma db push --schema=./packages/database/prisma/schema.prisma --skip-generate 2>/dev/null || true
-
-  # Migrate legacy document data from file table to document table
-  echo "Running data migrations..."
-  DATABASE_URL="$MIGRATION_URL" bun run ./packages/database/scripts/migrate-file-documents.ts || true
-  DATABASE_URL="$MIGRATION_URL" bun run ./packages/database/scripts/migrate-task-completed-to-status.ts || true
-
-  # Full schema sync. Refuses to drop data unless ATRIUM_ACCEPT_DATA_LOSS=true
-  echo "Syncing database schema..."
-  PUSH_FLAGS="--skip-generate"
-  if [ "${ATRIUM_ACCEPT_DATA_LOSS}" = "true" ]; then
-    echo "WARNING: ATRIUM_ACCEPT_DATA_LOSS=true, schema sync may drop columns or tables that hold data."
-    PUSH_FLAGS="$PUSH_FLAGS --accept-data-loss"
-  fi
-  # shellcheck disable=SC2086
-  if ! DATABASE_URL="$MIGRATION_URL" ./packages/database/node_modules/.bin/prisma db push --schema=./packages/database/prisma/schema.prisma $PUSH_FLAGS; then
-    echo "FATAL: Database schema sync failed. If the output above warns about data loss,"
-    echo "this version would drop columns or tables that still hold data. Back up the database,"
-    echo "then either pin the image to the version you were running (vibralabs/atrium:X.Y.Z)"
-    echo "or restart once with ATRIUM_ACCEPT_DATA_LOSS=true to apply the change."
-    exit 1
-  fi
-  echo "Database schema synced."
-
-  # Apply partial unique index on time_entry (one running entry per user)
-  DATABASE_URL="$MIGRATION_URL" bun run ./packages/database/scripts/migrate-time-entry-running-unique.ts || true
+  echo "Applying database migrations..."
+  DATABASE_URL="$MIGRATION_URL" sh ./packages/database/scripts/migrate-on-start.sh
+  echo "Database schema up to date."
 
   # Apply Row Level Security (locks out Supabase anon/authenticated roles)
   # Only needed when using Supabase — set SUPABASE=true to activate

@@ -6,7 +6,7 @@ import { $ } from "bun";
  *
  * These tests truncate whole tables between cases, so they must never touch
  * the dev database. This script brings up docker-compose.test.yml (Postgres on
- * 5433, tmpfs-backed, database "atrium_test"), pushes the schema, and points
+ * 5433, tmpfs-backed, database "atrium_test"), applies the migrations, and points
  * the tests at it. apps/api/test/integration/guard.ts refuses to run against
  * anything that isn't clearly disposable, so the two work as a pair.
  *
@@ -55,30 +55,22 @@ async function main(): Promise<void> {
   await $`docker compose -f ${composeFile} up -d`;
   await waitForPostgres();
 
-  console.log("Pushing schema...");
-  await $`bun run ./scripts/ensure-extensions.ts`
-    .cwd(join(root, "packages/database"))
-    .env({
-      ...process.env,
-      DATABASE_URL: TEST_DB_URL,
-      DIRECT_URL: TEST_DB_URL,
-    });
-  await $`bunx prisma db push --skip-generate`
-    .cwd(join(root, "packages/database"))
-    .env({
-      ...process.env,
-      DATABASE_URL: TEST_DB_URL,
-      DIRECT_URL: TEST_DB_URL,
-    });
+  // The container is reused between runs, so its schema may predate the
+  // current migrations (or migrations altogether). Start from an empty schema
+  // so `migrate deploy` builds it the way a fresh install does.
+  const dbEnv: Record<string, string | undefined> = {
+    ...process.env,
+    DATABASE_URL: TEST_DB_URL,
+    DIRECT_URL: TEST_DB_URL,
+  };
+  console.log("Applying migrations to an empty schema...");
+  await $`docker compose -f ${composeFile} exec -T postgres-test psql -q -U atrium -d atrium_test -c ${"DROP SCHEMA public CASCADE; CREATE SCHEMA public;"}`;
+  await $`bunx prisma migrate deploy`.cwd(join(root, "packages/database")).env(dbEnv);
 
   console.log("Running integration tests...\n");
   const result = await $`bun test test/integration`
     .cwd(join(root, "apps/api"))
-    .env({
-      ...process.env,
-      DATABASE_URL: TEST_DB_URL,
-      DIRECT_URL: TEST_DB_URL,
-    })
+    .env(dbEnv)
     .nothrow();
 
   process.exit(result.exitCode);

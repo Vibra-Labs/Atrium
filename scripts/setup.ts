@@ -65,11 +65,18 @@ async function run() {
   console.log("\nGenerating Prisma client...");
   await $`bunx prisma generate`.cwd(dbDir);
 
-  // 5. Push schema to database
-  console.log("\nPushing database schema...");
+  // 5. Apply database migrations
+  console.log("\nApplying database migrations...");
   await $`bun run ./scripts/ensure-extensions.ts`.cwd(dbDir);
-  await $`bun run ./scripts/drop-legacy-oauth-tables.ts`.cwd(dbDir);
-  await $`bunx prisma db push`.cwd(dbDir);
+  const state: string = (await $`bun run ./scripts/migration-state.ts`.cwd(dbDir).text()).trim();
+  if (state === "legacy") {
+    // An existing dev database from before migrations: sync it as before, without dropping data.
+    console.log("This database predates migrations; syncing it with `prisma db push` instead.");
+    await $`bun run ./scripts/drop-legacy-oauth-tables.ts`.cwd(dbDir);
+    await $`bunx prisma db push --skip-generate`.cwd(dbDir);
+  } else {
+    await $`bunx prisma migrate deploy`.cwd(dbDir);
+  }
 
   // 6. Seed demo data
   console.log("\nSeeding demo data...");

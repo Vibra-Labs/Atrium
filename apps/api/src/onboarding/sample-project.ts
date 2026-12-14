@@ -42,7 +42,7 @@ export interface SampleProjectPlan {
 }
 
 /**
- * The example project a new workspace starts with, so an owner can see what a
+ * The example project a workspace created at signup starts with, so an owner can see what a
  * client sees before setting anything up. Kept as plain data so its shape is
  * testable without a database.
  */
@@ -124,7 +124,7 @@ export class SampleProjectService {
   constructor(private prisma: PrismaService) {}
 
   async seed(organizationId: string, ownerId: string, now: Date = new Date()): Promise<void> {
-    const existing = await this.prisma.project.findFirst({
+    const existing: { id: string } | null = await this.prisma.project.findFirst({
       where: { organizationId, isSample: true },
       select: { id: true },
     });
@@ -148,7 +148,6 @@ export class SampleProjectService {
             question: t.question,
             order,
             dueDate: t.dueOffsetDays === null ? null : daysFrom(now, t.dueOffsetDays),
-            closedAt: t.status === "done" ? now : null,
             requestedById: ownerId,
             projectId,
             organizationId,
@@ -170,7 +169,7 @@ export class SampleProjectService {
         select: { id: true },
       });
 
-      const { lineItems, ...invoice } = plan.invoice;
+      const { lineItems, ...invoice }: SampleProjectPlan["invoice"] = plan.invoice;
       await tx.invoice.create({
         data: { ...invoice, projectId, organizationId, lineItems: { create: lineItems } },
         select: { id: true },

@@ -623,7 +623,7 @@ export class ProjectsService implements OnApplicationBootstrap {
           status: "draft",
         },
       });
-      const result = await tx.project.deleteMany({
+      const result: { count: number } = await tx.project.deleteMany({
         where: { id, organizationId },
       });
       if (result.count === 0) throw new NotFoundException("Project not found");

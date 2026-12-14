@@ -20,6 +20,7 @@ interface InvoiceWhereInput {
   organizationId?: string;
   projectId?: string;
   status?: string;
+  OR?: ({ projectId: null } | { project: { isSample: false } })[];
 }
 
 /** A date-only value is stored at noon UTC so it reads as the same day in every timezone. */
@@ -418,6 +419,8 @@ export class InvoicesService {
   async getStats(orgId: string, projectId?: string) {
     const where: InvoiceWhereInput = { organizationId: orgId };
     if (projectId) where.projectId = projectId;
+    // The sample project's seeded invoice stays out of the workspace totals.
+    else where.OR = [{ projectId: null }, { project: { isSample: false } }];
 
     const [counts, totals] = await Promise.all([
       this.prisma.invoice.groupBy({
@@ -451,7 +454,9 @@ export class InvoicesService {
             ), 0) as total
           FROM "invoice" i
           LEFT JOIN "invoice_line_item" li ON li."invoiceId" = i.id
+          LEFT JOIN "project" p ON p.id = i."projectId"
           WHERE i."organizationId" = ${orgId}
+            AND (i."projectId" IS NULL OR p."isSample" = false)
           GROUP BY i.status
         `,
     ]);

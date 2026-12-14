@@ -435,9 +435,15 @@ describe("ProjectsService", () => {
   });
 
   it("getStats leaves the sample project out of the project counts", async () => {
-    mockPrisma.project.count = mock((): Promise<unknown> => Promise.resolve(0));
-    await service.getStats("org-1");
-    const wheres = (mockPrisma.project.count as unknown as { mock: { calls: [{ where: Record<string, unknown> }][] } })
+    const count = mock((): Promise<unknown> => Promise.resolve(0));
+    const original = mockPrisma.project.count;
+    mockPrisma.project.count = count;
+    try {
+      await service.getStats("org-1");
+    } finally {
+      mockPrisma.project.count = original;
+    }
+    const wheres = (count as unknown as { mock: { calls: [{ where: Record<string, unknown> }][] } })
       .mock.calls.map((c) => c[0].where);
     expect(wheres).toHaveLength(4);
     for (const where of wheres) expect(where.isSample).toBe(false);

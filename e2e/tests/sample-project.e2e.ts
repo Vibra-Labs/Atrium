@@ -4,7 +4,7 @@ import { createOwner } from "./helpers";
 const API_URL = "http://localhost:3001";
 const WEB_URL = "http://localhost:3000";
 
-// Every new workspace starts with one example project, so an owner can see
+// A workspace created at signup starts with one example project, so an owner can see
 // what a client sees before setting anything up.
 
 test.describe("sample project", () => {
@@ -39,6 +39,16 @@ test.describe("sample project", () => {
     const taskBody: unknown[] | { data: unknown[] } = await tasks.json();
     expect((Array.isArray(taskBody) ? taskBody : taskBody.data).length).toBeGreaterThan(0);
     expect(await invoiceNumbers()).toContain("INV-0000");
+
+    // Its draft invoice and dates stay out of the workspace stats and calendar.
+    const stats = await page.request.get(`${API_URL}/api/invoices/stats`);
+    expect(stats.ok()).toBe(true);
+    expect((await stats.json()).totalInvoices).toBe(0);
+    const day = (offset: number): string => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+    const calendar = await page.request.get(`${API_URL}/api/calendar?from=${day(-10)}&to=${day(30)}`);
+    expect(calendar.ok()).toBe(true);
+    const events: { projectId: string | null }[] = await calendar.json();
+    expect(events.filter((e) => e.projectId === projectId)).toHaveLength(0);
 
     // The sample can't be shared with real clients: no picker, and the API refuses.
     await expect(page.getByTestId("sample-clients-note")).toBeAttached();

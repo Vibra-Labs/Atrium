@@ -546,6 +546,28 @@ describe("InvoicesService", () => {
     expect(stats.overdueCount).toBe(3);
   });
 
+  test("getStats leaves the sample project's invoice out of the workspace totals", async () => {
+    prisma.invoice.groupBy.mockImplementation(() => Promise.resolve([]));
+    prisma.$queryRaw.mockImplementation(() => Promise.resolve([]));
+
+    await service.getStats(orgId);
+
+    const groupByArgs = prisma.invoice.groupBy.mock.calls.at(-1) as unknown as [{ where: Record<string, unknown> }];
+    expect(groupByArgs[0].where.OR).toEqual([{ projectId: null }, { project: { isSample: false } }]);
+    const sql: string = (prisma.$queryRaw.mock.calls.at(-1) as unknown as [string[]])[0].join("?");
+    expect(sql).toContain('"isSample" = false');
+  });
+
+  test("getStats for one project still counts that project's invoices", async () => {
+    prisma.invoice.groupBy.mockImplementation(() => Promise.resolve([]));
+    prisma.$queryRaw.mockImplementation(() => Promise.resolve([]));
+
+    await service.getStats(orgId, "proj-1");
+
+    const groupByArgs = prisma.invoice.groupBy.mock.calls.at(-1) as unknown as [{ where: Record<string, unknown> }];
+    expect(groupByArgs[0].where).toEqual({ organizationId: orgId, projectId: "proj-1" });
+  });
+
   test("getStats returns zeroes when there are no invoices", async () => {
     prisma.invoice.groupBy.mockImplementation(() => Promise.resolve([]));
     prisma.$queryRaw.mockImplementation(() => Promise.resolve([]));

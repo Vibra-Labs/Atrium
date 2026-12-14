@@ -50,6 +50,12 @@ export class CalendarService {
       : VALID_TYPES;
 
     const activeOnly = query.activeOnly === "true";
+    // The sample project stays out of the workspace calendar, but its own calendar still works.
+    const projectFilter: { isSample?: false; archivedAt?: null } = {
+      ...(query.projectId ? {} : { isSample: false as const }),
+      ...(activeOnly ? { archivedAt: null } : {}),
+    };
+    const hasProjectFilter: boolean = !query.projectId || activeOnly;
 
     const wantTasks = requestedTypes.has("task");
     const wantProjectStart = requestedTypes.has("project_start");
@@ -64,7 +70,7 @@ export class CalendarService {
               // Tasks from before a potential contract was won live in its Internal tab.
               internal: false,
               ...(query.projectId ? { projectId: query.projectId } : {}),
-              ...(activeOnly ? { project: { archivedAt: null } } : {}),
+              ...(hasProjectFilter ? { project: projectFilter } : {}),
               dueDate: { gte: from, lte: to },
             },
             select: {
@@ -87,7 +93,7 @@ export class CalendarService {
         ? this.prisma.project.findMany({
             where: {
               organizationId: orgId,
-              ...(query.projectId ? { id: query.projectId } : {}),
+              ...(query.projectId ? { id: query.projectId } : { isSample: false }),
               ...(activeOnly ? { archivedAt: null, status: { notIn: ["completed", "cancelled"] } } : {}),
               OR: [
                 { startDate: { gte: from, lte: to } },
@@ -102,7 +108,7 @@ export class CalendarService {
             where: {
               organizationId: orgId,
               ...(query.projectId ? { projectId: query.projectId } : {}),
-              ...(activeOnly ? { OR: [{ projectId: null }, { project: { archivedAt: null } }] } : {}),
+              ...(hasProjectFilter ? { OR: [{ projectId: null }, { project: projectFilter }] } : {}),
               dueDate: { gte: from, lte: to },
             },
             select: {

@@ -48,15 +48,19 @@ export class BrandingService {
     return this.buildBrandingShape(org, branding);
   }
 
-  async findInstanceBranding() {
+  /**
+   * The single workspace's branding for the whole instance. The login page only gets it
+   * once a logo is uploaded (branding is opt-in there); the installed app (manifest, icon,
+   * page title) passes requireLogo: false to use the name and color regardless.
+   */
+  async findInstanceBranding(options: { requireLogo: boolean } = { requireLogo: true }) {
     // Take 2 so we can determine "exactly one org" in a single query
     const orgs = await this.prisma.organization.findMany({ take: 2 });
     if (orgs.length !== 1) return null;
 
     const org = orgs[0];
     const branding = await this.findByOrg(org.id);
-    if (!branding.logoKey && !branding.logoUrl) return null;
-
+    if (options.requireLogo && !branding.logoKey && !branding.logoUrl) return null;
     return this.buildBrandingShape(org, branding);
   }
 

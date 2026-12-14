@@ -145,14 +145,46 @@ describe("BrandingService", () => {
       expect(result).toBeNull();
     });
 
-    it("returns null when single org has no logo", async () => {
+    it("returns null when single org has no logo, so the login page stays unbranded", async () => {
       mockPrisma.organization.findMany.mockReturnValue(
         Promise.resolve([{ id: "org-1", name: "Solo Corp" }]),
       );
       mockPrisma.branding.findUnique.mockReturnValue(Promise.resolve(null));
 
-      const result = await service.findInstanceBranding();
-      expect(result).toBeNull();
+      expect(await service.findInstanceBranding()).toBeNull();
+    });
+
+    it("returns the name and color for the installed app when single org has no logo", async () => {
+      mockPrisma.organization.findMany.mockReturnValue(
+        Promise.resolve([{ id: "org-1", name: "Solo Corp" }]),
+      );
+      mockPrisma.branding.findUnique.mockReturnValue(
+        Promise.resolve({
+          organizationId: "org-1",
+          primaryColor: "#ff5500",
+          logoKey: null,
+          logoUrl: null,
+          hideLogo: false,
+        }),
+      );
+
+      const result = await service.findInstanceBranding({ requireLogo: false });
+      expect(result).not.toBeNull();
+      expect(result!.orgName).toBe("Solo Corp");
+      expect(result!.primaryColor).toBe("#ff5500");
+      expect(result!.logoSrc).toBeNull();
+    });
+
+    it("returns the name with no color for the installed app when single org never set branding", async () => {
+      mockPrisma.organization.findMany.mockReturnValue(
+        Promise.resolve([{ id: "org-1", name: "Solo Corp" }]),
+      );
+      mockPrisma.branding.findUnique.mockReturnValue(Promise.resolve(null));
+
+      const result = await service.findInstanceBranding({ requireLogo: false });
+      expect(result!.orgName).toBe("Solo Corp");
+      expect(result!.primaryColor).toBeNull();
+      expect(result!.logoSrc).toBeNull();
     });
 
     it("returns branding when single org has a logo", async () => {

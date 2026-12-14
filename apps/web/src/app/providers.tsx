@@ -8,7 +8,7 @@ import { ToastProvider } from "@/components/toast";
 export function Providers({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.register("/sw.js").catch(() => {});
+      navigator.serviceWorker.register("/sw.js").catch((err: unknown) => console.error("Service worker registration failed", err));
     }
   }, []);
 

@@ -255,7 +255,7 @@ beforeAll(async () => {
   assertDisposableDatabase();
   prisma = new PrismaService();
   await prisma.$connect();
-  auth = new AuthService(config, prisma, mail, billing, {} as never, {} as never, {} as never, {} as never);
+  auth = new AuthService(config, prisma, mail, billing, {} as never, {} as never, {} as never);
 
   sessionCookie = await signUp("OAuth Tester", email);
   otherSessionCookie = await signUp("Other Tester", otherEmail);
@@ -517,7 +517,7 @@ describe("redirect URI validation at authorization", () => {
 
 describe("MCP sign-in switched off", () => {
   async function statuses(overrides: Record<string, string>): Promise<number[]> {
-    const off = new AuthService(configWith(overrides), prisma, mail, billing, {} as never, {} as never, {} as never, {} as never);
+    const off = new AuthService(configWith(overrides), prisma, mail, billing, {} as never, {} as never, {} as never);
     const hit = async (path: string, init: RequestInit = {}): Promise<number> => {
       const headers = new Headers(init.headers);
       headers.set("Origin", API);

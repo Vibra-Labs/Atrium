@@ -142,7 +142,7 @@ export class BrandingController {
   @Public()
   @Get("instance")
   async findInstanceBranding(@Query("for") purpose: string | undefined, @Res() res: Response) {
-    // ?for=app: the installed app's name and color, even without a logo
+    // ?for=app: the installed app's name and color, even without a logo (but not with no branding)
     const data = await this.brandingService.findInstanceBranding({ requireLogo: purpose !== "app" });
     if (!data) { res.status(204).send(); return; }
     res.setHeader("Cache-Control", "public, max-age=60");

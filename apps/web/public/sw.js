@@ -55,7 +55,8 @@ self.addEventListener("push", (event) => {
     const data = event.data.json();
     const options = {
       body: data.message || "",
-      icon: "/icon.png",
+      // The workspace's icon on its own domain (Atrium's elsewhere); the badge stays a plain mark.
+      icon: "/app-icon?size=192",
       badge: "/icon.png",
       data: { link: data.link },
     };

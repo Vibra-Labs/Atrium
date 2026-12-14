@@ -135,10 +135,19 @@ test.describe("Sign in with an emailed link", () => {
         await held;
         await route.continue();
       });
-      await page.getByRole("button", { name: /email me a sign-in link instead/i }).click();
-      await expect(page.getByRole("button", { name: "Sending..." }).first()).toBeDisabled();
+      const hint = page.getByTestId("send-link-hint");
+      const [sent] = await Promise.all([
+        page.waitForRequest((r) => r.url().endsWith("/api/auth/sign-in/magic-link")),
+        hint.click(),
+      ]);
+      await expect(hint).toHaveText("Sending...");
+      await expect(hint).toBeDisabled();
       release();
       await expect(page.getByRole("heading", { name: /check your email/i })).toBeVisible({ timeout: 15000 });
+
+      // The link signs them in, with no password needed.
+      await followLink(page, setup.clientEmail, sent.postDataJSON() as LinkRequest);
+      await expect(page).toHaveURL(/\/portal/, { timeout: 15000 });
     } finally {
       await context.close();
       await setup.close();

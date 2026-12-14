@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import type { APIRequestContext, APIResponse, BrowserContext, Page } from "@playwright/test";
 import { readFileSync } from "fs";
-import { getCsrfToken, getPlanFeatures } from "./helpers";
+import { getCsrfToken, getPlanFeatures, withDb } from "./helpers";
 
 const WEB = "http://localhost:3000";
 const API = "http://localhost:3001/api";
@@ -200,11 +200,37 @@ test.describe("Installable web app", () => {
       }, png.toString("base64"));
     }
 
+    /** Where an icon URL with no or an old version is sent: the current version, never Atrium's icon. */
+    async function currentIconUrl(request: APIRequestContext, query: string): Promise<string> {
+      const res: APIResponse = await request.get(`${WEB}/app-icon?${query}&v=old`, { headers: ON_DOMAIN, maxRedirects: 0 });
+      expect(res.status(), query).toBe(307);
+      const location: string = res.headers()["location"];
+      expect(location).toMatch(/^\/app-icon\?.*&v=[a-z0-9]+$/);
+      return location;
+    }
+
     async function icon(request: APIRequestContext, query: string): Promise<Buffer> {
-      const res: APIResponse = await request.get(`${WEB}/app-icon?${query}`, { headers: ON_DOMAIN, maxRedirects: 0 });
+      const res: APIResponse = await request.get(`${WEB}${await currentIconUrl(request, query)}`, {
+        headers: ON_DOMAIN,
+        maxRedirects: 0,
+      });
       expect(res.status(), query).toBe(200);
       expect(res.headers()["content-type"]).toBe("image/png");
+      expect(res.headers()["cache-control"]).toContain("immutable");
       return res.body();
+    }
+
+    async function uploadLogo(request: APIRequestContext, file: string): Promise<void> {
+      const res: APIResponse = await request.post(`${API}/branding/logo`, {
+        multipart: { logo: { name: "logo.png", mimeType: "image/png", buffer: readFileSync(file) } },
+        headers: { "x-csrf-token": getCsrfToken() },
+      });
+      expect(res.ok()).toBe(true);
+    }
+
+    async function manifestIconSrcs(request: APIRequestContext): Promise<string[]> {
+      const res: APIResponse = await request.get(`${WEB}/manifest.webmanifest`, { headers: ON_DOMAIN });
+      return ((await res.json()) as WebAppManifest).icons.map((i: ManifestIcon) => i.src);
     }
 
     test.beforeEach(async ({ request }) => {
@@ -215,6 +241,10 @@ test.describe("Installable web app", () => {
         headers: { "x-csrf-token": getCsrfToken() },
       });
       expect(res.ok()).toBe(true);
+      // Not served until ownership is proven by the TXT record; stand in for that DNS check here.
+      await withDb((prisma) =>
+        prisma.organization.update({ where: { customDomain: DOMAIN }, data: { customDomainVerifiedAt: new Date() } }),
+      );
     });
 
     test.afterEach(async ({ request }) => {
@@ -249,18 +279,29 @@ test.describe("Installable web app", () => {
     });
 
     test("draws the uploaded logo on white", async ({ page, request }) => {
-      const logo: Buffer = readFileSync("apps/web/public/icon.png");
-      const upload: APIResponse = await request.post(`${API}/branding/logo`, {
-        multipart: { logo: { name: "logo.png", mimeType: "image/png", buffer: logo } },
-        headers: { "x-csrf-token": getCsrfToken() },
-      });
-      expect(upload.ok()).toBe(true);
+      await uploadLogo(request, "apps/web/public/icon.png");
 
       for (const query of ["size=180", "size=192", "size=512", "size=512&maskable=1"]) {
         const png: Buffer = await icon(request, query);
         expect(await pixel(page, png, 1, 1), `${query} corner`).toEqual([255, 255, 255, 255]);
         expect(await hasTeal(page, png), `${query} shows the logo`).toBe(true);
       }
+    });
+
+    test("replacing the logo gives installs new icon URLs", async ({ request }) => {
+      test.setTimeout(120_000);
+      await uploadLogo(request, "apps/web/public/icon.png");
+      const before: string[] = await manifestIconSrcs(request);
+      await uploadLogo(request, "apps/web/public/icon-maskable.png");
+      // The icon route checks for a newer logo straight away.
+      const current: string = await currentIconUrl(request, "size=192");
+      expect(current).not.toBe(before[0]);
+      // The manifest caches branding for up to a minute, then carries the new URLs.
+      await expect
+        .poll(async (): Promise<string> => (await manifestIconSrcs(request))[0], { timeout: 90_000, intervals: [5_000] })
+        .toBe(current);
+      const after: string[] = await manifestIconSrcs(request);
+      for (const [i, src] of after.entries()) expect(src).not.toBe(before[i]);
     });
 
     test("draws the workspace's initial on its color when it has no logo", async ({ page, request }) => {

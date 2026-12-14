@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Headers,
   Post,
   Res,
   BadRequestException,
@@ -19,6 +20,8 @@ import { MailService } from "../mail/mail.service";
 import { SignupDto } from "./signup.dto";
 import { PlanOffersService } from "../plan-offers/plan-offers.service";
 import { publicApiUrl } from "../common/helpers/public-api-url";
+import { PrismaService } from "../prisma/prisma.service";
+import { RedditConversionsService } from "./reddit-conversions";
 
 @Controller("onboarding")
 @Public()
@@ -31,6 +34,8 @@ export class OnboardingController {
     @InjectPinoLogger(OnboardingController.name)
     private readonly logger: PinoLogger,
     private planOffers: PlanOffersService,
+    private prisma: PrismaService,
+    private reddit: RedditConversionsService,
   ) {}
 
   @Post("signup")
@@ -38,6 +43,7 @@ export class OnboardingController {
   async signup(
     @Body() body: SignupDto,
     @Res({ passthrough: true }) res: Response,
+    @Headers("user-agent") userAgent?: string,
   ) {
     if (this.config.get("ALLOW_SIGNUPS") === "false") {
       throw new ForbiddenException("Signups are disabled");
@@ -155,6 +161,25 @@ export class OnboardingController {
       for (const cookie of setActiveRes.headers.getSetCookie?.() ?? []) {
         allCookies.push(cookie);
       }
+    }
+
+    // 4b. Record where the signup came from, and tell Reddit about its own.
+    // Neither may fail the signup.
+    if (orgId && body.attribution && Object.keys(body.attribution).length > 0) {
+      try {
+        await this.prisma.organization.update({
+          where: { id: orgId },
+          data: { signupAttribution: { ...body.attribution } },
+        });
+      } catch (err) {
+        this.logger.error({ err, orgId }, "Failed to save the signup attribution");
+      }
+      void this.reddit.sendSignup({
+        conversionId: orgId,
+        email: body.email,
+        userAgent,
+        attribution: body.attribution,
+      });
     }
 
     // 5. Forward all cookies to client

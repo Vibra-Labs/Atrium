@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { confirmInviteEmail, latestResetLink, withDb } from "./helpers";
 
 const API_URL = "http://localhost:3001";
 const WEB_URL = "http://localhost:3000";
@@ -53,8 +54,8 @@ test.describe("Reset Password Page", () => {
   test("resets password successfully and old password no longer works", async ({
     browser,
   }) => {
-    // Create owner A and owner B, then have A generate a reset link for B via
-    // the admin reset endpoint (the only path that exposes the URL to tests).
+    // Create owner A and a client B, then have A issue a reset for B via the
+    // admin reset endpoint; the test reads the emailed token from the database.
     const adminCtx = await browser.newContext({ storageState: undefined });
     const adminPage = await adminCtx.newPage();
     const adminEmail = `reset-admin-${Date.now()}-${Math.random().toString(36).slice(2, 6)}@test.local`;
@@ -104,6 +105,7 @@ test.describe("Reset Password Page", () => {
     await clientPage
       .getByRole("button", { name: /create account & join/i })
       .click();
+    await confirmInviteEmail(clientPage, clientEmail, invitationId);
     await expect(clientPage).toHaveURL(/\/portal/, { timeout: 20000 });
     await clientCtx.close();
 
@@ -124,9 +126,12 @@ test.describe("Reset Password Page", () => {
       `${API_URL}/api/clients/${target.id}/reset-password`,
       { headers: { "x-csrf-token": csrfToken, Origin: WEB_URL } },
     );
-    expect(resetRes.ok()).toBe(true);
-    const { url: resetUrl } = await resetRes.json();
-    expect(resetUrl).toMatch(/\/reset-password\//);
+    // With a trusted auth-email channel the link is emailed, never handed to the
+    // admin. The e2e provider can't deliver (see playwright.config.ts), so the API
+    // says so; the stored token stands in for the email.
+    expect(resetRes.status()).toBe(503);
+    expect(await resetRes.text()).not.toContain("/reset-password/");
+    const resetUrl: string = await latestResetLink(clientEmail);
     await adminCtx.close();
 
     // Client follows the reset URL → set new password
@@ -208,6 +213,7 @@ test.describe("Reset Password Page", () => {
     await clientPage
       .getByRole("button", { name: /create account & join/i })
       .click();
+    await confirmInviteEmail(clientPage, clientEmail, invitationId);
     await expect(clientPage).toHaveURL(/\/portal/, { timeout: 20000 });
     await clientCtx.close();
 
@@ -225,7 +231,8 @@ test.describe("Reset Password Page", () => {
       `${API_URL}/api/clients/${target.id}/reset-password`,
       { headers: { "x-csrf-token": csrfToken, Origin: WEB_URL } },
     );
-    const { url: resetUrl } = await resetRes.json();
+    expect(resetRes.status()).toBe(503);
+    const resetUrl: string = await latestResetLink(clientEmail);
     await adminCtx.close();
 
     // First use: success
@@ -253,5 +260,57 @@ test.describe("Reset Password Page", () => {
       secondPage.getByText(/invalid|expired|failed to reset/i),
     ).toBeVisible({ timeout: 10000 });
     await secondCtx.close();
+  });
+
+  test("an emailed reset link proves the address: a squatter's session ends and the account is verified", async ({
+    browser,
+  }) => {
+    // Someone who only knows the address signs up with it first (unconfirmed).
+    const email: string = `reset-squat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}@test.local`;
+    const squatterCtx = await browser.newContext({ storageState: undefined });
+    const signup = await squatterCtx.request.post(`${API_URL}/api/auth/sign-up/email`, {
+      data: { name: "Squatter", email, password: "SquatterPass123!" },
+      headers: { Origin: WEB_URL },
+    });
+    expect(signup.ok()).toBe(true);
+    const before = await (await squatterCtx.request.get(`${API_URL}/api/auth/get-session`)).json();
+    expect(before?.user?.email).toBe(email);
+
+    // The real owner uses "Forgot password"; the stored token stands in for the email.
+    const ownerCtx = await browser.newContext({ storageState: undefined });
+    const ownerPage = await ownerCtx.newPage();
+    const requested = await ownerPage.request.post(`${API_URL}/api/auth/request-password-reset`, {
+      data: { email, redirectTo: `${WEB_URL}/reset-password` },
+      headers: { Origin: WEB_URL },
+    });
+    expect(requested.ok()).toBe(true);
+    await ownerPage.goto(await latestResetLink(email));
+    await ownerPage.waitForURL(/\/reset-password\?token=/, { timeout: 15000 });
+    const newPassword: string = "OwnerNewPass456!";
+    await ownerPage.getByLabel(/^new password$/i).fill(newPassword);
+    await ownerPage.getByLabel(/confirm password/i).fill(newPassword);
+    await ownerPage.getByRole("button", { name: /reset password/i }).click();
+    await expect(ownerPage.getByRole("heading", { name: /^password reset$/i })).toBeVisible({ timeout: 10000 });
+
+    // The squatter is signed out and the address now counts as confirmed.
+    const after = await (await squatterCtx.request.get(`${API_URL}/api/auth/get-session`)).json().catch(() => null);
+    expect(after?.session ?? null).toBeNull();
+    const user: { emailVerified: boolean } | null = await withDb((prisma) =>
+      prisma.user.findFirst({
+        where: { email: { equals: email, mode: "insensitive" } },
+        select: { emailVerified: true },
+      }),
+    );
+    expect(user?.emailVerified).toBe(true);
+
+    // The new password is kept and works.
+    const signIn = await ownerPage.request.post(`${API_URL}/api/auth/sign-in/email`, {
+      data: { email, password: newPassword },
+      headers: { Origin: WEB_URL },
+    });
+    expect(signIn.ok()).toBe(true);
+
+    await squatterCtx.close();
+    await ownerCtx.close();
   });
 });

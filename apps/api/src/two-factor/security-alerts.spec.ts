@@ -55,6 +55,15 @@ describe("sendSecurityAlert", () => {
     expect(html).toContain("If this wasn't you");
   });
 
+  it("tells the user a password was added to their account", async () => {
+    const { d, send } = deps();
+    await sendSecurityAlert(d, "u1", { kind: "password_set" });
+    const [, subject, html] = send.mock.calls[0] as unknown as [string, string, string];
+    expect(subject).toBe("A password was added to your account");
+    expect(html).toContain("can now be used to sign in");
+    expect(html).toContain("If this wasn't you");
+  });
+
   it("tells the user an administrator signed them out everywhere", async () => {
     const { d, send } = deps();
     await sendSecurityAlert(d, "u1", { kind: "signed_out_everywhere" });

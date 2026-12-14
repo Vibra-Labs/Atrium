@@ -4,6 +4,11 @@ import { useEffect, useState, useRef } from "react";
 import Link from "next/link";
 import { track, trackThenNavigate } from "@/lib/track";
 import { useAppConfig } from "@/lib/app-config";
+import {
+  attributionSource,
+  rememberSignupAttribution,
+  type SignupAttribution,
+} from "@/lib/signup-attribution";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "";
 
@@ -51,6 +56,23 @@ export default function SignupPage() {
 
   const signupStartedRef = useRef<boolean>(false);
 
+  // Where this visitor came from, read once on load. See lib/signup-attribution.ts.
+  const [attribution, setAttribution] = useState<SignupAttribution>({});
+  useEffect(() => {
+    let storage: Storage | undefined;
+    try {
+      storage = window.localStorage;
+    } catch (err) {
+      console.error("localStorage unavailable; signup source not remembered", err);
+    }
+    setAttribution(rememberSignupAttribution(window.location.search, storage));
+  }, []);
+  // Umami only: track.ts passes nothing but `plan` on to Google.
+  const sourceData: Record<string, string> = {
+    source: attributionSource(attribution),
+    ...(attribution.ref ? { ref: attribution.ref } : {}),
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
@@ -62,7 +84,7 @@ export default function SignupPage() {
     // attempt, not four, or the funnel denominator inflates.
     if (!signupStartedRef.current) {
       signupStartedRef.current = true;
-      track("signup_started", { plan: selectedPlan });
+      track("signup_started", { plan: selectedPlan, ...sourceData });
     }
 
     if (password.length < 8) {
@@ -101,6 +123,7 @@ export default function SignupPage() {
           password,
           orgName,
           ...(checkoutPlanName ? { planSlug: selectedPlan } : {}),
+          ...(Object.keys(attribution).length > 0 ? { attribution } : {}),
         }),
         credentials: "include",
       });
@@ -129,12 +152,12 @@ export default function SignupPage() {
       // Redirect to Stripe Checkout if a checkout URL was returned
       if (data.checkoutUrl) {
         setNavigating(true);
-        trackThenNavigate("signup_completed", { plan: selectedPlan }, data.checkoutUrl);
+        trackThenNavigate("signup_completed", { plan: selectedPlan, ...sourceData }, data.checkoutUrl);
         return;
       }
 
       setNavigating(true);
-      trackThenNavigate("signup_completed", { plan: selectedPlan }, "/setup");
+      trackThenNavigate("signup_completed", { plan: selectedPlan, ...sourceData }, "/setup");
     } catch (err) {
       const reason = err instanceof Error ? err.message : "Signup failed";
       track("signup_failed", { reason, plan: selectedPlan });

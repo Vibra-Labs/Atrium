@@ -35,6 +35,8 @@ describe("OnboardingController signup gate", () => {
       {} as MailService,
       makeLogger(),
       {} as never,
+      {} as never,
+      {} as never,
     );
 
     await expect(controller.signup(body, makeRes())).rejects.toBeInstanceOf(
@@ -59,6 +61,8 @@ describe("OnboardingController signup gate", () => {
       makeConfig(), // ALLOW_SIGNUPS unset -> defaults to enabled
       {} as MailService,
       makeLogger(),
+      {} as never,
+      {} as never,
       {} as never,
     );
 
@@ -92,10 +96,77 @@ describe("OnboardingController checkout from the pricing page", () => {
       { send: mock(() => Promise.resolve({ sent: true })) } as unknown as MailService,
       makeLogger(),
       planOffers as never,
+      {} as never,
+      {} as never,
     );
 
     const result = await controller.signup({ ...body, planSlug: "pro" } as SignupDto, makeRes());
     expect(result).toEqual({ success: true, checkoutUrl: "https://stripe.test/c" });
     expect(planOffers.recordSignupCheckout).toHaveBeenCalledWith("org-1");
+  });
+});
+
+describe("OnboardingController signup attribution", () => {
+  function okResponse(json: unknown): Response {
+    return {
+      ok: true,
+      status: 200,
+      json: async () => json,
+      headers: { getSetCookie: () => ["session=abc; Path=/"] },
+    } as unknown as Response;
+  }
+
+  function setup() {
+    const handler = mock((req: Request) =>
+      Promise.resolve(okResponse(req.url.endsWith("/organization/create") ? { id: "org-1" } : {})),
+    );
+    const update = mock((): Promise<unknown> => Promise.resolve({}));
+    const reddit = { sendSignup: mock((): Promise<void> => Promise.resolve()) };
+    const controller = new OnboardingController(
+      { auth: { handler } } as unknown as AuthService,
+      {} as BillingService,
+      makeConfig(),
+      { send: mock(() => Promise.resolve({ sent: true })) } as unknown as MailService,
+      makeLogger(),
+      {} as never,
+      { organization: { update } } as never,
+      reddit as never,
+    );
+    return { controller, update, reddit };
+  }
+
+  const attribution = { utm_source: "reddit", rdt_cid: "click-abc", ref: "hero" };
+
+  it("saves where the signup came from on the new workspace", async () => {
+    const { controller, update } = setup();
+    await controller.signup({ ...body, attribution } as SignupDto, makeRes(), "Mozilla/5.0");
+    expect(update).toHaveBeenCalledWith({
+      where: { id: "org-1" },
+      data: { signupAttribution: attribution },
+    });
+  });
+
+  it("reports the signup to Reddit with the new workspace as the conversion id", async () => {
+    const { controller, reddit } = setup();
+    await controller.signup({ ...body, attribution } as SignupDto, makeRes(), "Mozilla/5.0");
+    expect(reddit.sendSignup).toHaveBeenCalledWith({
+      conversionId: "org-1",
+      email: "a@b.com",
+      userAgent: "Mozilla/5.0",
+      attribution,
+    });
+  });
+
+  it("saves nothing when the signup carries no attribution", async () => {
+    const { controller, update } = setup();
+    await controller.signup(body, makeRes(), "Mozilla/5.0");
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("still completes the signup when saving the attribution fails", async () => {
+    const { controller, update } = setup();
+    update.mockImplementation(() => Promise.reject(new Error("db down")));
+    const result = await controller.signup({ ...body, attribution } as SignupDto, makeRes(), "Mozilla/5.0");
+    expect(result).toEqual({ success: true });
   });
 });

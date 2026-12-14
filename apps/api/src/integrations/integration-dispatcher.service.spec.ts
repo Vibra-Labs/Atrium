@@ -15,7 +15,7 @@ function destination(overrides: Row = {}): Row {
 
 function buildDeps(opts: {
   destinations?: Row[]; delivery?: Row | null; hasFeature?: boolean; failures?: number; disableCount?: number;
-  pursuitOutcome?: string;
+  pursuitOutcome?: string; actorRole?: string | null;
 } = {}) {
   const prisma = {
     integrationDestination: {
@@ -35,7 +35,12 @@ function buildDeps(opts: {
       findUnique: mock(async () => (opts.pursuitOutcome ? { outcome: opts.pursuitOutcome } : null)),
     },
     user: { findUnique: mock(async () => ({ name: "Jane" })) },
-    member: { findMany: mock(async (_args: unknown) => [{ userId: "owner1" }]) },
+    member: {
+      findMany: mock(async (_args: unknown) => [{ userId: "owner1" }]),
+      findFirst: mock(async (_args: unknown) =>
+        opts.actorRole === null ? null : { role: opts.actorRole ?? "owner" },
+      ),
+    },
     notification: { createMany: mock(async (_args: unknown) => ({ count: 1 })) },
     $transaction: mock(async (ops: Promise<unknown>[]) => Promise.all(ops)),
     $queryRaw: mock(async (): Promise<unknown[]> => []),
@@ -100,7 +105,7 @@ describe("IntegrationDispatcher.run", () => {
       event: "invoice.paid",
       workspace: { id: "org1", name: "Acme" },
       project: { id: "p1", name: "Website" },
-      actor: { id: "u1", name: "Jane" },
+      actor: { id: "u1", name: "Jane", role: "owner" },
       title: "Invoice INV-1 paid",
       detail: "$100.00",
       url: "https://app.test/dashboard/projects/p1?tab=invoices",
@@ -143,7 +148,35 @@ describe("IntegrationDispatcher.run", () => {
     const { prisma, dispatcher } = buildDeps();
     await dispatcher.run({ ...input, actorId: null, actorName: "Client Co" });
     const payload = prisma.integrationDelivery.create.mock.calls[0][0].data.payload as Record<string, unknown>;
-    expect(payload.actor).toEqual({ id: null, name: "Client Co" });
+    expect(payload.actor).toEqual({ id: null, name: "Client Co", role: null });
+  });
+
+  async function actorFor(actorRole: string | null): Promise<unknown> {
+    const { prisma, dispatcher } = buildDeps({ actorRole });
+    await dispatcher.run(input);
+    expect(prisma.member.findFirst.mock.calls[0][0]).toMatchObject({ where: { userId: "u1", organizationId: "org1" } });
+    return (prisma.integrationDelivery.create.mock.calls[0][0].data.payload as Record<string, unknown>).actor;
+  }
+
+  it("reports staff roles as they are", async () => {
+    expect(await actorFor("owner")).toEqual({ id: "u1", name: "Jane", role: "owner" });
+    expect(await actorFor("admin")).toEqual({ id: "u1", name: "Jane", role: "admin" });
+  });
+
+  it("reports portal clients, stored as members, as clients", async () => {
+    expect(await actorFor("member")).toEqual({ id: "u1", name: "Jane", role: "client" });
+  });
+
+  it("still delivers, with no role, when the actor is no longer in the workspace", async () => {
+    expect(await actorFor(null)).toEqual({ id: "u1", name: "Jane", role: null });
+  });
+
+  it("keeps actor null for system events", async () => {
+    const { prisma, dispatcher } = buildDeps();
+    await dispatcher.run({ ...input, actorId: undefined });
+    const payload = prisma.integrationDelivery.create.mock.calls[0][0].data.payload as Record<string, unknown>;
+    expect(payload.actor).toBeNull();
+    expect(prisma.member.findFirst).not.toHaveBeenCalled();
   });
 });
 

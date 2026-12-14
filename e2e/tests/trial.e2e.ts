@@ -139,6 +139,11 @@ test.describe.serial("Pro trial", () => {
 
     const domainRes = await request.put(`${API}/settings/custom-domain`, { data: { domain }, headers });
     expect(domainRes.status()).toBe(200);
+    // Not served until ownership is proven by the TXT record; stand in for that DNS check here.
+    expect((await request.get(`${API}/branding/domain?host=${domain}`)).status()).toBe(204);
+    await withDb((prisma) =>
+      prisma.organization.update({ where: { customDomain: domain }, data: { customDomainVerifiedAt: new Date() } }),
+    );
     expect((await request.get(`${API}/branding/domain?host=${domain}`)).status()).toBe(200);
     expect((await request.get(`${API}/health/domain-check?domain=${domain}`)).status()).toBe(200);
 

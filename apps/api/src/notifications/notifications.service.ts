@@ -41,6 +41,18 @@ const TASK_STATUS_LABELS: Record<string, string> = {
   cancelled: "Cancelled",
 };
 
+/** The task an event is about and who acted; actorId is null when nobody did. */
+export interface TaskRef {
+  taskId: string;
+  actorId: string | null;
+}
+
+/** The update an event is about and who posted it. */
+export interface UpdateRef {
+  updateId: string;
+  authorId: string;
+}
+
 @Injectable()
 export class NotificationsService {
   private webUrl: string;
@@ -91,8 +103,8 @@ export class NotificationsService {
    * Notify all clients assigned to a project about a new update.
    * Fire-and-forget: errors are logged but never thrown.
    */
-  notifyProjectUpdate(projectId: string, updateContent: string): void {
-    this.sendProjectUpdateEmails(projectId, updateContent).catch((err) => {
+  notifyProjectUpdate(projectId: string, updateContent: string, ref: UpdateRef): void {
+    this.sendProjectUpdateEmails(projectId, updateContent, ref).catch((err) => {
       this.logger.error(
         { err, projectId },
         "Failed to send project update notifications",
@@ -107,9 +119,10 @@ export class NotificationsService {
   notifyTaskCreated(
     projectId: string,
     taskTitle: string,
+    ref: TaskRef,
     dueDate?: Date,
   ): void {
-    this.sendTaskCreatedEmails(projectId, taskTitle, dueDate).catch((err) => {
+    this.sendTaskCreatedEmails(projectId, taskTitle, ref, dueDate).catch((err) => {
       this.logger.error(
         { err, projectId },
         "Failed to send task created notifications",
@@ -224,15 +237,17 @@ export class NotificationsService {
     orgId: string,
     taskTitle: string,
     clientName: string,
+    ref: TaskRef,
   ): void {
     this.integrations.dispatch({
       event: "client_request.created",
       organizationId: orgId,
       projectId,
+      actorId: ref.actorId,
       actorName: clientName,
       title: `New request from ${clientName}`,
       detail: taskTitle,
-      data: { taskTitle },
+      data: { taskId: ref.taskId, taskTitle },
       path: this.dashboardProjectPath(projectId, "tasks"),
     });
     this.sendClientRequestCreatedNotifications(projectId, orgId, taskTitle, clientName).catch(
@@ -254,11 +269,14 @@ export class NotificationsService {
     newStatus: string,
     requestedById: string | null,
     assigneeId: string | null,
+    /** Whoever changed the status; null when nobody did (a system change). */
+    actorId: string | null,
   ): void {
     this.integrations.dispatch({
       event: "task.status_changed",
       organizationId: orgId,
       projectId,
+      actorId,
       title: `"${taskTitle}" is now ${TASK_STATUS_LABELS[newStatus] ?? newStatus}`,
       data: { taskId, taskTitle, status: newStatus },
       path: this.dashboardProjectPath(projectId, "tasks"),
@@ -285,8 +303,9 @@ export class NotificationsService {
     projectId: string,
     orgId: string,
     assigneeId: string,
+    ref: TaskRef,
   ): void {
-    this.sendTaskAssignedNotification(taskTitle, projectId, orgId, assigneeId).catch((err) => {
+    this.sendTaskAssignedNotification(taskTitle, projectId, orgId, assigneeId, ref).catch((err) => {
       this.logger.error({ err, assigneeId }, "Failed to send task assigned notification");
     });
   }
@@ -521,6 +540,7 @@ export class NotificationsService {
   private async sendProjectUpdateEmails(
     projectId: string,
     updateContent: string,
+    ref: UpdateRef,
   ): Promise<void> {
     const project = await this.prisma.project.findUnique({
       where: { id: projectId },
@@ -532,8 +552,10 @@ export class NotificationsService {
       event: "project.update_posted",
       organizationId: project.organizationId,
       projectId,
+      actorId: ref.authorId,
       title: `New update on ${project.name}`,
       detail: updateContent,
+      data: { updateId: ref.updateId },
       path: this.dashboardProjectPath(projectId),
     });
 
@@ -584,6 +606,7 @@ export class NotificationsService {
   private async sendTaskCreatedEmails(
     projectId: string,
     taskTitle: string,
+    ref: TaskRef,
     dueDate?: Date,
   ): Promise<void> {
     const project = await this.prisma.project.findUnique({
@@ -596,9 +619,10 @@ export class NotificationsService {
       event: "task.created",
       organizationId: project.organizationId,
       projectId,
+      actorId: ref.actorId,
       title: `New task on ${project.name}`,
       detail: taskTitle,
-      data: { taskTitle, dueDate: dueDate?.toISOString() ?? null },
+      data: { taskId: ref.taskId, taskTitle, dueDate: dueDate?.toISOString() ?? null },
       path: this.dashboardProjectPath(projectId, "tasks"),
     });
 
@@ -1308,6 +1332,7 @@ export class NotificationsService {
     authorRole: string,
     content: string,
     targetType: "update" | "task",
+    ref: { commentId: string; targetId: string },
     taskContext?: { requestedById: string | null; assigneeId: string | null },
     /** The update or task is internal (from before a potential contract was won): clients aren't told. */
     parentInternal = false,
@@ -1328,7 +1353,7 @@ export class NotificationsService {
       actorId: authorId,
       title: `New comment on ${project.name}`,
       detail: content,
-      data: { targetType, fromClient: authorRole === "member" },
+      data: { targetType, fromClient: authorRole === "member", commentId: ref.commentId, targetId: ref.targetId },
       path: this.dashboardProjectPath(projectId, targetType === "task" ? "tasks" : undefined),
     });
 
@@ -1543,6 +1568,7 @@ export class NotificationsService {
     projectId: string,
     orgId: string,
     assigneeId: string,
+    ref: TaskRef,
   ): Promise<void> {
     const link = this.dashboardProjectPath(projectId, "tasks");
     const assignee = await this.prisma.user.findUnique({
@@ -1553,8 +1579,9 @@ export class NotificationsService {
       event: "task.assigned",
       organizationId: orgId,
       projectId,
+      actorId: ref.actorId,
       title: `${assignee?.name ?? "Someone"} was assigned: ${taskTitle}`,
-      data: { taskTitle, assignee: { id: assigneeId, name: assignee?.name ?? null } },
+      data: { taskId: ref.taskId, taskTitle, assignee: { id: assigneeId, name: assignee?.name ?? null } },
       path: link,
     });
     this.createInAppAndPush(

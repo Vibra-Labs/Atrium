@@ -18,7 +18,7 @@ import { FileInterceptor } from "@nestjs/platform-express";
 import type { Response } from "express";
 import { BrandingService } from "./branding.service";
 import { UpdateBrandingDto } from "./branding.dto";
-import { AuthGuard, RolesGuard, Roles, CurrentOrg, Public } from "../common";
+import { AuthGuard, RolesGuard, Roles, CurrentOrg, Public, setUserContentHeaders } from "../common";
 import type { StorageProvider } from "../files/storage/storage.interface";
 import { STORAGE_PROVIDER } from "../files/storage/storage.interface";
 import { randomUUID } from "crypto";
@@ -163,7 +163,8 @@ export class BrandingController {
     }
 
     const { body, contentType } = await this.storage.download(branding.logoKey);
-    res.setHeader("Content-Type", contentType);
+    // The key's extension is set from the validated upload type.
+    setUserContentHeaders(res, contentType, branding.logoKey, true);
     res.setHeader("Cache-Control", logoCacheControl(key, branding.logoKey));
     res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
     body.pipe(res);

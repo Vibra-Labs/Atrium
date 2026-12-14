@@ -20,6 +20,7 @@ import {
   CurrentMember,
 } from "../common";
 import { ClientsService } from "./clients.service";
+import type { AdminResetResult } from "./clients.service";
 import { presentInvitations } from "./invitations";
 import { ChangeRoleDto, ListMembersQueryDto, SetRateDto } from "./clients.dto";
 import { UpdateClientProfileDto } from "./client-profile.dto";
@@ -89,7 +90,7 @@ export class ClientsController {
     @CurrentOrg("id") orgId: string,
     @CurrentUser("id") userId: string,
     @CurrentMember("role") role: string,
-  ) {
+  ): Promise<AdminResetResult> {
     return this.clientsService.generateResetLink(
       memberId,
       orgId,

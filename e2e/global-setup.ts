@@ -108,6 +108,19 @@ async function globalSetup() {
     throw new Error(`Signup failed (${res.status()}): ${body}`);
   }
 
+  // As if the user had followed their confirmation email: the API runs with a
+  // trusted auth-email channel (see playwright.config.ts), so creating API keys
+  // or turning on 2FA needs a confirmed address.
+  const prisma = new PrismaClient();
+  try {
+    await prisma.user.update({ where: { email }, data: { emailVerified: true } });
+  } catch (error) {
+    console.error("Failed to confirm the test user's email", error);
+    throw error;
+  } finally {
+    await prisma.$disconnect();
+  }
+
   // The signup response sets session cookies on the API domain.
   // Navigate to a page that will establish the cookies in the browser context.
   // The API already set cookies via Set-Cookie headers on the response above.

@@ -93,4 +93,15 @@ describe("sendDelivery", () => {
     );
     expect(result).toEqual({ ok: false, statusCode: null, error: "ECONNREFUSED", retryAfterMs: null });
   });
+
+  it("by default refuses to connect to a private address even after the host check passed", async () => {
+    // checkHost passing stands in for DNS that answered publicly at check time.
+    const result = await sendDelivery(
+      { type: "webhook", url: "https://10.0.0.1/hook", secret: null },
+      payload, "del_1", policy, { checkHost: publicHost },
+    );
+    expect(result.ok).toBe(false);
+    expect(result.statusCode).toBeNull();
+    expect(result.error).toMatch(/private address/);
+  });
 });

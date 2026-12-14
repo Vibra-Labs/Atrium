@@ -1,4 +1,5 @@
-import { existsSync, copyFileSync, readFileSync } from "fs";
+import { existsSync, readFileSync, writeFileSync } from "fs";
+import { randomBytes } from "crypto";
 import { join } from "path";
 import { $ } from "bun";
 
@@ -29,8 +30,11 @@ async function run() {
   const envPath = join(root, ".env");
   const envExamplePath = join(root, ".env.example");
   if (!existsSync(envPath)) {
-    copyFileSync(envExamplePath, envPath);
-    console.log("Created .env from .env.example");
+    // Replace the placeholder secret; the API rejects it in production
+    const secret: string = randomBytes(32).toString("base64");
+    const example: string = readFileSync(envExamplePath, "utf-8");
+    writeFileSync(envPath, example.replace(/^BETTER_AUTH_SECRET=.*$/m, `BETTER_AUTH_SECRET="${secret}"`));
+    console.log("Created .env from .env.example with a generated BETTER_AUTH_SECRET");
   } else {
     console.log(".env already exists, skipping copy");
   }
@@ -61,11 +65,18 @@ async function run() {
   console.log("\nGenerating Prisma client...");
   await $`bunx prisma generate`.cwd(dbDir);
 
-  // 5. Push schema to database
-  console.log("\nPushing database schema...");
+  // 5. Apply database migrations
+  console.log("\nApplying database migrations...");
   await $`bun run ./scripts/ensure-extensions.ts`.cwd(dbDir);
-  await $`bun run ./scripts/drop-legacy-oauth-tables.ts`.cwd(dbDir);
-  await $`bunx prisma db push`.cwd(dbDir);
+  const state: string = (await $`bun run ./scripts/migration-state.ts`.cwd(dbDir).text()).trim();
+  if (state === "legacy") {
+    // An existing dev database from before migrations: sync it as before, without dropping data.
+    console.log("This database predates migrations; syncing it with `prisma db push` instead.");
+    await $`bun run ./scripts/drop-legacy-oauth-tables.ts`.cwd(dbDir);
+    await $`bunx prisma db push --skip-generate`.cwd(dbDir);
+  } else {
+    await $`bunx prisma migrate deploy`.cwd(dbDir);
+  }
 
   // 6. Seed demo data
   console.log("\nSeeding demo data...");

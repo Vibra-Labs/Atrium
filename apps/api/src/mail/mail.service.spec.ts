@@ -3,6 +3,7 @@ import { MailService } from "./mail.service";
 import type { ConfigService } from "@nestjs/config";
 import type { SettingsService } from "../settings/settings.service";
 import type { PinoLogger } from "nestjs-pino";
+import type { PrismaService } from "../prisma/prisma.service";
 
 // --- Module mocks ---
 
@@ -62,6 +63,17 @@ function makeSettingsService(emailConfig: EmailConfig | null = null) {
   };
 }
 
+/** The install's workspaces (ids, oldest first), as the auth-email channel reads them. */
+function makePrisma(organizationIds: string[] = []) {
+  return {
+    organization: {
+      findFirst: mock((_args: unknown): Promise<unknown> =>
+        Promise.resolve(organizationIds.length > 0 ? { id: organizationIds[0] } : null),
+      ),
+    },
+  };
+}
+
 describe("MailService", () => {
   beforeEach(() => {
     createdTransporters.length = 0;
@@ -94,6 +106,7 @@ describe("MailService", () => {
       config as unknown as ConfigService,
       settings as unknown as SettingsService,
       mockLogger as unknown as PinoLogger,
+      makePrisma() as unknown as PrismaService,
     );
 
     await service.send("a@test.com", "Subject 1", "<p>First</p>", "org-1");
@@ -119,6 +132,7 @@ describe("MailService", () => {
       makeConfig() as unknown as ConfigService,
       settings as unknown as SettingsService,
       mockLogger as unknown as PinoLogger,
+      makePrisma() as unknown as PrismaService,
     );
 
     await service.send("a@test.com", "One", "<p>1</p>", "org-1");
@@ -153,6 +167,7 @@ describe("MailService", () => {
       makeConfig() as unknown as ConfigService,
       settings as unknown as SettingsService,
       mockLogger as unknown as PinoLogger,
+      makePrisma() as unknown as PrismaService,
     );
 
     await service.send("a@test.com", "S1", "<p>1</p>", "org-1");
@@ -160,6 +175,63 @@ describe("MailService", () => {
 
     // Two distinct transporters for two distinct configs
     expect(createdTransporters.length).toBe(2);
+  });
+
+  // --- SMTP private-address guard (hosted installs) ---
+
+  function hostedSmtpService(host: string): MailService {
+    const settings = makeSettingsService({
+      provider: "smtp",
+      from: "noreply@example.com",
+      smtp: { host, port: 587, user: null, pass: null, security: "starttls" },
+      isOrgConfigured: true,
+    });
+    return new MailService(
+      makeConfig({ BILLING_ENABLED: "true" }) as unknown as ConfigService,
+      settings as unknown as SettingsService,
+      mockLogger as unknown as PinoLogger,
+      makePrisma() as unknown as PrismaService,
+    );
+  }
+
+  test("on a hosted install, SMTP connects to the checked public address with the hostname kept for TLS", async () => {
+    const service = hostedSmtpService("smtp.example.com");
+    service.lookupHost = async (): Promise<string[]> => ["203.0.114.10"];
+
+    const result = await service.send("a@test.com", "Hi", "<p>Hi</p>", "org-1");
+
+    expect(result).toEqual({ sent: true, viaOrgConfig: true });
+    expect(createdTransporters[0]._config).toMatchObject({ host: "203.0.114.10", tls: { servername: "smtp.example.com" } });
+  });
+
+  test("on a hosted install, an SMTP host that now resolves to cloud metadata is never connected to", async () => {
+    const service = hostedSmtpService("rebind.example.com");
+    service.lookupHost = async (): Promise<string[]> => ["169.254.169.254"];
+
+    const result = await service.send("a@test.com", "Hi", "<p>Hi</p>", "org-1");
+
+    expect(createdTransporters.length).toBe(0);
+    expect(mockSendMail).not.toHaveBeenCalled();
+    expect(result).toEqual({ sent: false, viaOrgConfig: false });
+  });
+
+  test("a self-hosted install may send through a local relay", async () => {
+    const settings = makeSettingsService({
+      provider: "smtp",
+      from: "noreply@example.com",
+      smtp: { host: "127.0.0.1", port: 25, user: null, pass: null, security: "none" },
+      isOrgConfigured: true,
+    });
+    const service = new MailService(
+      makeConfig() as unknown as ConfigService,
+      settings as unknown as SettingsService,
+      mockLogger as unknown as PinoLogger,
+      makePrisma() as unknown as PrismaService,
+    );
+
+    await service.send("a@test.com", "Hi", "<p>Hi</p>", "org-1");
+
+    expect(createdTransporters[0]._config).toMatchObject({ host: "127.0.0.1" });
   });
 
   // --- Resend provider ---
@@ -177,6 +249,7 @@ describe("MailService", () => {
       makeConfig() as unknown as ConfigService,
       settings as unknown as SettingsService,
       mockLogger as unknown as PinoLogger,
+      makePrisma() as unknown as PrismaService,
     );
 
     await service.send("client@test.com", "Hello", "<p>Hi</p>", "org-1");
@@ -193,6 +266,7 @@ describe("MailService", () => {
       config as unknown as ConfigService,
       settings as unknown as SettingsService,
       mockLogger as unknown as PinoLogger,
+      makePrisma() as unknown as PrismaService,
     );
 
     // No organizationId — uses the env-var Resend initialized in the constructor
@@ -212,6 +286,7 @@ describe("MailService", () => {
       config as unknown as ConfigService,
       settings as unknown as SettingsService,
       mockLogger as unknown as PinoLogger,
+      makePrisma() as unknown as PrismaService,
     );
 
     // Should not throw
@@ -233,6 +308,7 @@ describe("MailService", () => {
       config as unknown as ConfigService,
       settings as unknown as SettingsService,
       mockLogger as unknown as PinoLogger,
+      makePrisma() as unknown as PrismaService,
     );
 
     await service.send("someone@test.com", "Test", "<p>Body</p>", "org-1");
@@ -255,6 +331,7 @@ describe("MailService", () => {
       config as unknown as ConfigService,
       settings as unknown as SettingsService,
       mockLogger as unknown as PinoLogger,
+      makePrisma() as unknown as PrismaService,
     );
 
     await service.send("someone@test.com", "Test", "<p>Body</p>", "org-1");
@@ -285,6 +362,7 @@ describe("MailService", () => {
       makeConfig({ RESEND_API_KEY: "re_env_key" }) as unknown as ConfigService,
       settings as unknown as SettingsService,
       mockLogger as unknown as PinoLogger,
+      makePrisma() as unknown as PrismaService,
     );
 
     const result = await service.send("client@test.com", "Hello", "<p>Hi</p>", "org-1");
@@ -309,6 +387,7 @@ describe("MailService", () => {
       makeConfig({ RESEND_API_KEY: undefined }) as unknown as ConfigService,
       settings as unknown as SettingsService,
       mockLogger as unknown as PinoLogger,
+      makePrisma() as unknown as PrismaService,
     );
 
     const result = await service.send("client@test.com", "Hello", "<p>Hi</p>", "org-1");
@@ -325,6 +404,7 @@ describe("MailService", () => {
       makeConfig({ RESEND_API_KEY: "re_env_key" }) as unknown as ConfigService,
       makeSettingsService(null) as unknown as SettingsService,
       mockLogger as unknown as PinoLogger,
+      makePrisma() as unknown as PrismaService,
     );
 
     const result = await service.send("client@test.com", "Subject", "<p>Body</p>");
@@ -348,6 +428,7 @@ describe("MailService", () => {
       makeConfig({ RESEND_API_KEY: "re_env" }) as unknown as ConfigService,
       makeSettingsService() as unknown as SettingsService,
       mockLogger as unknown as PinoLogger,
+      makePrisma() as unknown as PrismaService,
     );
     const results = await Promise.all(
       Array.from({ length: 7 }, (_, i) => service.send(`u${i}@test.com`, "Hi", "<p>x</p>")),
@@ -374,6 +455,7 @@ describe("MailService", () => {
         makeConfig({ RESEND_API_KEY: "re_env" }) as unknown as ConfigService,
         makeSettingsService() as unknown as SettingsService,
         mockLogger as unknown as PinoLogger,
+        makePrisma() as unknown as PrismaService,
       );
       const results = await Promise.all(
         ["a", "b", "c"].map((u) => service.send(`${u}@test.com`, "Hi", "<p>x</p>")),
@@ -382,5 +464,136 @@ describe("MailService", () => {
     } finally {
       statics.sendTimeoutMs = original;
     }
+  });
+
+  // --- Emails carrying a sign-in or credential token ---
+
+  describe("auth emails", () => {
+    const orgSmtp: EmailConfig = {
+      provider: "smtp",
+      from: "noreply@agency.example",
+      smtp: { host: "smtp.agency.example", port: 587, user: null, pass: null, security: "starttls" },
+      isOrgConfigured: true,
+    };
+
+    function authService(env: Record<string, string | undefined>, organizationIds: string[], emailConfig: EmailConfig | null = orgSmtp) {
+      const settings = makeSettingsService(emailConfig);
+      const prisma = makePrisma(organizationIds);
+      const service = new MailService(
+        makeConfig(env) as unknown as ConfigService,
+        settings as unknown as SettingsService,
+        mockLogger as unknown as PinoLogger,
+        prisma as unknown as PrismaService,
+      );
+      return { service, settings, prisma };
+    }
+
+    test("go through the server's provider whenever there is one, never a workspace's settings", async () => {
+      const { service, settings, prisma } = authService({ RESEND_API_KEY: "re_env" }, ["org-1"]);
+
+      expect(await service.authEmailChannel()).toEqual({});
+      const result = await service.sendAuthEmail("victim@x.com", "Reset your password", "<p>link</p>");
+
+      expect(result).toEqual({ sent: true, viaOrgConfig: false });
+      expect(mockResendSend).toHaveBeenCalledTimes(1);
+      expect(settings.getEffectiveEmailConfig).not.toHaveBeenCalled();
+      expect(createdTransporters.length).toBe(0);
+      expect(prisma.organization.findFirst).not.toHaveBeenCalled();
+    });
+
+    test("self-hosted without a server provider, go through the operator's (first) workspace's own settings", async () => {
+      const { service, settings, prisma } = authService({}, ["org-1"]);
+
+      expect(await service.authEmailChannel()).toEqual({ organizationId: "org-1" });
+      const result = await service.sendAuthEmail("client@x.com", "Sign in to Atrium", "<p>link</p>");
+
+      expect(result).toEqual({ sent: true, viaOrgConfig: true });
+      expect(mockSendMail).toHaveBeenCalledTimes(1);
+      expect(prisma.organization.findFirst).toHaveBeenCalledWith({
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        select: { id: true },
+      });
+      expect(settings.getEffectiveEmailConfig).toHaveBeenCalledWith("org-1");
+    });
+
+    test("a stranger's second workspace doesn't change the channel", async () => {
+      // Signups are open by default: a new workspace must not switch the channel (or the email-proof rules) off.
+      const { service, settings } = authService({}, ["org-1", "org-stranger"]);
+
+      expect(await service.authEmailChannel()).toEqual({ organizationId: "org-1" });
+      expect(settings.getEffectiveEmailConfig).toHaveBeenCalledWith("org-1");
+      expect(settings.getEffectiveEmailConfig).not.toHaveBeenCalledWith("org-stranger");
+    });
+
+    test("hosted (billing on) never falls back to a workspace's settings", async () => {
+      const { service, prisma, settings } = authService({ BILLING_ENABLED: "true" }, ["org-1"]);
+      mockLogger.warn.mockClear();
+
+      expect(await service.authEmailChannel()).toBeNull();
+      expect(await service.sendAuthEmail("victim@x.com", "Reset your password", "<p>link</p>")).toEqual({
+        sent: false,
+        viaOrgConfig: false,
+      });
+      expect(prisma.organization.findFirst).not.toHaveBeenCalled();
+      expect(settings.getEffectiveEmailConfig).not.toHaveBeenCalled();
+      expect(mockSendMail).not.toHaveBeenCalled();
+      expect(mockLogger.warn).toHaveBeenCalled();
+    });
+
+    test.each([
+      ["the install has no workspace", [], orgSmtp],
+      ["the first workspace has no mail settings of its own", ["org-1", "org-2"], { provider: null, isOrgConfigured: false }],
+      ["the first workspace has a Resend provider with no key", ["org-1"], { provider: "resend", apiKey: null, isOrgConfigured: true }],
+      ["the first workspace has SMTP with no server", ["org-1"], { provider: "smtp", smtp: null, isOrgConfigured: true }],
+    ])("without a server provider, are not sent when %s", async (_label: string, organizationIds: string[], emailConfig: EmailConfig) => {
+      const { service } = authService({}, organizationIds, emailConfig);
+      mockLogger.warn.mockClear();
+
+      expect(await service.authEmailChannel()).toBeNull();
+      const result = await service.sendAuthEmail("victim@x.com", "Reset your password", "<p>link</p>");
+
+      expect(result).toEqual({ sent: false, viaOrgConfig: false });
+      expect(mockSendMail).not.toHaveBeenCalled();
+      expect(mockResendSend).not.toHaveBeenCalled();
+      expect(mockLogger.warn).toHaveBeenCalled();
+    });
+
+    test("the channel check throws when the database can't be read, and nothing is sent", async () => {
+      const { service, prisma } = authService({}, []);
+      prisma.organization.findFirst.mockImplementation(() => Promise.reject(new Error("db down")));
+      mockLogger.error.mockClear();
+
+      await expect(service.authEmailChannel()).rejects.toThrow("db down");
+      expect(await service.sendAuthEmail("a@x.com", "Sign in", "<p/>")).toEqual({ sent: false, viaOrgConfig: false });
+      expect(mockLogger.error).toHaveBeenCalled();
+      expect(mockSendMail).not.toHaveBeenCalled();
+    });
+
+    test("the channel check throws when the workspace's settings can't be read", async () => {
+      const { service, settings } = authService({}, ["org-1"]);
+      settings.getEffectiveEmailConfig.mockImplementation(() => Promise.reject(new Error("decrypt failed")));
+
+      await expect(service.authEmailChannel()).rejects.toThrow("decrypt failed");
+      expect(await service.sendAuthEmail("a@x.com", "Sign in", "<p/>")).toEqual({ sent: false, viaOrgConfig: false });
+    });
+
+    test("a configured server provider that fails reports not sent instead of throwing", async () => {
+      const { service } = authService({ RESEND_API_KEY: "re_dummy" }, []);
+      mockResendSend.mockImplementation(() =>
+        Promise.resolve({ data: null, error: { name: "application_error", message: "Unable to fetch data." } }),
+      );
+
+      expect(await service.sendAuthEmail("a@x.com", "Sign in", "<p/>")).toEqual({ sent: false, viaOrgConfig: false });
+    });
+
+    test("an ordinary email still goes through the workspace's settings with a server provider present", async () => {
+      const { service } = authService({ RESEND_API_KEY: "re_env" }, ["org-1", "org-2"]);
+
+      const result = await service.send("client@x.com", "New invoice", "<p>invoice</p>", "org-1");
+
+      expect(result).toEqual({ sent: true, viaOrgConfig: true });
+      expect(mockSendMail).toHaveBeenCalledTimes(1);
+      expect(mockResendSend).not.toHaveBeenCalled();
+    });
   });
 });

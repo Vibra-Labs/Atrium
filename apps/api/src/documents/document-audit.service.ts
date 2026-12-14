@@ -2,6 +2,8 @@ import { Injectable } from "@nestjs/common";
 import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
 import { PrismaService } from "../prisma/prisma.service";
 import { paginationArgs, paginatedResponse } from "../common";
+import { auditMetadataUserIds, parseAuditMetadata, signingLinkDetail } from "./signing-link-audit";
+import type { AuditMetadata } from "./signing-link-audit";
 
 @Injectable()
 export class DocumentAuditService {
@@ -54,8 +56,13 @@ export class DocumentAuditService {
       this.prisma.documentAuditEvent.count({ where }),
     ]);
 
-    // Enrich with user names (batch query, not N+1)
-    const userIds = [...new Set(data.filter((e) => e.userId).map((e) => e.userId!))];
+    // Enrich with user names (batch query, not N+1), including users named in
+    // metadata (the signer a link was for, the staff member who issued it).
+    const metadataList: (AuditMetadata | null)[] = data.map((e) => parseAuditMetadata(e.metadata));
+    const userIds = [...new Set([
+      ...data.filter((e) => e.userId).map((e) => e.userId!),
+      ...metadataList.flatMap(auditMetadataUserIds),
+    ])];
     const users = userIds.length > 0
       ? await this.prisma.user.findMany({
           where: { id: { in: userIds } },
@@ -64,10 +71,12 @@ export class DocumentAuditService {
       : [];
     const userMap = new Map(users.map((u) => [u.id, u]));
 
-    const enriched = data.map((event) => ({
+    const nameOf = (id: string): string => userMap.get(id)?.name || "Unknown";
+    const enriched = data.map((event, i) => ({
       ...event,
-      metadata: event.metadata ? JSON.parse(event.metadata) : null,
+      metadata: metadataList[i],
       user: event.userId ? userMap.get(event.userId) || null : null,
+      detail: signingLinkDetail(event.action, metadataList[i], nameOf),
     }));
 
     return paginatedResponse(enriched, total, page, limit);

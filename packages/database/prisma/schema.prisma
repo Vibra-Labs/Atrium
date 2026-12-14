@@ -138,6 +138,11 @@ model Organization {
   slug                      String?   @unique
   logo                      String?
   customDomain              String?   @unique
+  // When the owner proved control of customDomain with the _atrium-verify TXT record. Host-based
+  // branding, sign-in origins and TLS issuance only honour a domain once this is set; saving a new
+  // domain clears it. The default marks domains that existed before verification was introduced
+  // (the column is added with now() for every existing row) so upgrades keep serving them.
+  customDomainVerifiedAt    DateTime? @default(now())
   createdAt                 DateTime  @default(now())
   updatedAt                 DateTime  @updatedAt
   metadata                  String?
@@ -148,6 +153,8 @@ model Organization {
   contactsBackfillVersion   Int       @default(0)
   // Set while an API instance runs the contacts backfill for this workspace, so a second instance booting at the same time skips it. Stale after an hour (a crashed run).
   contactsBackfillClaimedAt DateTime?
+  // Where the signup that created this workspace came from: utm_*, ref, src, campaign, rdt_cid. Null for workspaces created before it was recorded or with no source.
+  signupAttribution         Json?
 
   members          Member[]
   invitations      Invitation[]
@@ -975,14 +982,16 @@ model DocumentAuditEvent {
 }
 
 model DocumentAccessToken {
-  id         String    @id @default(cuid())
-  documentId String
-  userId     String
-  token      String    @unique
-  expiresAt  DateTime
-  usedAt     DateTime?
-  revokedAt  DateTime?
-  createdAt  DateTime  @default(now())
+  id          String    @id @default(cuid())
+  documentId  String
+  userId      String
+  token       String    @unique
+  expiresAt   DateTime
+  usedAt      DateTime?
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  // The staff member who generated the link. Null for links created before this was recorded.
+  createdById String?
 
   document Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
 
@@ -1386,9 +1395,9 @@ model TimeEntry {
   createdAt         DateTime         @default(now())
   updatedAt         DateTime         @updatedAt
   // Partial unique index "time_entry_one_running_per_user" on
-  // ("organizationId", "userId") WHERE "endedAt" IS NULL is applied
-  // out-of-band by packages/database/scripts/migrate-time-entry-running-unique.ts
-  // (Prisma 6 does not yet support `where:` on `@@unique`).
+  // ("organizationId", "userId") WHERE "endedAt" IS NULL is created in the
+  // 0_init migration (Prisma 6 does not yet support `where:` on `@@unique`,
+  // and ignores partial indexes when diffing, so it never shows as drift).
 
   @@index([organizationId, userId, startedAt])
   @@index([projectId, startedAt])

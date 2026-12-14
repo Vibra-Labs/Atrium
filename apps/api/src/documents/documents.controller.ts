@@ -45,6 +45,7 @@ import {
   PlanLimit,
   RequiresFeature,
   contentDisposition,
+  setUserContentHeaders,
   Public,
 } from "../common";
 
@@ -214,8 +215,7 @@ export class DocumentsController {
       res.json({ url: result.url });
       return;
     }
-    res.setHeader("Content-Type", result.contentType);
-    res.setHeader("Content-Disposition", contentDisposition(result.filename, "inline"));
+    setUserContentHeaders(res, result.contentType, result.filename, true);
     result.body.pipe(res);
   }
 
@@ -398,7 +398,7 @@ export class DocumentsController {
     @Body() dto: SignDocumentDto,
     @Req() req: Request,
   ) {
-    const { userId, document } = await this.documentsService.validateAccessToken(token);
+    const { userId, document, signingLink } = await this.documentsService.validateAccessToken(token);
     return this.documentsService.sign(
       document.id,
       userId,
@@ -408,6 +408,7 @@ export class DocumentsController {
       file || null,
       req.ip,
       req.headers["user-agent"],
+      signingLink,
     );
   }
 
@@ -436,8 +437,7 @@ export class DocumentsController {
       res.json({ url: result.url });
       return;
     }
-    res.setHeader("Content-Type", result.contentType);
-    res.setHeader("Content-Disposition", contentDisposition(result.filename, "inline"));
+    setUserContentHeaders(res, result.contentType, result.filename, true);
     result.body.pipe(res);
   }
 
@@ -447,8 +447,9 @@ export class DocumentsController {
     @Param("id") id: string,
     @Param("tokenId") tokenId: string,
     @CurrentOrg("id") orgId: string,
+    @CurrentUser("id") userId: string,
   ) {
-    return this.documentsService.revokeAccessToken(id, tokenId, orgId);
+    return this.documentsService.revokeAccessToken(id, tokenId, orgId, userId);
   }
 
   @Get(":id/access-tokens")
@@ -466,7 +467,8 @@ export class DocumentsController {
     @Param("id") id: string,
     @Body() body: { userId: string },
     @CurrentOrg("id") orgId: string,
+    @CurrentUser("id") issuedById: string,
   ) {
-    return this.documentsService.generateAccessToken(id, body.userId, orgId);
+    return this.documentsService.generateAccessToken(id, body.userId, orgId, issuedById);
   }
 }

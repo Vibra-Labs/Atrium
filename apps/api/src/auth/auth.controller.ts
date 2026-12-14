@@ -6,6 +6,7 @@ import { Public } from "../common";
 import type { AuthenticatedRequest } from "../common";
 import type { Request, Response } from "express";
 import { publicApiUrl } from "../common/helpers/public-api-url";
+import { redactUrl } from "../common/helpers/redact-url";
 import { isStaffOnlyOrgRoute, parseOriginalUrl } from "./staff-only-org-routes";
 
 /**
@@ -88,7 +89,8 @@ export class AuthController {
       if (value) headers.set(key, Array.isArray(value) ? value[0] : value);
     }
 
-    this.logger.log(`${req.method} ${req.originalUrl}`);
+    // Query strings and some paths carry one-time tokens (magic links, resets, OAuth codes).
+    this.logger.log(`${req.method} ${redactUrl(req.originalUrl)}`);
 
     // Express's body parser has already consumed the raw request stream and
     // parsed it into req.body according to Content-Type. Re-serialize it the

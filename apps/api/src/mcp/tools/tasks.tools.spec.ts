@@ -27,14 +27,14 @@ describe("task tools", () => {
   it("create_task separates projectId from the task fields", async () => {
     const { tasks, get } = build();
     await runTool(get("create_task"), { projectId: "p1", title: "Ship", dueDate: "2026-10-01" }, admin);
-    expect(tasks.create).toHaveBeenCalledWith({ title: "Ship", dueDate: "2026-10-01" }, "p1", "org1");
+    expect(tasks.create).toHaveBeenCalledWith({ title: "Ship", dueDate: "2026-10-01" }, "p1", "org1", "u1");
   });
 
   it("update_task passes null to clear dueDate and assignee", async () => {
     const { tasks, get } = build();
     const input = get("update_task").inputSchema.parse({ taskId: "t1", dueDate: null, assigneeId: null, status: "done" });
     await runTool(get("update_task"), input, admin);
-    expect(tasks.update).toHaveBeenCalledWith("t1", { dueDate: null, assigneeId: null, status: "done" }, "org1");
+    expect(tasks.update).toHaveBeenCalledWith("t1", { dueDate: null, assigneeId: null, status: "done" }, "org1", "u1");
   });
 
   it("update_task rejects unknown statuses", () => {

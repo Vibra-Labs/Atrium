@@ -16,6 +16,8 @@ import type { BillingService } from "../billing/billing.service";
 import { writeFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
+import { Readable } from "stream";
+import { PDFDocument } from "pdf-lib";
 
 /** Stands in for the temp file TempFileInterceptor writes for uploadVersion. */
 const TEMP_PDF = join(tmpdir(), `atrium-documents-spec-${process.pid}.pdf`);
@@ -114,6 +116,7 @@ const mockPrisma = {
   },
   documentAuditEvent: {
     findFirst: mock((_args: unknown): Promise<unknown> => Promise.resolve(null)),
+    findMany: mock((_args: unknown): Promise<unknown[]> => Promise.resolve([])),
     create: mock((_args: unknown): Promise<unknown> => Promise.resolve({ id: "audit-1" })),
   },
   documentAccessToken: {
@@ -1347,7 +1350,7 @@ describe("DocumentsService", () => {
       mockPrisma.document.findFirst.mockReturnValue(Promise.resolve(null));
 
       try {
-        await service.generateAccessToken(DOC_ID, CLIENT_USER, ORG);
+        await service.generateAccessToken(DOC_ID, CLIENT_USER, ORG, ADMIN_USER);
         expect(true).toBe(false);
       } catch (e) {
         expect(e).toBeInstanceOf(NotFoundException);
@@ -1358,7 +1361,7 @@ describe("DocumentsService", () => {
     it("refuses an internal document", async () => {
       mockPrisma.document.findFirst.mockReturnValue(Promise.resolve(makeDoc({ internal: true })));
       mockPrisma.projectClient.findFirst.mockReturnValue(Promise.resolve({ id: "pc-1" }));
-      await expect(service.generateAccessToken(DOC_ID, CLIENT_USER, ORG)).rejects.toThrow(
+      await expect(service.generateAccessToken(DOC_ID, CLIENT_USER, ORG, ADMIN_USER)).rejects.toThrow(
         "Share this document with the client first",
       );
     });
@@ -1368,7 +1371,7 @@ describe("DocumentsService", () => {
       mockPrisma.projectClient.findFirst.mockReturnValue(Promise.resolve(null));
 
       try {
-        await service.generateAccessToken(DOC_ID, CLIENT_USER, ORG);
+        await service.generateAccessToken(DOC_ID, CLIENT_USER, ORG, ADMIN_USER);
         expect(true).toBe(false);
       } catch (e) {
         expect(e).toBeInstanceOf(BadRequestException);
@@ -1385,7 +1388,7 @@ describe("DocumentsService", () => {
         Promise.resolve({ id: "tok-1", token: "hashed", expiresAt: new Date() }),
       );
 
-      const result = await service.generateAccessToken(DOC_ID, CLIENT_USER, ORG);
+      const result = await service.generateAccessToken(DOC_ID, CLIENT_USER, ORG, ADMIN_USER);
 
       expect(result.token).toBeDefined();
       expect(typeof result.token).toBe("string");
@@ -1402,7 +1405,7 @@ describe("DocumentsService", () => {
         Promise.resolve({ id: "tok-1" }),
       );
 
-      await service.generateAccessToken(DOC_ID, CLIENT_USER, ORG);
+      await service.generateAccessToken(DOC_ID, CLIENT_USER, ORG, ADMIN_USER);
 
       expect(mockPrisma.documentAccessToken.create).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -1423,13 +1426,30 @@ describe("DocumentsService", () => {
         Promise.resolve({ id: "tok-1" }),
       );
 
-      const result = await service.generateAccessToken(DOC_ID, CLIENT_USER, ORG);
+      const result = await service.generateAccessToken(DOC_ID, CLIENT_USER, ORG, ADMIN_USER);
 
       const createCall = mockPrisma.documentAccessToken.create.mock.calls[0]![0] as {
         data: Record<string, unknown>;
       };
       // The stored token should NOT equal the raw token returned to the caller
       expect(createCall.data.token).not.toBe(result.token);
+    });
+
+    it("records who generated the link, for which signer, in the audit trail", async () => {
+      mockPrisma.document.findFirst.mockReturnValue(Promise.resolve(makeDoc()));
+      mockPrisma.projectClient.findFirst.mockReturnValue(
+        Promise.resolve({ id: "pc-1", projectId: PROJECT_ID, userId: CLIENT_USER }),
+      );
+      mockPrisma.documentAccessToken.create.mockReturnValue(Promise.resolve({ id: "tok-1" }));
+
+      await service.generateAccessToken(DOC_ID, CLIENT_USER, ORG, ADMIN_USER);
+
+      const tokenData = (mockPrisma.documentAccessToken.create.mock.calls[0]![0] as { data: Record<string, unknown> }).data;
+      expect(tokenData.createdById).toBe(ADMIN_USER);
+      const audit = (mockPrisma.documentAuditEvent.create.mock.calls[0]![0] as { data: { action: string; userId: string; metadata: string } }).data;
+      expect(audit.action).toBe("signing_link_generated");
+      expect(audit.userId).toBe(ADMIN_USER);
+      expect(JSON.parse(audit.metadata)).toMatchObject({ signerId: CLIENT_USER, accessTokenId: "tok-1" });
     });
 
     it("caps expiresAt to doc.expiresAt when that is sooner than 30 days", async () => {
@@ -1444,7 +1464,7 @@ describe("DocumentsService", () => {
         Promise.resolve({ id: "tok-1" }),
       );
 
-      const result = await service.generateAccessToken(DOC_ID, CLIENT_USER, ORG);
+      const result = await service.generateAccessToken(DOC_ID, CLIENT_USER, ORG, ADMIN_USER);
 
       // The returned expiresAt must be <= docExpiry (within a few ms of execution time)
       expect(result.expiresAt.getTime()).toBeLessThanOrEqual(docExpiry.getTime() + 100);
@@ -1528,6 +1548,24 @@ describe("DocumentsService", () => {
       expect(result.userId).toBe(CLIENT_USER);
       expect(result.documentId).toBe(DOC_ID);
       expect(result.document).toBeDefined();
+    });
+
+    it("returns the link and who issued it, so a signature through it is attributed", async () => {
+      const record = makeTokenRecord({ createdById: ADMIN_USER });
+      mockPrisma.documentAccessToken.findUnique.mockReturnValue(Promise.resolve(record));
+      mockPrisma.documentAccessToken.update.mockReturnValue(Promise.resolve(record));
+
+      const result = await service.validateAccessToken(RAW_TOKEN);
+
+      expect(result.signingLink).toEqual({ accessTokenId: "tok-1", issuedById: ADMIN_USER });
+    });
+
+    it("reports an unknown issuer for links created before issuers were recorded", async () => {
+      const record = makeTokenRecord();
+      mockPrisma.documentAccessToken.findUnique.mockReturnValue(Promise.resolve(record));
+      mockPrisma.documentAccessToken.update.mockReturnValue(Promise.resolve(record));
+
+      expect((await service.validateAccessToken(RAW_TOKEN)).signingLink.issuedById).toBeNull();
     });
 
     it("marks the token as used on first access", async () => {
@@ -2085,7 +2123,7 @@ describe("DocumentsService", () => {
       mockPrisma.documentAccessToken.findFirst.mockReturnValue(Promise.resolve(null));
 
       try {
-        await service.revokeAccessToken(DOC_ID, TOKEN_ID, ORG);
+        await service.revokeAccessToken(DOC_ID, TOKEN_ID, ORG, ADMIN_USER);
         expect(true).toBe(false);
       } catch (e) {
         expect(e).toBeInstanceOf(NotFoundException);
@@ -2100,7 +2138,7 @@ describe("DocumentsService", () => {
       );
 
       try {
-        await service.revokeAccessToken(DOC_ID, TOKEN_ID, ORG);
+        await service.revokeAccessToken(DOC_ID, TOKEN_ID, ORG, ADMIN_USER);
         expect(true).toBe(false);
       } catch (e) {
         expect(e).toBeInstanceOf(BadRequestException);
@@ -2117,7 +2155,7 @@ describe("DocumentsService", () => {
         Promise.resolve(makeTokenRecord({ revokedAt: new Date() })),
       );
 
-      await service.revokeAccessToken(DOC_ID, TOKEN_ID, ORG);
+      await service.revokeAccessToken(DOC_ID, TOKEN_ID, ORG, ADMIN_USER);
 
       expect(mockPrisma.documentAccessToken.update).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -2125,6 +2163,23 @@ describe("DocumentsService", () => {
           data: expect.objectContaining({ revokedAt: expect.any(Date) }),
         }),
       );
+    });
+  });
+
+  describe("revokeAccessToken() audit", () => {
+    it("records who revoked the link and whose link it was", async () => {
+      mockPrisma.document.findFirst.mockReturnValue(Promise.resolve({ id: DOC_ID }));
+      mockPrisma.documentAccessToken.findFirst.mockReturnValue(
+        Promise.resolve({ id: "tok-9", documentId: DOC_ID, userId: CLIENT_USER, revokedAt: null }),
+      );
+      mockPrisma.documentAccessToken.update.mockReturnValue(Promise.resolve({ id: "tok-9" }));
+
+      await service.revokeAccessToken(DOC_ID, "tok-9", ORG, ADMIN_USER);
+
+      expect(mockAuditService.log).toHaveBeenCalledWith(DOC_ID, "signing_link_revoked", {
+        userId: ADMIN_USER,
+        metadata: { signerId: CLIENT_USER, accessTokenId: "tok-9" },
+      });
     });
   });
 
@@ -2193,6 +2248,85 @@ describe("DocumentsService", () => {
   // -------------------------------------------------------------------------
   // generateCertificate()
   // -------------------------------------------------------------------------
+
+  describe("signing through a direct signing link", () => {
+    async function setupDateFieldSign(): Promise<void> {
+      const pdf = await PDFDocument.create();
+      pdf.addPage();
+      const pdfBytes: Uint8Array = await pdf.save();
+      (mockStorage as { download?: unknown }).download = mock(async () => ({ body: Readable.from([Buffer.from(pdfBytes)]) }));
+      mockPrisma.$transaction.mockImplementation(
+        (fnOrArray: unknown) => (fnOrArray as (tx: typeof mockPrisma) => unknown)(mockPrisma),
+      );
+      mockPrisma.document.findFirst.mockReturnValue(Promise.resolve(makeDoc({
+        status: "pending",
+        requiresSignature: true,
+        signatureFields: [makeField({ id: FIELD_ID, type: "date" })],
+      })));
+      mockPrisma.projectClient.findFirst.mockReturnValue(
+        Promise.resolve({ id: "pc-1", projectId: PROJECT_ID, userId: CLIENT_USER }),
+      );
+      mockPrisma.documentResponse.findFirst.mockReturnValue(Promise.resolve(null));
+    }
+
+    function signedAuditMetadata(): Record<string, unknown> {
+      const call = mockPrisma.documentAuditEvent.create.mock.calls
+        .map((c) => (c[0] as { data: { action: string; metadata: string } }).data)
+        .find((d) => d.action === "signed");
+      return JSON.parse(call!.metadata) as Record<string, unknown>;
+    }
+
+    it("marks the signed audit event with the link and the staff member who issued it", async () => {
+      await setupDateFieldSign();
+
+      await service.sign(
+        DOC_ID, CLIENT_USER, ORG, "member", { method: "draw", fieldId: FIELD_ID }, null, "1.2.3.4", "ua",
+        { accessTokenId: "tok-1", issuedById: ADMIN_USER },
+      );
+
+      expect(signedAuditMetadata()).toEqual({
+        fieldId: FIELD_ID, via: "signing_link", accessTokenId: "tok-1", linkIssuedById: ADMIN_USER,
+      });
+    });
+
+    it("leaves a signature from the signer's own login unmarked", async () => {
+      await setupDateFieldSign();
+
+      await service.sign(DOC_ID, CLIENT_USER, ORG, "member", { method: "draw", fieldId: FIELD_ID }, null);
+
+      expect(signedAuditMetadata()).toEqual({ fieldId: FIELD_ID });
+    });
+
+    it("names the issuing staff member on the completion certificate", async () => {
+      mockPrisma.document.findFirst.mockReturnValue(Promise.resolve(makeDoc({
+        status: "signed",
+        responses: [{
+          userId: CLIENT_USER, fieldId: FIELD_ID, action: "signed", signatureMethod: "draw",
+          signedAt: new Date(), createdAt: new Date(), user: { id: CLIENT_USER, name: "Test Client", email: "c@test.com" },
+        }],
+      })));
+      mockPrisma.documentAuditEvent.findMany.mockReturnValue(Promise.resolve([
+        {
+          id: "a1", action: "signing_link_generated", userId: ADMIN_USER, createdAt: new Date(),
+          metadata: JSON.stringify({ signerId: CLIENT_USER }),
+        },
+        {
+          id: "a2", action: "signed", userId: CLIENT_USER, createdAt: new Date(),
+          metadata: JSON.stringify({ fieldId: FIELD_ID, via: "signing_link", linkIssuedById: ADMIN_USER }),
+        },
+      ]));
+      mockPrisma.user.findMany.mockReturnValue(Promise.resolve([
+        { id: ADMIN_USER, name: "Ada Admin", email: "a@test.com" },
+        { id: CLIENT_USER, name: "Test Client", email: "c@test.com" },
+      ]));
+
+      const result = await service.generateCertificate(DOC_ID, ADMIN_USER, ORG, "admin");
+
+      expect(result.buffer.length).toBeGreaterThan(0);
+      const lookup = mockPrisma.user.findMany.mock.calls[0]![0] as { where: { id: { in: string[] } } };
+      expect(lookup.where.id.in.sort()).toEqual([ADMIN_USER, CLIENT_USER].sort());
+    });
+  });
 
   describe("generateCertificate()", () => {
     it("refuses a client who is not assigned to the document's project", async () => {

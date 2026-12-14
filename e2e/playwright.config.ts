@@ -88,6 +88,17 @@ export default defineConfig({
       // payments tests into Connect mode.
       env: {
         INTEGRATIONS_ALLOW_PRIVATE_URLS: "true",
+        // A trusted auth-email channel (MailService.authEmailChannel) for the whole run.
+        // The shared test database holds many workspaces, so only a server key can give
+        // one. With it, sign-in links and one-click invites work and the email-proof rules
+        // are on everywhere: tests confirm an address (confirmInviteEmail, markEmailVerified)
+        // before joining a workspace or adding a passkey, authenticator app or API key, and
+        // read tokens from the database instead of an inbox. The key is fake and the base
+        // URL a closed local port, so nothing leaves the machine: every send fails fast and
+        // is reported as not sent. A dev API that Playwright reuses must have the same two
+        // variables set, or the email tests fail.
+        RESEND_API_KEY: "re_e2e_not_a_real_key",
+        RESEND_BASE_URL: "http://127.0.0.1:9",
         STRIPE_CONNECT_CLIENT_ID: "",
         // demo.e2e.ts needs demo mode on, against the same workspace global
         // setup seeds — see DEMO_SLUG for why the two must agree.

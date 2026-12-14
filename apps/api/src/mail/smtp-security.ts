@@ -36,14 +36,18 @@ export interface SmtpConfig {
   security: SmtpSecurity;
 }
 
-/** The nodemailer connection options for an SMTP config; one place so sending and the test email agree. */
-export function smtpTransportOptions(smtp: SmtpConfig): {
+export interface SmtpTransportOptions {
   host: string | undefined;
   port: number;
   secure: boolean;
   requireTLS: boolean;
   auth: { user: string; pass: string } | undefined;
-} {
+  /** Set when host is a pinned IP address, so TLS still checks the certificate against the hostname. */
+  tls?: { servername: string };
+}
+
+/** The nodemailer connection options for an SMTP config; one place so sending and the test email agree. */
+export function smtpTransportOptions(smtp: SmtpConfig): SmtpTransportOptions {
   return {
     host: smtp.host ?? undefined,
     port: smtp.port,

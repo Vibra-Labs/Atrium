@@ -69,10 +69,17 @@ export class CommentsService {
 
     // Fire-and-forget comment notification
     this.notifications
-      .notifyComment(target.projectId, orgId, userId, role, content, targetType, {
-        requestedById: target.requestedById,
-        assigneeId: target.assigneeId,
-      }, target.internal)
+      .notifyComment(
+        target.projectId,
+        orgId,
+        userId,
+        role,
+        content,
+        targetType,
+        { commentId: comment.id, targetId },
+        { requestedById: target.requestedById, assigneeId: target.assigneeId },
+        target.internal,
+      )
       .catch(() => {});
 
     return comment;

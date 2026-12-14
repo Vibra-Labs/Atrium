@@ -99,3 +99,13 @@ describe("S3Storage.upload", () => {
     expect(body.destroyed).toBe(true);
   });
 });
+
+describe("S3Storage.getSignedUrl", () => {
+  it("overrides the stored type so a presigned URL always downloads as octet-stream", async () => {
+    const storage = new S3Storage(config);
+    const url = new URL(await storage.getSignedUrl("org/proj/mockup.png"));
+
+    expect(url.searchParams.get("response-content-type")).toBe("application/octet-stream");
+    expect(url.searchParams.get("response-content-disposition")).toBe("attachment");
+  });
+});

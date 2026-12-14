@@ -492,3 +492,233 @@ describe("SettingsService", () => {
     expect(result.telemetryEnabled).toBeNull();
   });
 });
+
+// --- Custom domain ownership verification ---
+
+interface OrgRow {
+  id: string;
+  customDomain: string | null;
+  customDomainVerifiedAt: Date | null;
+}
+
+function makeDomainPrisma(rows: OrgRow[]) {
+  const organization = {
+    findUnique: mock(async (args: { where: { id: string } }): Promise<OrgRow | null> =>
+      rows.find((r) => r.id === args.where.id) ?? null),
+    update: mock(async (args: { where: { id: string }; data: Partial<OrgRow> }): Promise<OrgRow> => {
+      const row = rows.find((r) => r.id === args.where.id)!;
+      if (args.data.customDomain && rows.some((r) => r.id !== row.id && r.customDomain === args.data.customDomain)) {
+        throw Object.assign(new Error("Unique constraint"), { code: "P2002" });
+      }
+      Object.assign(row, args.data);
+      return row;
+    }),
+    updateMany: mock(async (args: {
+      where: { id?: string | { not: string }; customDomain?: string; customDomainVerifiedAt?: null };
+      data: Partial<OrgRow>;
+    }): Promise<{ count: number }> => {
+      const matches = rows.filter((r) => {
+        if (typeof args.where.id === "string" && r.id !== args.where.id) return false;
+        if (typeof args.where.id === "object" && r.id === args.where.id.not) return false;
+        if (args.where.customDomain !== undefined && r.customDomain !== args.where.customDomain) return false;
+        if (args.where.customDomainVerifiedAt === null && r.customDomainVerifiedAt !== null) return false;
+        return true;
+      });
+      for (const r of matches) Object.assign(r, args.data);
+      return { count: matches.length };
+    }),
+  };
+  return {
+    organization,
+    systemSettings: basePrisma.systemSettings,
+    $transaction: async <T>(fn: (tx: { organization: typeof organization }) => Promise<T>): Promise<T> => fn({ organization }),
+  };
+}
+
+function domainService(rows: OrgRow[], txt: string[][] = [], cname: string[] = ["app.atrium.test"]) {
+  const prisma = makeDomainPrisma(rows);
+  const service = new SettingsService(
+    prisma as unknown as PrismaService,
+    makeConfig({ WEB_URL: "https://app.atrium.test" }) as unknown as ConfigService,
+    mockLogger as unknown as PinoLogger,
+  );
+  service.resolver = {
+    resolveTxt: async (): Promise<string[][]> => txt,
+    resolveCname: async (): Promise<string[]> => cname,
+    lookupAll: async (): Promise<string[]> => ["203.0.114.10"],
+  };
+  return { service, prisma };
+}
+
+describe("SettingsService custom domain verification", () => {
+  test("a newly saved domain is unverified and comes with the TXT record to add", async () => {
+    const rows: OrgRow[] = [{ id: "org-1", customDomain: null, customDomainVerifiedAt: new Date() }];
+    const { service } = domainService(rows);
+
+    const state = await service.saveCustomDomain("org-1", "portal.acme.com");
+
+    expect(state.verified).toBe(false);
+    expect(state.verification?.name).toBe("_atrium-verify.portal.acme.com");
+    expect(rows[0].customDomainVerifiedAt).toBeNull();
+  });
+
+  test("re-saving the same verified domain keeps it verified", async () => {
+    const verifiedAt = new Date("2026-01-01");
+    const rows: OrgRow[] = [{ id: "org-1", customDomain: "portal.acme.com", customDomainVerifiedAt: verifiedAt }];
+    const { service } = domainService(rows);
+
+    const state = await service.saveCustomDomain("org-1", "portal.acme.com");
+
+    expect(state.verified).toBe(true);
+    expect(state.verification).toBeNull();
+    expect(rows[0].customDomainVerifiedAt).toBe(verifiedAt);
+  });
+
+  test("an unverified claim by another workspace does not block the real owner", async () => {
+    const rows: OrgRow[] = [
+      { id: "squatter", customDomain: "portal.acme.com", customDomainVerifiedAt: null },
+      { id: "org-1", customDomain: null, customDomainVerifiedAt: null },
+    ];
+    const { service } = domainService(rows);
+
+    const state = await service.saveCustomDomain("org-1", "portal.acme.com");
+
+    expect(state.customDomain).toBe("portal.acme.com");
+    expect(rows[0].customDomain).toBeNull();
+  });
+
+  test("a verified claim by another workspace still conflicts", async () => {
+    const rows: OrgRow[] = [
+      { id: "owner", customDomain: "portal.acme.com", customDomainVerifiedAt: new Date() },
+      { id: "org-1", customDomain: null, customDomainVerifiedAt: null },
+    ];
+    const { service } = domainService(rows);
+
+    await expect(service.saveCustomDomain("org-1", "portal.acme.com")).rejects.toThrow("already in use");
+    expect(rows[0].customDomain).toBe("portal.acme.com");
+  });
+
+  test("verify fails without the TXT record and leaves the domain unverified", async () => {
+    const rows: OrgRow[] = [{ id: "org-1", customDomain: "portal.acme.com", customDomainVerifiedAt: null }];
+    const { service } = domainService(rows, [["something-else"]]);
+
+    const result = await service.verifyCustomDomain("org-1");
+
+    expect(result.verified).toBe(false);
+    expect(result.reason).toContain("_atrium-verify.portal.acme.com");
+    expect(rows[0].customDomainVerifiedAt).toBeNull();
+  });
+
+  test("verify does not accept another workspace's record for the same domain", async () => {
+    const rows: OrgRow[] = [{ id: "org-1", customDomain: "portal.acme.com", customDomainVerifiedAt: null }];
+    const other = domainService([{ id: "org-2", customDomain: "portal.acme.com", customDomainVerifiedAt: null }]);
+    const otherRecord = (await other.service.getCustomDomain("org-2")).verification!;
+    const { service } = domainService(rows, [[otherRecord.value]]);
+
+    expect((await service.verifyCustomDomain("org-1")).verified).toBe(false);
+  });
+
+  test("verify marks the domain verified once its TXT record is found", async () => {
+    const rows: OrgRow[] = [{ id: "org-1", customDomain: "portal.acme.com", customDomainVerifiedAt: null }];
+    const record = (await domainService([...rows.map((r) => ({ ...r }))]).service.getCustomDomain("org-1")).verification!;
+    const { service } = domainService(rows, [[record.value]]);
+
+    const result = await service.verifyCustomDomain("org-1");
+
+    expect(result).toEqual({ verified: true, domain: "portal.acme.com" });
+    expect(rows[0].customDomainVerifiedAt).toBeInstanceOf(Date);
+    expect((await service.getCustomDomain("org-1")).verified).toBe(true);
+  });
+
+  test("verify reports a CNAME that does not point here yet without undoing ownership", async () => {
+    const rows: OrgRow[] = [{ id: "org-1", customDomain: "portal.acme.com", customDomainVerifiedAt: new Date() }];
+    const { service } = domainService(rows, [], ["elsewhere.example.net"]);
+
+    const result = await service.verifyCustomDomain("org-1");
+
+    expect(result.verified).toBe(true);
+    expect(result.cnameWarning).toContain("elsewhere.example.net");
+  });
+
+  test("removing the domain clears its verification", async () => {
+    const rows: OrgRow[] = [{ id: "org-1", customDomain: "portal.acme.com", customDomainVerifiedAt: new Date() }];
+    const { service } = domainService(rows);
+
+    const state = await service.removeCustomDomain("org-1");
+
+    expect(state).toEqual({ customDomain: null, verified: false, verification: null });
+    expect(rows[0].customDomainVerifiedAt).toBeNull();
+  });
+});
+
+// --- SMTP host private-address guard ---
+
+describe("SettingsService SMTP host guard", () => {
+  function smtpService(env: Record<string, string>, addresses: string[]) {
+    const prisma = {
+      systemSettings: {
+        upsert: mock((_args: unknown): Promise<unknown> => Promise.resolve(baseSettings())),
+        findUnique: mock((): Promise<unknown> => Promise.resolve(null)),
+      },
+    };
+    const service = new SettingsService(
+      prisma as unknown as PrismaService,
+      makeConfig(env) as unknown as ConfigService,
+      mockLogger as unknown as PinoLogger,
+    );
+    const lookups: string[] = [];
+    service.resolver = {
+      resolveTxt: async (): Promise<string[][]> => [],
+      resolveCname: async (): Promise<string[]> => [],
+      lookupAll: async (host: string): Promise<string[]> => {
+        lookups.push(host);
+        return addresses;
+      },
+    };
+    return { service, prisma, lookups };
+  }
+
+  test("a hosted install refuses an SMTP host that resolves to a private address", async () => {
+    const { service, prisma } = smtpService({ BILLING_ENABLED: "true" }, ["169.254.169.254"]);
+
+    await expect(service.updateSettings("org-1", { smtpHost: "metadata.attacker.example" }))
+      .rejects.toThrow("SMTP host must resolve to a public address");
+    expect(prisma.systemSettings.upsert).not.toHaveBeenCalled();
+  });
+
+  test("a hosted install refuses a loopback IP literal", async () => {
+    const { service } = smtpService({ BILLING_ENABLED: "true" }, []);
+    await expect(service.updateSettings("org-1", { smtpHost: "127.0.0.1" })).rejects.toThrow("public address");
+  });
+
+  test("a hosted install saves a public SMTP host", async () => {
+    const { service, prisma } = smtpService({ BILLING_ENABLED: "true" }, ["203.0.114.10"]);
+    await service.updateSettings("org-1", { smtpHost: "smtp.example.com" });
+    expect(prisma.systemSettings.upsert).toHaveBeenCalled();
+  });
+
+  test("a hosted install may opt in to private SMTP hosts", async () => {
+    const { service, lookups } = smtpService({ BILLING_ENABLED: "true", SMTP_ALLOW_PRIVATE_HOSTS: "true" }, ["10.0.0.5"]);
+    await service.updateSettings("org-1", { smtpHost: "relay.internal" });
+    expect(lookups).toEqual([]);
+  });
+
+  test("the test email on a hosted install refuses a saved host that now resolves privately", async () => {
+    const { service, prisma } = smtpService({ BILLING_ENABLED: "true" }, ["10.0.0.5"]);
+    prisma.systemSettings.findUnique.mockImplementation(() =>
+      Promise.resolve(baseSettings({ emailProvider: "smtp", smtpHost: "rebind.example.com", emailFrom: "a@example.com" })),
+    );
+
+    const result = await service.testEmailConfig("org-1", "to@example.com");
+
+    expect(result.success).toBe(false);
+    expect(result.message).toContain("private address");
+  });
+
+  test("a self-hosted install may save a local relay without a lookup", async () => {
+    const { service, lookups, prisma } = smtpService({}, ["127.0.0.1"]);
+    await service.updateSettings("org-1", { smtpHost: "localhost" });
+    expect(lookups).toEqual([]);
+    expect(prisma.systemSettings.upsert).toHaveBeenCalled();
+  });
+});

@@ -1,4 +1,59 @@
-import { IsString, IsEmail, IsOptional, MinLength, MaxLength, Matches } from "class-validator";
+import { IsString, IsEmail, IsOptional, MinLength, MaxLength, Matches, ValidateNested } from "class-validator";
+import { Type } from "class-transformer";
+
+/** Must match MAX_ATTRIBUTION_LENGTH in apps/web/src/lib/signup-attribution.ts. */
+const MAX_ATTRIBUTION_LENGTH = 200;
+
+/**
+ * Where a signup came from, as the web app read it from the signup URL.
+ * Every key is declared so the global whitelist pipe rejects anything else.
+ */
+export class SignupAttributionDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(MAX_ATTRIBUTION_LENGTH)
+  utm_source?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(MAX_ATTRIBUTION_LENGTH)
+  utm_medium?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(MAX_ATTRIBUTION_LENGTH)
+  utm_campaign?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(MAX_ATTRIBUTION_LENGTH)
+  utm_term?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(MAX_ATTRIBUTION_LENGTH)
+  utm_content?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(MAX_ATTRIBUTION_LENGTH)
+  ref?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(MAX_ATTRIBUTION_LENGTH)
+  src?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(MAX_ATTRIBUTION_LENGTH)
+  campaign?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(MAX_ATTRIBUTION_LENGTH)
+  rdt_cid?: string;
+}
 
 export class SignupDto {
   @IsString()
@@ -24,4 +79,9 @@ export class SignupDto {
   @IsOptional()
   @IsString()
   planSlug?: string;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => SignupAttributionDto)
+  attribution?: SignupAttributionDto;
 }

@@ -13,8 +13,22 @@ interface Subscription {
   subscription: { plan: { slug: string } } | null;
 }
 
+interface VerificationRecord {
+  type: "TXT";
+  name: string;
+  value: string;
+}
+
 interface CustomDomainData {
   customDomain: string | null;
+  verified: boolean;
+  verification: VerificationRecord | null;
+}
+
+interface VerifyResult {
+  verified: boolean;
+  reason?: string;
+  cnameWarning?: string;
 }
 
 // The admin is always on the main domain when in settings, so we can use
@@ -137,6 +151,30 @@ function CopyButton({ value }: { value: string }) {
   );
 }
 
+function VerificationRecordTable({ record }: { record: VerificationRecord }) {
+  return (
+    <table data-testid="domain-verification-record" className="w-full text-xs font-mono border border-[var(--border)] rounded-lg overflow-hidden">
+      <tbody className="divide-y divide-[var(--border)]">
+        <tr>
+          <td className="px-3 py-2 text-[var(--muted-foreground)] w-16">Type</td>
+          <td className="px-3 py-2">{record.type}</td>
+          <td className="w-8" />
+        </tr>
+        <tr>
+          <td className="px-3 py-2 text-[var(--muted-foreground)]">Name</td>
+          <td className="px-3 py-2 truncate max-w-0">{record.name}</td>
+          <td className="px-2"><CopyButton value={record.name} /></td>
+        </tr>
+        <tr>
+          <td className="px-3 py-2 text-[var(--muted-foreground)]">Value</td>
+          <td className="px-3 py-2 truncate max-w-0">{record.value}</td>
+          <td className="px-2"><CopyButton value={record.value} /></td>
+        </tr>
+      </tbody>
+    </table>
+  );
+}
+
 function DnsTable({ domain, target }: { domain: string; target: string }) {
   return (
     <table className="w-full text-xs font-mono border border-[var(--border)] rounded-lg overflow-hidden">
@@ -179,11 +217,13 @@ export function CustomDomainSection({ onSavedDomainChange }: CustomDomainSection
   const [loadingPlan, setLoadingPlan] = useState(true);
   const [domain, setDomain] = useState("");
   const [savedDomain, setSavedDomain] = useState<string | null>(null);
+  const [verified, setVerified] = useState(false);
+  const [verification, setVerification] = useState<VerificationRecord | null>(null);
   const [provider, setProvider] = useState<ProviderId>("cloudflare");
   const [saving, setSaving] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [domainError, setDomainError] = useState<string | null>(null);
-  const [verifyStatus, setVerifyStatus] = useState<null | "checking" | { verified: boolean; reason?: string }>(null);
+  const [verifyStatus, setVerifyStatus] = useState<null | "checking" | VerifyResult>(null);
   const { success, error: showError } = useToast();
 
   useEffect(() => {
@@ -199,6 +239,8 @@ export function CustomDomainSection({ onSavedDomainChange }: CustomDomainSection
       if (domainData?.customDomain) {
         setSavedDomain(domainData.customDomain);
         setDomain(domainData.customDomain);
+        setVerified(domainData.verified);
+        setVerification(domainData.verification);
       }
       setLoadingPlan(false);
     });
@@ -215,6 +257,8 @@ export function CustomDomainSection({ onSavedDomainChange }: CustomDomainSection
         body: JSON.stringify({ domain: domain.trim() }),
       });
       setSavedDomain(result.customDomain);
+      setVerified(result.verified);
+      setVerification(result.verification);
       success("Custom domain saved");
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to save domain";
@@ -236,6 +280,8 @@ export function CustomDomainSection({ onSavedDomainChange }: CustomDomainSection
     try {
       await apiFetch("/settings/custom-domain", { method: "DELETE" });
       setSavedDomain(null);
+      setVerified(false);
+      setVerification(null);
       setDomain("");
       success("Custom domain removed");
     } catch (err) {
@@ -248,9 +294,14 @@ export function CustomDomainSection({ onSavedDomainChange }: CustomDomainSection
   const handleVerify = async () => {
     setVerifyStatus("checking");
     try {
-      const result = await apiFetch<{ verified: boolean; reason?: string }>("/settings/custom-domain/verify");
+      const result = await apiFetch<VerifyResult>("/settings/custom-domain/verify", { method: "POST" });
       setVerifyStatus(result);
-    } catch {
+      if (result.verified) {
+        setVerified(true);
+        setVerification(null);
+      }
+    } catch (err) {
+      console.error(err);
       setVerifyStatus({ verified: false, reason: "Verification request failed" });
     }
   };
@@ -334,15 +385,29 @@ export function CustomDomainSection({ onSavedDomainChange }: CustomDomainSection
             className="flex items-center gap-1.5 text-xs px-3 py-1.5 border border-[var(--border)] rounded-md hover:bg-[var(--muted)] disabled:opacity-50"
           >
             <RefreshCw size={11} className={verifyStatus === "checking" ? "animate-spin" : ""} />
-            {verifyStatus === "checking" ? "Checking DNS…" : "Verify DNS"}
+            {verifyStatus === "checking" ? "Checking DNS…" : verified ? "Check DNS" : "Verify ownership"}
           </button>
-          {verifyStatus && verifyStatus !== "checking" && (
-            <span className={`flex items-center gap-1 text-xs ${verifyStatus.verified ? "text-green-600" : "text-[var(--muted-foreground)]"}`}>
-              {verifyStatus.verified
-                ? <><Check size={11} /> DNS verified</>
-                : <>{verifyStatus.reason}</>}
+          {verified && (
+            <span data-testid="domain-verified" className="flex items-center gap-1 text-xs text-green-600">
+              <Check size={11} /> Ownership verified
             </span>
           )}
+          {verifyStatus && verifyStatus !== "checking" && (
+            <span className="text-xs text-[var(--muted-foreground)]">
+              {verifyStatus.verified ? verifyStatus.cnameWarning : verifyStatus.reason}
+            </span>
+          )}
+        </div>
+      )}
+
+      {savedDomain && !verified && verification && (
+        <div className="rounded-lg border border-[var(--border)] p-4 space-y-3">
+          <p className="text-xs font-medium">Verify ownership</p>
+          <p className="text-xs text-[var(--muted-foreground)]">
+            Add this TXT record at your DNS provider, then click Verify ownership. The domain is not
+            used for your portal until it is verified.
+          </p>
+          <VerificationRecordTable record={verification} />
         </div>
       )}
 

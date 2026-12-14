@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import type { Browser, BrowserContext, Page } from "@playwright/test";
-import { openClientContact } from "./helpers";
+import { confirmInviteEmail, openClientContact } from "./helpers";
 
 const API = "http://localhost:3001/api";
 const WEB = "http://localhost:3000";
@@ -96,6 +96,7 @@ test.describe("Client invite follow-through", () => {
     await clientPage.getByLabel(/email/i).fill(clientEmail);
     await clientPage.getByLabel(/password/i).fill("FollowClient123!");
     await clientPage.getByRole("button", { name: /create account & join/i }).click();
+    await confirmInviteEmail(clientPage, clientEmail, invitationId);
     await expect(clientPage).toHaveURL(/\/portal/, { timeout: 20000 });
     // Loading the portal makes authenticated API calls, which record the visit.
     await clientPage.waitForLoadState("networkidle");

@@ -54,7 +54,9 @@ describe("TasksService", () => {
       );
       expect(result.status).toBe("open");
       expect(result.requestedById).toBe("client1");
-      expect(mockNotifications.notifyClientRequestCreated).toHaveBeenCalled();
+      expect(mockNotifications.notifyClientRequestCreated).toHaveBeenCalledWith(
+        "proj1", "org1", "Fix the logo", "Alice", { taskId: "task1", actorId: "client1" },
+      );
     });
 
     it("throws ForbiddenException if client is not assigned to the project", async () => {
@@ -96,8 +98,10 @@ describe("TasksService", () => {
         mockActivity as never,
         mockLogger as never,
       );
-      const result = await service.create({ title: "Agency Task" }, "proj1", "org1");
+      const result = await service.create({ title: "Agency Task" }, "proj1", "org1", "admin1");
       expect(result.requestedById).toBeNull();
+      const call = (mockNotifications.notifyTaskCreated as ReturnType<typeof mock>).mock.calls.at(-1) as unknown[];
+      expect(call[2]).toEqual({ taskId: result.id, actorId: "admin1" });
     });
   });
 
@@ -224,7 +228,7 @@ describe("TasksService", () => {
     });
 
     it("changing an internal task's status sends no notification", async () => {
-      await makeService().update("task1", { status: "done" } as never, "org1");
+      await makeService().update("task1", { status: "done" } as never, "org1", "admin1");
       expect(mockNotifications.notifyTaskStatusChanged).not.toHaveBeenCalled();
     });
   });
@@ -271,7 +275,7 @@ describe("TasksService", () => {
     it("throws BadRequestException when assigneeId is not an org member", async () => {
       const svc = makeUpdateService(baseTask, false, {});
       await expect(
-        svc.update("task1", { assigneeId: "non-member" }, "org1"),
+        svc.update("task1", { assigneeId: "non-member" }, "org1", "admin1"),
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
@@ -293,7 +297,7 @@ describe("TasksService", () => {
       );
 
       await expect(
-        svc.update("task1", { assigneeId: "portal-client-user" }, "org1"),
+        svc.update("task1", { assigneeId: "portal-client-user" }, "org1", "admin1"),
       ).rejects.toBeInstanceOf(BadRequestException);
 
       // Verify the query was role-restricted
@@ -304,37 +308,41 @@ describe("TasksService", () => {
     it("accepts a valid assigneeId that is an org member", async () => {
       const updated = { ...baseTask, assigneeId: "user2" };
       const svc = makeUpdateService(baseTask, true, updated);
-      const result = await svc.update("task1", { assigneeId: "user2" }, "org1");
+      const result = await svc.update("task1", { assigneeId: "user2" }, "org1", "admin1");
       expect(result.assigneeId).toBe("user2");
     });
 
     it("fires notifyTaskAssigned when assignee changes", async () => {
       const updated = { ...baseTask, assigneeId: "user2" };
       const svc = makeUpdateService(baseTask, true, updated);
-      await svc.update("task1", { assigneeId: "user2" }, "org1");
+      await svc.update("task1", { assigneeId: "user2" }, "org1", "admin1");
       expect(mockNotifications.notifyTaskAssigned).toHaveBeenCalledTimes(1);
+      const call = (mockNotifications.notifyTaskAssigned as ReturnType<typeof mock>).mock.calls[0] as unknown[];
+      expect(call[4]).toEqual({ taskId: "task1", actorId: "admin1" });
     });
 
     it("does NOT fire notifyTaskAssigned when same assignee is set again", async () => {
       const taskWithAssignee = { ...baseTask, assigneeId: "user2" };
       const updated = { ...taskWithAssignee };
       const svc = makeUpdateService(taskWithAssignee, true, updated);
-      await svc.update("task1", { assigneeId: "user2" }, "org1");
+      await svc.update("task1", { assigneeId: "user2" }, "org1", "admin1");
       expect(mockNotifications.notifyTaskAssigned).not.toHaveBeenCalled();
     });
 
     it("fires notifyTaskStatusChanged when status changes", async () => {
       const updated = { ...baseTask, status: "in_progress", assigneeId: null };
       const svc = makeUpdateService(baseTask, false, updated);
-      await svc.update("task1", { status: "in_progress" }, "org1");
+      await svc.update("task1", { status: "in_progress" }, "org1", "admin1");
       expect(mockNotifications.notifyTaskStatusChanged).toHaveBeenCalledTimes(1);
+      const call = (mockNotifications.notifyTaskStatusChanged as ReturnType<typeof mock>).mock.calls[0] as unknown[];
+      expect(call[7]).toBe("admin1");
     });
 
     it("does NOT fire notifyTaskStatusChanged when status is unchanged", async () => {
       const updated = { ...baseTask };
       const svc = makeUpdateService(baseTask, false, updated);
       // baseTask.status is already "open", passing same value
-      await svc.update("task1", { status: "open" }, "org1");
+      await svc.update("task1", { status: "open" }, "org1", "admin1");
       expect(mockNotifications.notifyTaskStatusChanged).not.toHaveBeenCalled();
     });
   });
@@ -363,6 +371,8 @@ describe("TasksService", () => {
       );
       const result = await service.cancelClientTask("task1", "client1", "org1");
       expect(result.status).toBe("cancelled");
+      const call = (mockNotifications.notifyTaskStatusChanged as ReturnType<typeof mock>).mock.calls.at(-1) as unknown[];
+      expect(call[7]).toBe("client1");
     });
 
     it("throws ForbiddenException if a different user tries to cancel", async () => {

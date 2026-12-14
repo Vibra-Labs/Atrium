@@ -150,6 +150,14 @@ describe("CommentsService", () => {
         expect(result).toMatchObject({ content: "Great progress!" });
       });
 
+      it("tells notifications which comment it is and what it was posted on", async () => {
+        const notifyComment = mockNotifications.notifyComment as unknown as ReturnType<typeof mock>;
+        notifyComment.mockClear();
+        await service.create("update", UPDATE_ID, "Great progress!", ORG, USER, "owner");
+        const call = notifyComment.mock.calls[0] as unknown[];
+        expect(call[6]).toEqual({ commentId: COMMENT_ID, targetId: UPDATE_ID });
+      });
+
       it("creates a comment linked to a task when target type is 'task'", async () => {
         mockPrisma.task.findFirst.mockReturnValue(
           Promise.resolve({ projectId: PROJECT_ID }),

@@ -33,8 +33,14 @@ That's all you need. Everything below is optional.
 
 | Variable | Default | Description |
 |---|---|---|
-| `RESEND_API_KEY` | -- | Resend API key for transactional email |
+| `RESEND_API_KEY` | -- | Resend API key for transactional email. When set, emails that sign someone in or change their credentials always go through it (see below) |
 | `EMAIL_FROM` | `noreply@atrium.local` | Sender address for outbound email |
+| `SMTP_ALLOW_PRIVATE_HOSTS` | `false` | Set to `true` to let workspaces on a hosted install (`BILLING_ENABLED=true`) point their SMTP settings at a private, loopback or link-local host. Self-hosted installs always may (see below) |
+
+Each workspace can also set its own Resend key or SMTP server under Settings → General. Two rules apply to those settings:
+
+- **Which emails use them.** Sign-in links, email confirmation and password resets (self-service or issued by an admin) carry a token that lets the reader into the account, and a workspace admin could point their SMTP settings at a server they read. So these go through `RESEND_API_KEY` whenever it is set. Without it, on a self-hosted install (`BILLING_ENABLED` not `true`) they go through the operator's workspace's own settings: the instance's first workspace (the earliest created), however many other workspaces exist, so workspaces created by later signups never change this. If that workspace has no email settings of its own, or the install is hosted (`BILLING_ENABLED=true`), the email is not sent. With no such channel, "Email me a sign-in link" and one-click invites are unavailable, and nobody is asked to confirm their address before joining a workspace or adding a passkey, authenticator app or API key, since no confirmation email could arrive. **Hosted installs must set `RESEND_API_KEY`.** The links in these emails always open on `WEB_URL`, never a workspace's custom domain. Invitations, notifications, invoices and other email keep using the workspace's settings.
+- **Where SMTP may point.** On a hosted install (`BILLING_ENABLED=true`) the host must resolve to a public address, checked on save and on every connection, unless `SMTP_ALLOW_PRIVATE_HOSTS=true`. Self-hosted installs may use a local relay.
 
 **Other**
 
@@ -42,6 +48,9 @@ That's all you need. Everything below is optional.
 |---|---|---|
 | `MCP_OAUTH_ENABLED` | `true` | Allow MCP clients to connect by signing in (OAuth). Requires a public HTTPS URL. API keys work regardless |
 | `BILLING_ENABLED` | -- | Set to `true` to enable billing/plan gates, the Pro trial, trial emails and in-app plan offers (hosted only). Leave unset on self-hosted installs |
+| `REDDIT_ADS_ACCOUNT_ID` | -- | Reddit Ads account id (`a2_...`). With `REDDIT_CONVERSIONS_TOKEN`, reports signups from Reddit to Reddit's Conversions API (hosted only). See [telemetry.md](telemetry.md) |
+| `REDDIT_CONVERSIONS_TOKEN` | -- | Reddit Conversions API access token |
+| `REDDIT_CONVERSIONS_TEST_MODE` | `false` | Set to `true` to send Reddit conversions as test events |
 | `LOG_LEVEL` | `info` | Pino log level |
 
 > **Upgrading from v1.3 or earlier?** `BETTER_AUTH_URL` has been renamed to `API_URL`. The old name still works as a fallback but will be removed in a future release.

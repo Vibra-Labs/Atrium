@@ -158,3 +158,29 @@ aggregate counts only:
 These answer "do invited clients use their portals" without answering "what did
 this particular client do". If you fork Atrium and add user identification, say
 so in your own privacy policy.
+
+---
+
+# Signup Attribution
+
+When someone signs up from a link that carries campaign parameters, the web
+app sends them with the signup and the API stores them on the new workspace
+(`Organization.signupAttribution`). Only these keys are kept: `utm_source`,
+`utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `ref`, `src`,
+`campaign` and `rdt_cid`. The `signup_started` and `signup_completed` analytics
+events also carry a `source` and the `ref` of the button that was clicked.
+Google Tag Manager still receives only `plan`.
+
+This runs on every install, but it only records something when the signup URL
+carries those parameters, which normally only links from the Atrium marketing
+site do.
+
+## Reddit Ads conversions (hosted)
+
+If `REDDIT_ADS_ACCOUNT_ID` and `REDDIT_CONVERSIONS_TOKEN` are set, a signup
+that followed a Reddit ad click (it carries Reddit's `rdt_cid` click id) is
+reported to Reddit's Conversions API as a `SignUp`. Only the click id, a
+SHA-256 hash of the lowercased email, and the browser's user agent are sent.
+Organic Reddit traffic and signups from any other source are never sent, and the demo instance sends
+nothing. Unset, nothing is sent; self-hosted installs never set it.
+

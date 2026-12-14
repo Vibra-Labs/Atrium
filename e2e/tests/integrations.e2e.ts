@@ -9,7 +9,14 @@ const API = "http://localhost:3001/api";
 interface Captured {
   headers: IncomingHttpHeaders;
   body: string;
-  json: { event: string; project: { id: string } | null; title: string; detail: string | null };
+  json: {
+    event: string;
+    project: { id: string } | null;
+    actor: { id: string | null; name: string; role: string | null } | null;
+    title: string;
+    detail: string | null;
+    data: Record<string, unknown>;
+  };
 }
 
 /** A local receiver standing in for Zapier/n8n. Records every POST it gets. */
@@ -196,5 +203,81 @@ test.describe("Integrations", () => {
     expect(capture.received.find((c) => c.json.detail === title)!.json.project?.id).toBe(projectId);
 
     await request.delete(`${API}/integrations/${destination.id}`, { headers });
+  });
+
+  test("payloads name who acted, their role, and the record ids an integration needs", async ({ request }) => {
+    test.setTimeout(60_000);
+    const features: PlanFeatureMap = await getPlanFeatures(request);
+    test.skip(!features.integrations, "Integrations need a paid plan on this workspace");
+    const headers: Record<string, string> = { "x-csrf-token": getCsrfToken() };
+    const projectId: string = await getOrCreateProject(request, "E2E Integrations");
+    const session: { user: { id: string } } = await (await request.get(`${API}/auth/get-session`)).json();
+    const me: string = session.user.id;
+
+    const created: APIResponse = await request.post(`${API}/integrations`, {
+      data: {
+        type: "webhook",
+        name: `E2E actors ${Date.now()}`,
+        url: capture.url,
+        events: ["project.update_posted", "comment.created", "task.created", "task.status_changed", "task.assigned"],
+      },
+      headers,
+    });
+    expect(created.status()).toBe(201);
+    const destination: { id: string } = await created.json();
+
+    const find = (event: string, match: (c: Captured) => boolean) =>
+      capture.received.find((c) => c.json.event === event && match(c));
+    const waitFor = async (event: string, match: (c: Captured) => boolean): Promise<Captured> => {
+      await expect.poll(() => find(event, match), { timeout: 15_000 }).toBeDefined();
+      return find(event, match)!;
+    };
+    const owner = { id: me, role: "owner" };
+
+    try {
+      const content: string = `Actor e2e update ${Date.now()}`;
+      const posted: APIResponse = await request.post(`${API}/updates?projectId=${projectId}`, {
+        multipart: { content },
+        headers,
+      });
+      expect(posted.ok()).toBe(true);
+      const update: { id: string } = await posted.json();
+      const updateEvent: Captured = await waitFor("project.update_posted", (c) => c.json.detail === content);
+      expect(updateEvent.json.actor).toMatchObject(owner);
+      expect(updateEvent.json.data).toMatchObject({ updateId: update.id });
+
+      const commentText: string = `Actor e2e comment ${Date.now()}`;
+      const commented: APIResponse = await request.post(`${API}/comments/update/${update.id}`, {
+        data: { content: commentText },
+        headers,
+      });
+      expect(commented.ok()).toBe(true);
+      const comment: { id: string } = await commented.json();
+      const commentEvent: Captured = await waitFor("comment.created", (c) => c.json.detail === commentText);
+      expect(commentEvent.json.actor).toMatchObject(owner);
+      expect(commentEvent.json.data).toMatchObject({ commentId: comment.id, targetId: update.id, targetType: "update" });
+
+      const taskTitle: string = `Actor e2e task ${Date.now()}`;
+      const taskRes: APIResponse = await request.post(`${API}/tasks?projectId=${projectId}`, {
+        data: { title: taskTitle },
+        headers,
+      });
+      expect(taskRes.ok()).toBe(true);
+      const task: { id: string } = await taskRes.json();
+      const createdEvent: Captured = await waitFor("task.created", (c) => c.json.data.taskId === task.id);
+      expect(createdEvent.json.actor).toMatchObject(owner);
+
+      const changed: APIResponse = await request.put(`${API}/tasks/${task.id}`, {
+        data: { status: "done", assigneeId: me },
+        headers,
+      });
+      expect(changed.ok()).toBe(true);
+      const statusEvent: Captured = await waitFor("task.status_changed", (c) => c.json.data.taskId === task.id);
+      expect(statusEvent.json.actor).toMatchObject(owner);
+      const assignedEvent: Captured = await waitFor("task.assigned", (c) => c.json.data.taskId === task.id);
+      expect(assignedEvent.json.actor).toMatchObject(owner);
+    } finally {
+      await request.delete(`${API}/integrations/${destination.id}`, { headers });
+    }
   });
 });

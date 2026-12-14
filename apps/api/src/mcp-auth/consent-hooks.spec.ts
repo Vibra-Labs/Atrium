@@ -118,6 +118,16 @@ describe("promoteGrantOnConsent", () => {
     expect(prisma.oauthRefreshToken.deleteMany).toHaveBeenCalledWith(scope);
   });
 
+  it("clears the user's cached sessions when the workspace moves, so old tokens stop resolving", async () => {
+    const forgetUser = mock((_userId: string): void => undefined);
+    await promoteGrantOnConsent(grantPrisma({ pending, grant: { organizationId: "org-old" } }) as never, request, "u1", forgetUser);
+    expect(forgetUser).toHaveBeenCalledWith("u1");
+
+    const unchanged = mock((_userId: string): void => undefined);
+    await promoteGrantOnConsent(grantPrisma({ pending, grant: { organizationId: "org1" } }) as never, request, "u1", unchanged);
+    expect(unchanged).not.toHaveBeenCalled();
+  });
+
   it("leaves tokens alone when the workspace is unchanged", async () => {
     const prisma = grantPrisma({ pending, grant: { organizationId: "org1" } });
     await promoteGrantOnConsent(prisma as never, request, "u1");

@@ -1,6 +1,6 @@
 /**
- * Removes the OAuth tables of Better Auth's old `mcp` plugin. Run this BEFORE
- * `prisma db push`.
+ * Removes the OAuth tables of Better Auth's old `mcp` plugin. Part of the
+ * one-time upgrade of a pre-migrations install; run it BEFORE `prisma db push`.
  *
  * Better Auth 1.7 replaced that plugin with `@better-auth/mcp`, whose tables
  * have a different shape under some of the same names, so `db push` cannot

@@ -25,7 +25,10 @@ bun run test            # Unit tests (Bun test runner)
 bun run test:e2e        # Playwright e2e tests
 bun run test:all        # Unit + e2e
 bun run db:generate     # Regenerate Prisma client
-bun run db:push         # Push schema to database
+bun run db:migrate:new x      # Write a migration from schema.prisma edits (uses a scratch shadow DB, never your dev DB)
+bun run db:migrate:deploy    # Apply pending migrations
+bun run db:migrate:check     # Fail if schema.prisma and migrations differ (needs SHADOW_DATABASE_URL)
+bun run db:push         # Push schema without a migration (prototyping only)
 bun run db:seed         # Seed demo data
 ```
 
@@ -33,7 +36,7 @@ bun run db:seed         # Seed demo data
 
 `bun run dev` runs `scripts/dev.ts` which:
 1. Starts Postgres via `docker-compose.dev.yml`
-2. Generates Prisma client + pushes schema
+2. Generates Prisma client + `prisma migrate deploy` (a dev DB from before migrations falls back to `db push` without data loss; it never resets)
 3. Runs `turbo dev` (builds workspace deps first via `^build`, then starts API + Web)
 
 The API uses `nest start --watch` for hot reload. The web app uses Next.js dev server.
@@ -81,6 +84,17 @@ PostgreSQL 16 via Prisma. Key models:
 
 Schema: `packages/database/prisma/schema.prisma`
 
+Migrations: `packages/database/prisma/migrations/` (Prisma Migrate; `0_init` is the baseline and also
+creates `pg_trgm` and the partial unique index `time_entry_one_running_per_user`).
+**Every schema change needs a migration**: edit schema.prisma, run `bun run db:migrate:new x`,
+review the SQL, commit the folder. CI runs `db:migrate:check` and fails a PR whose schema and
+migrations differ. Never hand-edit an applied migration.
+
+`packages/database/scripts/migrate-on-start.sh` is what the Docker images run on start: `migrate deploy`,
+plus a one-time upgrade for installs from before migrations (no `_prisma_migrations`): legacy columns'
+data moved via `stash-legacy-columns.ts` and the `migrate-*` scripts, `db push` without
+`--accept-data-loss` (FATAL unless `ATRIUM_ACCEPT_DATA_LOSS=true`), then `migrate resolve --applied 0_init`.
+
 ## Email Package (packages/email)
 
 React Email templates compiled to CommonJS (`module: "commonjs"` in tsconfig). The `main` field points to `dist/index.js` -- the package must be built before the API can start. Turbo handles this via `"dev": { "dependsOn": ["^build"] }`.
@@ -116,7 +130,7 @@ See `.env.example` for all variables.
 - `docker-compose.dev.yml` -- Postgres only (for local dev)
 - `docker-compose.yml` -- Full production stack (Postgres + API + Web)
 - Both Dockerfiles use `oven/bun:1`, multi-stage builds, non-root `bun` user, `NODE_ENV=production`
-- API entrypoint runs `prisma db push` before starting
+- Entrypoints run `packages/database/scripts/migrate-on-start.sh` (`prisma migrate deploy`) before starting; `SKIP_DB_MIGRATE=true` skips it
 - DB credentials and URLs are parameterized with defaults
 
 ## Feature Development Rules

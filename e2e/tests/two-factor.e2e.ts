@@ -6,6 +6,7 @@ import {
   inviteAndAcceptClient,
   latestMagicLinkToken,
   openClientContact,
+  markEmailVerified,
   signIn,
 } from "./helpers";
 
@@ -29,17 +30,6 @@ async function csrf(context: BrowserContext): Promise<string> {
   if (existing) return existing;
   await context.request.get(`${API}/api/two-factor/status`);
   return (await find()) ?? "";
-}
-
-/** Gives the page's workspace an email provider (nothing listens), so the login page offers sign-in links. */
-async function setWorkspaceEmail(page: Page, on: boolean): Promise<void> {
-  const res = await page.request.patch(`${API}/api/settings`, {
-    data: on
-      ? { emailProvider: "smtp", smtpHost: "127.0.0.1", smtpPort: 1, emailFrom: "e2e@test.local" }
-      : { emailProvider: null, smtpHost: null, smtpPort: null, emailFrom: null },
-    headers: { "x-csrf-token": await csrf(page.context()) },
-  });
-  expect(res.ok(), await res.text()).toBe(true);
 }
 
 /** A Better Auth call from the browser's cookies, with the Origin its CSRF check wants. */
@@ -100,6 +90,8 @@ async function addAdmin(browser: Browser, ownerPage: Page): Promise<{ page: Page
   const page: Page = await context.newPage();
   const signUp = await authPost(page, "/sign-up/email", { name: "TF Admin", email, password });
   expect(signUp.ok(), await signUp.text()).toBe(true);
+  // Joining needs a confirmed email while the install can send one (see playwright.config.ts).
+  await markEmailVerified(email);
   const accept = await authPost(page, "/organization/accept-invitation", { invitationId });
   expect(accept.ok(), await accept.text()).toBe(true);
   return { page, email, password };
@@ -187,39 +179,36 @@ test.describe("Two-factor authentication", () => {
   test("an email link with 2FA lands on the code screen and the API refuses until step-up", async ({ browser }) => {
     const { page, email, password } = await createOwner(browser, "tf-link");
     const { secret } = await enableTotp(page, password);
-    await setWorkspaceEmail(page, true);
-    try {
-      const context: BrowserContext = await browser.newContext({ storageState: undefined });
-      const visitor: Page = await context.newPage();
-      await visitor.goto(`${WEB}/login`);
-      await visitor.getByLabel(/email/i).fill(email);
-      const [request] = await Promise.all([
-        visitor.waitForRequest((r) => r.url().endsWith("/api/auth/sign-in/magic-link")),
-        visitor.getByRole("button", { name: /email me a sign-in link/i }).click(),
-      ]);
-      const link = request.postDataJSON() as { callbackURL: string; errorCallbackURL: string };
-      const token: string = await latestMagicLinkToken(email);
-      await visitor.goto(`${WEB}/magic-link?${new URLSearchParams({ token, ...link }).toString()}`);
-      await visitor.getByRole("button", { name: /continue/i }).click();
-      await visitor.waitForURL(/\/login\/2fa/, { timeout: 20000 });
+    // createOwner confirms the address: the first email link into an unconfirmed
+    // account signs out every other session, which would end `page`'s too.
+    const context: BrowserContext = await browser.newContext({ storageState: undefined });
+    const visitor: Page = await context.newPage();
+    await visitor.goto(`${WEB}/login`);
+    await visitor.getByLabel(/email/i).fill(email);
+    const [request] = await Promise.all([
+      visitor.waitForRequest((r) => r.url().endsWith("/api/auth/sign-in/magic-link")),
+      visitor.getByRole("button", { name: /email me a sign-in link/i }).click(),
+    ]);
+    const link = request.postDataJSON() as { callbackURL: string; errorCallbackURL: string };
+    const token: string = await latestMagicLinkToken(email);
+    await visitor.goto(`${WEB}/magic-link?${new URLSearchParams({ token, ...link }).toString()}`);
+    await visitor.getByRole("button", { name: /continue/i }).click();
+    await visitor.waitForURL(/\/login\/2fa/, { timeout: 20000 });
 
-      const refused = await visitor.request.get(`${API}/api/projects`);
-      expect(refused.status()).toBe(403);
-      expect(((await refused.json()) as { code: string }).code).toBe("SECOND_FACTOR_REQUIRED");
-      const invite = await authPost(visitor, "/organization/invite-member", { email: "x@test.local", role: "member" });
-      expect(invite.status()).toBe(403);
-      await visitor.goto(`${WEB}/dashboard`);
-      await expect(visitor).toHaveURL(/\/login\/2fa/);
-      // A step-up has no "trust this device".
-      await expect(visitor.getByLabel(/trust this device/i)).toHaveCount(0);
+    const refused = await visitor.request.get(`${API}/api/projects`);
+    expect(refused.status()).toBe(403);
+    expect(((await refused.json()) as { code: string }).code).toBe("SECOND_FACTOR_REQUIRED");
+    const invite = await authPost(visitor, "/organization/invite-member", { email: "x@test.local", role: "member" });
+    expect(invite.status()).toBe(403);
+    await visitor.goto(`${WEB}/dashboard`);
+    await expect(visitor).toHaveURL(/\/login\/2fa/);
+    // A step-up has no "trust this device".
+    await expect(visitor.getByLabel(/trust this device/i)).toHaveCount(0);
 
-      await enterCode(visitor, await totp(secret));
-      await visitor.waitForURL(/\/dashboard/, { timeout: 20000 });
-      expect((await visitor.request.get(`${API}/api/projects`)).status()).toBe(200);
-      await context.close();
-    } finally {
-      await setWorkspaceEmail(page, false);
-    }
+    await enterCode(visitor, await totp(secret));
+    await visitor.waitForURL(/\/dashboard/, { timeout: 20000 });
+    expect((await visitor.request.get(`${API}/api/projects`)).status()).toBe(200);
+    await context.close();
   });
 
   test("turning 2FA on makes another signed-in browser pending at once", async ({ browser }) => {

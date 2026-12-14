@@ -6,7 +6,7 @@ import { InvitationsController } from "./invitations.controller";
 import { SignInOptionsController } from "./sign-in-options.controller";
 import { AuthService } from "./auth.service";
 import { SessionMiddleware } from "./session.middleware";
-import { SessionCache } from "./session-cache";
+import { SessionCacheModule } from "./session-cache.module";
 import { PreviewModeMiddleware } from "./preview-mode.middleware";
 import { LastSeenTracker } from "./last-seen.tracker";
 import { ContactSyncModule } from "../contact-sync/contact-sync.module";
@@ -18,9 +18,9 @@ import { McpAuthModule } from "../mcp-auth/mcp-auth.module";
 import { ProjectsModule } from "../projects/projects.module";
 
 @Module({
-  imports: [ContactSyncModule, MailModule, BillingModule, ApiKeysModule, McpAuthModule, ProjectsModule, PlanOffersModule],
+  imports: [SessionCacheModule, ContactSyncModule, MailModule, BillingModule, ApiKeysModule, McpAuthModule, ProjectsModule, PlanOffersModule],
   controllers: [AuthController, WellKnownController, InvitationsController, SignInOptionsController],
-  providers: [AuthService, SessionCache, SessionMiddleware, PreviewModeMiddleware, LastSeenTracker, AuthCleanupTask],
-  exports: [AuthService, SessionCache, SessionMiddleware, PreviewModeMiddleware, LastSeenTracker],
+  providers: [AuthService, SessionMiddleware, PreviewModeMiddleware, LastSeenTracker, AuthCleanupTask],
+  exports: [AuthService, SessionCacheModule, SessionMiddleware, PreviewModeMiddleware, LastSeenTracker],
 })
 export class AuthModule {}

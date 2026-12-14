@@ -83,7 +83,8 @@ describe("BrandingService", () => {
 
       const result = await service.findBySlug("acme");
       expect(result.orgName).toBe("Acme Corp");
-      expect(result.logoSrc).toContain("/api/branding/logo/org-1");
+      // The key versions the URL, so a replaced logo is a new URL everywhere it's used.
+      expect(result.logoSrc).toEndWith("/api/branding/logo/org-1?k=branding%2Forg-1%2Flogo.png");
       expect(result.primaryColor).toBe("#ff0000");
     });
 
@@ -183,16 +184,13 @@ describe("BrandingService", () => {
       expect(result!.logoSrc).toBeNull();
     });
 
-    it("returns the name with no color for the installed app when single org never set branding", async () => {
+    it("returns nothing for the installed app when single org never set branding, so its name stays private", async () => {
       mockPrisma.organization.findMany.mockReturnValue(
         Promise.resolve([{ id: "org-1", name: "Solo Corp" }]),
       );
       mockPrisma.branding.findUnique.mockReturnValue(Promise.resolve(null));
 
-      const result = await service.findInstanceBranding({ requireLogo: false });
-      expect(result!.orgName).toBe("Solo Corp");
-      expect(result!.primaryColor).toBeNull();
-      expect(result!.logoSrc).toBeNull();
+      expect(await service.findInstanceBranding({ requireLogo: false })).toBeNull();
     });
 
     it("returns branding when single org has a logo", async () => {

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   appleIcon,
   buildManifest,
+  iconInitial,
   iconVersion,
   buildThemeColor,
   isIos,
@@ -101,9 +102,23 @@ describe("iconVersion", () => {
   });
 });
 
+describe("iconInitial", () => {
+  test("is the first letter, capitalised", () => {
+    expect(iconInitial("acme studio")).toBe("A");
+    expect(iconInitial("  Élan")).toBe("É");
+  });
+
+  test("skips characters the icon font can't draw", () => {
+    expect(iconInitial("🚀 Rocket Co")).toBe("R");
+    expect(iconInitial("東京 Design")).toBe("D");
+    expect(iconInitial("東京")).toBe("A");
+    expect(iconInitial("")).toBe("A");
+  });
+});
+
 describe("uploadedLogoPath", () => {
-  test("is the API path of a logo uploaded to this workspace", () => {
-    expect(uploadedLogoPath({ ...BRAND, orgId: "org1" })).toBe("/api/branding/logo/org1");
+  test("is the API path of a logo uploaded to this workspace, with its version", () => {
+    expect(uploadedLogoPath({ ...BRAND, orgId: "org1" })).toBe("/api/branding/logo/org1?k=abc");
     expect(uploadedLogoPath({ ...BRAND, orgId: "org1", logoSrc: "https://api.example.com/api/branding/logo/org1" })).toBe(
       "/api/branding/logo/org1",
     );

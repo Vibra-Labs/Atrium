@@ -282,6 +282,7 @@ export function LoginForm({ orgName, logoSrc, hideLogo, onCustomDomain }: LoginF
                   {linksAvailable ? (
                     <button
                       type="button"
+                      data-testid="send-link-hint"
                       onClick={handleSendLink}
                       disabled={sendingLink}
                       className="font-medium underline disabled:opacity-50"

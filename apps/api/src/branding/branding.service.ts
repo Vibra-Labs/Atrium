@@ -35,8 +35,9 @@ export class BrandingService {
 
   private async buildBrandingShape(org: { id: string; name: string }, branding: Awaited<ReturnType<typeof this.findByOrg>>) {
     const apiUrl: string = publicApiUrl(this.config);
-    const logoSrc = branding.logoKey
-      ? `${apiUrl}/api/branding/logo/${org.id}`
+    // The key versions the URL: a replaced logo gets a new one (and long caching).
+    const logoSrc: string | null = branding.logoKey
+      ? `${apiUrl}/api/branding/logo/${org.id}?k=${encodeURIComponent(branding.logoKey)}`
       : branding.logoUrl ?? null;
     return { orgName: org.name, orgId: org.id, primaryColor: branding.primaryColor, logoSrc, hideLogo: branding.hideLogo };
   }
@@ -49,9 +50,10 @@ export class BrandingService {
   }
 
   /**
-   * The single workspace's branding for the whole instance. The login page only gets it
-   * once a logo is uploaded (branding is opt-in there); the installed app (manifest, icon,
-   * page title) passes requireLogo: false to use the name and color regardless.
+   * The single workspace's branding for the whole instance. Branding is opt-in: nothing,
+   * not even the name, is shown to signed-out visitors until the workspace sets some.
+   * The login page needs a logo; the installed app (manifest, icon, page title) passes
+   * requireLogo: false and also takes a brand color alone.
    */
   async findInstanceBranding(options: { requireLogo: boolean } = { requireLogo: true }) {
     // Take 2 so we can determine "exactly one org" in a single query
@@ -60,7 +62,8 @@ export class BrandingService {
 
     const org = orgs[0];
     const branding = await this.findByOrg(org.id);
-    if (options.requireLogo && !branding.logoKey && !branding.logoUrl) return null;
+    const hasLogo: boolean = Boolean(branding.logoKey || branding.logoUrl);
+    if (!hasLogo && (options.requireLogo || !branding.primaryColor)) return null;
     return this.buildBrandingShape(org, branding);
   }
 

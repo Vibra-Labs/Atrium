@@ -606,6 +606,10 @@ export class ProjectsService implements OnApplicationBootstrap {
   }
 
   async remove(id: string, organizationId: string) {
+    // A real project's invoices outlive it; the sample's draft invoice goes with it.
+    await this.prisma.invoice.deleteMany({
+      where: { organizationId, projectId: id, project: { isSample: true } },
+    });
     const result = await this.prisma.project.deleteMany({
       where: { id, organizationId },
     });

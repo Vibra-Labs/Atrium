@@ -191,6 +191,12 @@ describe("BillingService", () => {
     ]);
   });
 
+  it("getUsage does not count the sample project against the plan", async () => {
+    await service.getUsage("org-1");
+    const where = (mockPrisma.project.count.mock.calls.at(-1) as unknown as [{ where: Record<string, unknown> }])[0].where;
+    expect(where).toEqual({ organizationId: "org-1", archivedAt: null, isSample: false });
+  });
+
   it("getUsage does not charge a seat for the workspace creator", async () => {
     // Only the owner who created the workspace: no team members used.
     mockPrisma.member.count.mockImplementation((args: unknown) =>

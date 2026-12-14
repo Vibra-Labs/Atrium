@@ -9,7 +9,7 @@ import { useConfirm } from "@/components/confirm-modal";
 import { useToast } from "@/components/toast";
 import { ProjectDetailSkeleton } from "@/components/skeletons";
 import { useRouter } from "next/navigation";
-import { Archive, ArchiveRestore, Trash2, ChevronDown, Tag, Copy, Eye, Lock, X } from "lucide-react";
+import { Archive, ArchiveRestore, Trash2, ChevronDown, Tag, Copy, Eye, Lock, X, Sparkles } from "lucide-react";
 import { track } from "@/lib/track";
 import { startPreview } from "@/lib/preview-mode";
 import { LabelBadge } from "@/components/label-badge";
@@ -66,6 +66,7 @@ interface Project {
   labels?: { label: LabelRecord }[];
   pursuit?: Pursuit | null;
   contacts?: ProjectContactRow[];
+  isSample?: boolean;
 }
 
 interface ClientMember {
@@ -446,6 +447,24 @@ export default function ProjectDetailPage() {
     }
   };
 
+  const handleDeleteSample = async () => {
+    const ok = await confirm({
+      title: "Delete sample project",
+      message: "Delete the sample project and its example tasks, update, file and invoice?",
+      confirmLabel: "Delete sample",
+      variant: "danger",
+    });
+    if (!ok) return;
+    try {
+      await apiFetch(`/projects/${id}`, { method: "DELETE" });
+      track("sample_project_deleted");
+      success("Sample project deleted");
+      router.push("/dashboard/projects");
+    } catch (err) {
+      showError(err instanceof Error ? err.message : "Failed to delete the sample project");
+    }
+  };
+
   if (!project) return <ProjectDetailSkeleton />;
 
   async function reopenPursuit(): Promise<void> {
@@ -581,6 +600,31 @@ export default function ProjectDetailPage() {
         <div className="p-3 text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg flex items-center gap-2">
           <Archive size={14} />
           Archived. Editing disabled.
+        </div>
+      )}
+
+      {project.isSample && (currentRole === "owner" || currentRole === "admin") && (
+        <div
+          data-testid="sample-banner"
+          className="p-3 text-sm bg-[var(--muted)] border border-[var(--border)] rounded-lg flex items-start sm:items-center justify-between gap-3 flex-wrap"
+        >
+          <p className="flex items-start sm:items-center gap-2 text-[var(--foreground)]">
+            <Sparkles size={14} className="text-[var(--primary)] shrink-0 mt-0.5 sm:mt-0" />
+            <span>
+              This is a sample project. Click <strong>View as client</strong> to see what your clients see. It
+              doesn&apos;t count toward your plan.
+            </span>
+          </p>
+          {isOwner && (
+            <button
+              type="button"
+              onClick={handleDeleteSample}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-rose-600 hover:text-rose-700 transition-colors"
+            >
+              <Trash2 size={13} />
+              Delete sample
+            </button>
+          )}
         </div>
       )}
 

@@ -1,0 +1,53 @@
+import { test, expect } from "@playwright/test";
+import { createOwner } from "./helpers";
+
+const API_URL = "http://localhost:3001";
+const WEB_URL = "http://localhost:3000";
+
+// Every new workspace starts with one example project, so an owner can see
+// what a client sees before setting anything up.
+
+test.describe("sample project", () => {
+  test("a new workspace has a labelled sample that is free and can be deleted", async ({ browser }) => {
+    const { context, page } = await createOwner(browser, "sample-owner");
+    const invoiceNumbers = async (): Promise<string[]> => {
+      const res = await page.request.get(`${API_URL}/api/invoices`);
+      expect(res.ok()).toBe(true);
+      const body = await res.json();
+      const list: { invoiceNumber: string }[] = Array.isArray(body) ? body : body.data;
+      return list.map((i) => i.invoiceNumber);
+    };
+
+    await page.goto(`${WEB_URL}/dashboard/projects`);
+    const row = page.getByRole("link", { name: /Website Redesign \(Sample\)/ });
+    await expect(row).toBeVisible({ timeout: 15000 });
+    await expect(row.getByTestId("sample-tag")).toBeVisible();
+
+    // The sample does not use one of the plan's project slots.
+    const sub = await page.request.get(`${API_URL}/api/billing/subscription`);
+    expect(sub.ok()).toBe(true);
+    expect((await sub.json()).usage.projects).toBe(0);
+
+    await row.click();
+    await expect(page.getByTestId("sample-banner")).toBeVisible();
+    await expect(page.getByRole("button", { name: "View as client" })).toBeVisible();
+
+    // Realistic content is there: tasks and a draft invoice.
+    const projectId: string = page.url().split("/").pop() ?? "";
+    const tasks = await page.request.get(`${API_URL}/api/tasks/project/${projectId}`);
+    expect(tasks.ok()).toBe(true);
+    const taskBody = await tasks.json();
+    expect((Array.isArray(taskBody) ? taskBody : taskBody.data).length).toBeGreaterThan(0);
+    expect(await invoiceNumbers()).toContain("INV-0000");
+
+    await page.getByRole("button", { name: "Delete sample" }).click();
+    await page.getByRole("button", { name: "Delete sample" }).last().click();
+    await expect(page).toHaveURL(/\/dashboard\/projects$/, { timeout: 15000 });
+    await expect(page.getByRole("link", { name: /Website Redesign \(Sample\)/ })).toHaveCount(0);
+
+    // Its draft invoice went with it.
+    expect(await invoiceNumbers()).not.toContain("INV-0000");
+
+    await context.close();
+  });
+});

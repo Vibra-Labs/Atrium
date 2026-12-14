@@ -23,6 +23,9 @@ const mockPrisma = {
     delete: mock((args: PrismaArgs): Promise<unknown> => Promise.resolve({ id: args.where?.id })),
     deleteMany: mock((): Promise<unknown> => Promise.resolve({ count: 1 })),
   },
+  invoice: {
+    deleteMany: mock((): Promise<unknown> => Promise.resolve({ count: 0 })),
+  },
   projectClient: {
     findMany: mock((_args: unknown): Promise<unknown> => Promise.resolve([] as { userId: string }[])),
     deleteMany: mock((): Promise<unknown> => Promise.resolve({ count: 0 })),
@@ -400,6 +403,13 @@ describe("ProjectsService", () => {
     await service.remove("1", "org-1");
     expect(mockPrisma.project.deleteMany).toHaveBeenCalledWith({
       where: { id: "1", organizationId: "org-1" },
+    });
+  });
+
+  it("remove also deletes a sample project's draft invoice, and only a sample's", async () => {
+    await service.remove("1", "org-1");
+    expect(mockPrisma.invoice.deleteMany).toHaveBeenCalledWith({
+      where: { organizationId: "org-1", projectId: "1", project: { isSample: true } },
     });
   });
 

@@ -77,7 +77,8 @@ export class BillingService {
     const [projectCount, storageBytes, memberCount, clientCount, pendingTeam, pendingClients] =
       await Promise.all([
         this.prisma.project.count({
-          where: { organizationId: orgId, archivedAt: null },
+          // The sample project every new workspace starts with is free.
+          where: { organizationId: orgId, archivedAt: null, isSample: false },
         }),
         this.prisma.file
           .aggregate({

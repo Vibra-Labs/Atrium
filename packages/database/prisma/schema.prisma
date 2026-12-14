@@ -490,6 +490,8 @@ model Project {
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
   archivedAt     DateTime?
+  // The example project every new workspace starts with. Not counted against the plan.
+  isSample       Boolean   @default(false)
 
   hourlyRateCents Int?
 

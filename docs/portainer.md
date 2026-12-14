@@ -54,7 +54,7 @@ Add these under **Advanced container settings → Env** at deploy time, or via *
 | `RESEND_API_KEY` | Enables invitation and password-reset emails ([Resend](https://resend.com)) |
 | `EMAIL_FROM` | From address for outgoing email |
 | `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` | S3-compatible storage credentials |
-| `SKIP_DB_PUSH` | Set to `true` to skip automatic schema sync (pooled connections) |
+| `SKIP_DB_MIGRATE` | Set to `true` to skip the database migrations applied on startup and run them yourself (`SKIP_DB_PUSH` still works) |
 
 See [Configuration](configuration.md) for the full list.
 

@@ -199,7 +199,8 @@ export class TwoFactorService {
 
   private async countCodes(userId: string): Promise<number | null> {
     try {
-      return await countRecoveryCodes(this.prisma, this.config.getOrThrow("BETTER_AUTH_SECRET"), userId);
+      const { secretConfig } = await this.authService.auth.$context;
+      return await countRecoveryCodes(this.prisma, secretConfig, userId);
     } catch (err) {
       this.logger.error(`Could not read recovery codes: ${err instanceof Error ? err.message : String(err)}`);
       return null;

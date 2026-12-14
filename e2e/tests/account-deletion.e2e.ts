@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { markEmailVerified } from "./helpers";
 
 const API_URL = "http://localhost:3001";
 
@@ -168,6 +169,8 @@ test.describe("Account Deletion", () => {
       },
       headers: { Origin: "http://localhost:3000" },
     });
+    // Joining needs a confirmed email while the install can send one (see playwright.config.ts).
+    await markEmailVerified(inviteeEmail);
 
     await pageB.request.post(
       `${API_URL}/api/auth/organization/accept-invitation`,

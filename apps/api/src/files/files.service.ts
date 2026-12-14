@@ -211,7 +211,9 @@ export class FilesService {
     await assertProjectAccess(this.prisma, file.projectId, userId, role);
 
     const { body, contentType } = await this.storage.download(file.storageKey);
-    return { body, contentType, filename: file.filename };
+    // The stored row's type wins over the backend's (local storage has none); both are
+    // uploader-claimed, so the controller still filters them through the allow-list.
+    return { body, contentType: file.mimeType ?? contentType, filename: file.filename };
   }
 
   async getDownloadUrl(id: string, organizationId: string, userId: string, role: string) {

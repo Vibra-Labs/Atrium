@@ -20,7 +20,30 @@ type PageState =
   | { kind: "loading" }
   | { kind: "invalid" }
   | { kind: "wrong-account"; invitation: InvitationSummary; signedInAs: string }
+  | { kind: "confirm-email"; invitation: InvitationSummary }
   | { kind: "ready"; invitation: InvitationSummary };
+
+/** Better Auth's code for accepting before the email address is confirmed (set by the API). */
+const EMAIL_NOT_VERIFIED = "EMAIL_NOT_VERIFIED";
+
+/** A refused accept, keeping Better Auth's error code so the page can react to it. */
+class AcceptInviteError extends Error {
+  constructor(
+    message: string,
+    public readonly code: string | undefined,
+  ) {
+    super(message);
+  }
+}
+
+function needsEmailConfirmation(err: unknown): boolean {
+  return err instanceof AcceptInviteError && err.code === EMAIL_NOT_VERIFIED;
+}
+
+/** Where the confirmation email's link returns: this page, which then joins the workspace. */
+function confirmCallbackUrl(invitationId: string): string {
+  return `${window.location.origin}/accept-invite?id=${encodeURIComponent(invitationId)}`;
+}
 
 /** Joins the invited workspace and returns where to send the browser next. */
 async function acceptAndRedirect(invitationId: string): Promise<string> {
@@ -31,8 +54,11 @@ async function acceptAndRedirect(invitationId: string): Promise<string> {
     credentials: "include",
   });
   if (!acceptRes.ok) {
-    const data = await acceptRes.json().catch(() => ({}));
-    throw new Error(data.message || "Failed to accept invitation");
+    const data: { message?: string; code?: string } = await acceptRes.json().catch((err: unknown) => {
+      console.error("Failed to read the accept response", err);
+      return {};
+    });
+    throw new AcceptInviteError(data.message || "Failed to accept invitation", data.code);
   }
 
   // Pin the active org to the one we just joined. Without this, users who
@@ -100,8 +126,14 @@ function AcceptInviteContent() {
         } else if (email.toLowerCase() !== invitation.email.toLowerCase()) {
           setState({ kind: "wrong-account", invitation, signedInAs: email });
         } else {
-          // Signed in as the invitee — including straight back from the sign-in link.
-          window.location.href = await acceptAndRedirect(invitationId);
+          // Signed in as the invitee — including straight back from the sign-in
+          // link or the email confirmation link.
+          try {
+            window.location.href = await acceptAndRedirect(invitationId);
+          } catch (err) {
+            if (!needsEmailConfirmation(err)) throw err;
+            if (!cancelled) setState({ kind: "confirm-email", invitation });
+          }
         }
       } catch (err) {
         console.error("Failed to load invitation", err);
@@ -168,6 +200,10 @@ function AcceptInviteContent() {
     );
   }
 
+  if (state.kind === "confirm-email") {
+    return <CheckInbox invitationId={invitationId} email={state.invitation.email} />;
+  }
+
   if (!state.invitation.portal || usePassword) {
     return <PasswordInvite invitationId={invitationId} invitedEmail={state.invitation.email} />;
   }
@@ -182,7 +218,7 @@ function AcceptInviteContent() {
   );
 }
 
-// Client invites: one press and they're in. No name, no password.
+// Client invites: one press emails a sign-in link. No name, no password.
 function OneClickInvite({
   invitationId,
   invitation,
@@ -206,13 +242,9 @@ function OneClickInvite({
         method: "POST",
         credentials: "include",
       });
-      const data: { url?: string; emailed?: boolean; message?: string } = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.message || "Could not open your portal");
-      if (data.url) {
-        track("invite_one_click");
-        window.location.href = data.url;
-        return;
-      }
+      const data: { emailed?: boolean; message?: string } = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "Could not send your sign-in link");
+      track("invite_one_click");
       setEmailed(true);
       setLoading(false);
     } catch (err) {
@@ -227,8 +259,8 @@ function OneClickInvite({
       <Centered>
         <h1 className="text-2xl font-bold">Check your email</h1>
         <p className="text-[var(--muted-foreground)]">
-          <strong>{invitation.email}</strong> already has an account, so we&apos;ve emailed it a sign-in link.
-          Open it to join <strong>{invitation.organizationName}</strong>. It expires in an hour.
+          We&apos;ve emailed a sign-in link to <strong>{invitation.email}</strong>. Open it to join{" "}
+          <strong>{invitation.organizationName}</strong>. It expires in an hour.
         </p>
       </Centered>
     );
@@ -253,7 +285,7 @@ function OneClickInvite({
         disabled={loading}
         className="w-full py-2 bg-[var(--primary)] text-white rounded-lg font-medium hover:opacity-90 transition-opacity disabled:opacity-50"
       >
-        {loading ? "Opening..." : "Open my portal"}
+        {loading ? "Sending..." : "Email me a sign-in link"}
       </button>
       <p className="text-xs text-[var(--muted-foreground)]">
         No password needed.{" "}
@@ -261,6 +293,64 @@ function OneClickInvite({
           Use a password instead
         </button>
       </p>
+    </Centered>
+  );
+}
+
+// Shown when the workspace can send email but the account's address isn't confirmed yet.
+function CheckInbox({ invitationId, email }: { invitationId: string; email: string }) {
+  const [sending, setSending] = useState(false);
+  const [resent, setResent] = useState(false);
+  const [error, setError] = useState("");
+
+  const handleResend = async () => {
+    setSending(true);
+    setError("");
+    try {
+      const res: Response = await fetch(`${API_URL}/api/auth/send-verification-email`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, callbackURL: confirmCallbackUrl(invitationId) }),
+        credentials: "include",
+      });
+      if (!res.ok) {
+        const data: { message?: string } = await res.json().catch((err: unknown) => {
+          console.error("Failed to read the resend response", err);
+          return {};
+        });
+        throw new Error(data.message || "Could not resend the email");
+      }
+      setResent(true);
+    } catch (err) {
+      console.error("Failed to resend confirmation email", err);
+      setError(err instanceof Error ? err.message : "Something went wrong");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <Centered>
+      <div>
+        <h1 className="text-2xl font-bold mb-2">Check your inbox</h1>
+        <p className="text-[var(--muted-foreground)]">
+          Check your inbox to confirm <strong>{email}</strong>. The link in that email finishes joining.
+        </p>
+      </div>
+      {error && (
+        <div className="p-3 text-sm text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-950/50 rounded-lg">
+          {error}
+        </div>
+      )}
+      {resent && <p className="text-sm text-[var(--muted-foreground)]">Sent. It can take a minute to arrive.</p>}
+      <button
+        type="button"
+        onClick={handleResend}
+        disabled={sending}
+        className="w-full py-2 border border-[var(--border)] rounded-lg font-medium hover:bg-[var(--muted)] transition-colors disabled:opacity-50"
+      >
+        {sending ? "Sending..." : "Resend confirmation email"}
+      </button>
     </Centered>
   );
 }
@@ -273,6 +363,7 @@ function PasswordInvite({ invitationId, invitedEmail }: { invitationId: string; 
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [mode, setMode] = useState<"signup" | "login">("signup");
+  const [confirmEmail, setConfirmEmail] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -284,7 +375,13 @@ function PasswordInvite({ invitationId, invitedEmail }: { invitationId: string; 
       // follows the 302 Better Auth answers with while a signed
       // `oidc_login_prompt` cookie from an abandoned MCP connection is around.
       if (mode === "signup") {
-        const signUp = await postAuth("/sign-up/email", { name, email, password });
+        // The confirmation email's link comes back here to finish joining.
+        const signUp = await postAuth("/sign-up/email", {
+          name,
+          email,
+          password,
+          callbackURL: confirmCallbackUrl(invitationId),
+        });
         if (!signUp.ok) {
           // If user already exists, auto-switch to login and retry
           if (signUp.status === 422 || signUp.code === "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL") {
@@ -305,11 +402,18 @@ function PasswordInvite({ invitationId, invitedEmail }: { invitationId: string; 
       // Step 2: Accept the invitation, then go to the portal
       window.location.href = await acceptAndRedirect(invitationId);
     } catch (err) {
+      if (needsEmailConfirmation(err)) {
+        setConfirmEmail(true);
+        return;
+      }
+      console.error("Failed to join", err);
       setError(err instanceof Error ? err.message : "Something went wrong");
     } finally {
       setLoading(false);
     }
   };
+
+  if (confirmEmail) return <CheckInbox invitationId={invitationId} email={email} />;
 
   return (
     <div className="min-h-screen flex items-center justify-center p-4">

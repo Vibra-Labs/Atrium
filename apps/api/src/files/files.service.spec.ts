@@ -258,6 +258,15 @@ describe("FilesService", () => {
     expect(result.filename).toBe("doc.pdf");
   });
 
+  it("download prefers the stored row's type over the backend's, falling back when it is unset", async () => {
+    const file = { id: "file-1", filename: "a.png", storageKey: "k", projectId: "proj-1", organizationId: "org-1" };
+    mockPrisma.file.findFirst.mockReturnValue(Promise.resolve({ ...file, mimeType: "image/png" }));
+    expect((await service.download("file-1", "org-1", "user-1", "owner")).contentType).toBe("image/png");
+
+    mockPrisma.file.findFirst.mockReturnValue(Promise.resolve({ ...file, mimeType: null }));
+    expect((await service.download("file-1", "org-1", "user-1", "owner")).contentType).toBe("text/plain");
+  });
+
   it("download allows admin to access any file", async () => {
     const file = {
       id: "file-1",

@@ -2,6 +2,8 @@ import { describe, expect, it, mock } from "bun:test";
 import { ForbiddenException, NotFoundException } from "@nestjs/common";
 import { ApiKeysService, hashApiKey, API_KEY_PREFIX } from "./api-keys.service";
 import { ORG_MEMBER_FIELDS } from "../common";
+import { SessionCache } from "../auth/session-cache";
+import type { CachedSession } from "../auth/session-cache";
 
 const user = {
   id: "u1", name: "Ada", email: "ada@test.com", emailVerified: true,
@@ -21,8 +23,12 @@ function keyRow(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function buildPrisma(opts: { key?: unknown; member?: unknown } = {}) {
+type Channel = { organizationId?: string } | null;
+const mail = { authEmailChannel: mock((): Promise<Channel> => Promise.resolve({})) };
+
+function buildPrisma(opts: { key?: unknown; member?: unknown; emailVerified?: boolean } = {}) {
   return {
+    user: { findUnique: mock(() => Promise.resolve({ emailVerified: opts.emailVerified ?? true })) },
     apiKey: {
       create: mock((args: { data: Record<string, unknown> }) =>
         Promise.resolve({ id: "k1", createdAt: new Date(), ...args.data })),
@@ -38,7 +44,7 @@ function buildPrisma(opts: { key?: unknown; member?: unknown } = {}) {
 describe("ApiKeysService", () => {
   it("create returns a prefixed key once and stores only its hash", async () => {
     const prisma = buildPrisma({ member: { id: "m1", role: "admin" } });
-    const service = new ApiKeysService(prisma as never);
+    const service = new ApiKeysService(prisma as never, mail as never);
 
     const created = await service.create("Agent", "u1", "org1");
 
@@ -52,7 +58,7 @@ describe("ApiKeysService", () => {
 
   it("create pins the key to the creator's membership row", async () => {
     const prisma = buildPrisma({ member: { id: "m1", role: "owner" } });
-    await new ApiKeysService(prisma as never).create("Agent", "u1", "org1");
+    await new ApiKeysService(prisma as never, mail as never).create("Agent", "u1", "org1");
 
     expect(prisma.member.findFirst).toHaveBeenCalledWith({
       where: { userId: "u1", organizationId: "org1" },
@@ -62,18 +68,36 @@ describe("ApiKeysService", () => {
 
   it("create refuses a caller who is not an owner or admin of the workspace", async () => {
     const client = buildPrisma({ member: { id: "m1", role: "member" } });
-    await expect(new ApiKeysService(client as never).create("Agent", "u1", "org1"))
+    await expect(new ApiKeysService(client as never, mail as never).create("Agent", "u1", "org1"))
       .rejects.toBeInstanceOf(ForbiddenException);
 
     const stranger = buildPrisma();
-    await expect(new ApiKeysService(stranger as never).create("Agent", "u1", "org1"))
+    await expect(new ApiKeysService(stranger as never, mail as never).create("Agent", "u1", "org1"))
       .rejects.toBeInstanceOf(ForbiddenException);
     expect(stranger.apiKey.create).not.toHaveBeenCalled();
   });
 
+  it("create allows an unconfirmed account when the install has no trusted auth-email channel", async () => {
+    const prisma = buildPrisma({ member: { id: "m1", role: "owner", organizationId: "org1" }, emailVerified: false });
+    const noChannel = { authEmailChannel: mock((): Promise<Channel> => Promise.resolve(null)) };
+    await new ApiKeysService(prisma as never, noChannel as never).create("Agent", "u1", "org1");
+    expect(prisma.apiKey.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("create refuses an unconfirmed account while the install has a trusted auth-email channel", async () => {
+    const prisma = buildPrisma({ member: { id: "m1", role: "owner", organizationId: "org1" }, emailVerified: false });
+    const err: unknown = await new ApiKeysService(prisma as never, mail as never)
+      .create("Agent", "u1", "org1")
+      .catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(ForbiddenException);
+    expect((err as ForbiddenException).getResponse()).toMatchObject({ code: "EMAIL_NOT_VERIFIED" });
+    expect(prisma.apiKey.create).not.toHaveBeenCalled();
+  });
+
   it("resolve returns the actor for an owner", async () => {
     const member = { id: "m1", userId: "u1", organizationId: "org1", role: "owner", createdAt: new Date() };
-    const service = new ApiKeysService(buildPrisma({ key: keyRow(), member }) as never);
+    const service = new ApiKeysService(buildPrisma({ key: keyRow(), member }) as never, mail as never);
 
     const actor = await service.resolve("atr_whatever");
 
@@ -87,7 +111,7 @@ describe("ApiKeysService", () => {
     // A user removed and re-added gets a new member row; the old key must stay dead.
     const member = { id: "m1", userId: "u1", organizationId: "org1", role: "owner", createdAt: new Date() };
     const prisma = buildPrisma({ key: keyRow(), member });
-    await new ApiKeysService(prisma as never).resolve("atr_whatever");
+    await new ApiKeysService(prisma as never, mail as never).resolve("atr_whatever");
 
     expect(prisma.member.findFirst).toHaveBeenCalledWith({
       where: { id: "m1", userId: "u1", organizationId: "org1" },
@@ -97,7 +121,7 @@ describe("ApiKeysService", () => {
 
   it("resolve returns null for tokens without the prefix, without a lookup", async () => {
     const prisma = buildPrisma({ key: keyRow() });
-    const service = new ApiKeysService(prisma as never);
+    const service = new ApiKeysService(prisma as never, mail as never);
 
     expect(await service.resolve("not-ours")).toBeNull();
     expect(prisma.apiKey.findUnique).not.toHaveBeenCalled();
@@ -107,25 +131,37 @@ describe("ApiKeysService", () => {
     const admin = { id: "m1", userId: "u1", organizationId: "org1", role: "admin", createdAt: new Date() };
     const client = { ...admin, role: "member" };
 
-    expect(await new ApiKeysService(buildPrisma({ member: admin }) as never).resolve("atr_x")).toBeNull();
-    expect(await new ApiKeysService(buildPrisma({ key: keyRow({ revokedAt: new Date() }), member: admin }) as never).resolve("atr_x")).toBeNull();
-    expect(await new ApiKeysService(buildPrisma({ key: keyRow(), member: client }) as never).resolve("atr_x")).toBeNull();
-    expect(await new ApiKeysService(buildPrisma({ key: keyRow() }) as never).resolve("atr_x")).toBeNull();
+    expect(await new ApiKeysService(buildPrisma({ member: admin }) as never, mail as never).resolve("atr_x")).toBeNull();
+    expect(await new ApiKeysService(buildPrisma({ key: keyRow({ revokedAt: new Date() }), member: admin }) as never, mail as never).resolve("atr_x")).toBeNull();
+    expect(await new ApiKeysService(buildPrisma({ key: keyRow(), member: client }) as never, mail as never).resolve("atr_x")).toBeNull();
+    expect(await new ApiKeysService(buildPrisma({ key: keyRow() }) as never, mail as never).resolve("atr_x")).toBeNull();
   });
 
   it("resolve bumps lastUsedAt only when older than a minute", async () => {
     const member = { id: "m1", userId: "u1", organizationId: "org1", role: "admin", createdAt: new Date() };
     const fresh = buildPrisma({ key: keyRow({ lastUsedAt: new Date() }), member });
-    await new ApiKeysService(fresh as never).resolve("atr_x");
+    await new ApiKeysService(fresh as never, mail as never).resolve("atr_x");
     expect(fresh.apiKey.update).not.toHaveBeenCalled();
 
     const stale = buildPrisma({ key: keyRow({ lastUsedAt: new Date(Date.now() - 120_000) }), member });
-    await new ApiKeysService(stale as never).resolve("atr_x");
+    await new ApiKeysService(stale as never, mail as never).resolve("atr_x");
     expect(stale.apiKey.update).toHaveBeenCalledTimes(1);
   });
 
+  it("revoke drops the key's cached session so it stops working at once", async () => {
+    const cache = new SessionCache();
+    const cached = { user: { id: "u1" }, session: {}, apiKeyId: "k1", expiresAt: Date.now() + 30_000 } as unknown as CachedSession;
+    cache.setBearer("apiKey:hash", cached);
+    const prisma = buildPrisma({ key: keyRow() });
+
+    await new ApiKeysService(prisma as never, mail as never, cache).revoke("k1", "org1");
+
+    expect(prisma.apiKey.update).toHaveBeenCalled();
+    expect(cache.getBearer("apiKey:hash")).toBeUndefined();
+  });
+
   it("revoke throws NotFound for a key in another org", async () => {
-    const service = new ApiKeysService(buildPrisma() as never);
+    const service = new ApiKeysService(buildPrisma() as never, mail as never);
     await expect(service.revoke("k1", "org1")).rejects.toBeInstanceOf(NotFoundException);
   });
 });

@@ -63,6 +63,12 @@ docker run -d \
 
 Open `http://localhost:8080` and create your account.
 
+## Tags
+
+- `X.Y.Z`: a release. Pin one in production.
+- `X.Y` and `X`: the newest release in that line.
+- `latest`: the newest build from `main`.
+
 ## Docker Compose
 
 ```yaml
@@ -72,7 +78,7 @@ services:
     ports:
       - "8080:8080"
     environment:
-      BETTER_AUTH_SECRET: "change-me-to-a-random-string-at-least-32-chars"
+      BETTER_AUTH_SECRET: "${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET. Generate one with: openssl rand -base64 32}"
       WEB_URL: "http://localhost:8080"
     volumes:
       - atrium-db:/var/lib/postgresql/data
@@ -110,7 +116,7 @@ Disable the built-in PostgreSQL and provide your own connection string:
 environment:
   USE_BUILT_IN_DB: "false"
   DATABASE_URL: "postgresql://user:password@your-db-host:5432/atrium"
-  BETTER_AUTH_SECRET: "your-secret-here"
+  BETTER_AUTH_SECRET: "${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET. Generate one with: openssl rand -base64 32}"
   WEB_URL: "https://atrium.example.com"
 ```
 
@@ -135,7 +141,8 @@ environment:
 | `EMAIL_FROM` | No | `noreply@yourdomain.com` | Sender address |
 | `MAX_FILE_SIZE_MB` | No | `50` | Max upload size in MB |
 | `SECURE_COOKIES` | No | from `WEB_URL` | Cookies are `Secure` unless `WEB_URL` starts with `http://`. Set this to force either way. **A reverse proxy with HTTPS (Caddy, nginx, Traefik) is strongly recommended.** |
-| `SKIP_DB_PUSH` | No | `false` | Skip schema sync on startup |
+| `SKIP_DB_MIGRATE` | No | `false` | Skip the database migrations applied on startup (`SKIP_DB_PUSH` still works) |
+| `ATRIUM_ACCEPT_DATA_LOSS` | No | `false` | Let the one-time upgrade of a pre-migrations install drop columns or tables that hold data (back up first; the container exits otherwise) |
 
 ## Volumes
 

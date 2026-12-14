@@ -39,7 +39,11 @@ const prisma = {
 const verifyTOTP = mock((): Promise<unknown> => Promise.resolve({ token: "t" }));
 const verifyBackupCode = mock((): Promise<unknown> => Promise.resolve({ token: "t" }));
 const sendAlert = mock((): Promise<void> => Promise.resolve());
-const authService = { auth: { api: { verifyTOTP, verifyBackupCode } }, sendAlert };
+// $context: Better Auth's resolved config; recovery codes are read with its secretConfig (a plain string without rotation).
+const authService = {
+  auth: { api: { verifyTOTP, verifyBackupCode }, $context: Promise.resolve({ secretConfig: SECRET }) },
+  sendAlert,
+};
 const deleteUser = mock(() => undefined);
 const sessionCache = { deleteUser };
 

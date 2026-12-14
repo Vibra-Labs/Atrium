@@ -27,6 +27,8 @@ Step-by-step instructions to manually test the full Stripe Connect payment flow 
 3. For local testing, you need to use the Stripe CLI to forward webhooks (see step 2 below)
 4. Select these events:
    - `checkout.session.completed`
+   - `checkout.session.async_payment_succeeded`
+   - `checkout.session.async_payment_failed`
    - `checkout.session.expired`
    - `account.application.deauthorized`
 
@@ -196,3 +198,4 @@ bun run test:e2e
 | OAuth callback returns 403 | Make sure callback URL is added in Stripe Dashboard > Connect > Redirects |
 | "URL must be on the application domain" | Ensure `WEB_URL` in `.env` matches the origin you're testing from |
 | Invoice stays "sent" after payment | Check `stripe listen` output for errors; verify webhook secret |
+| Invoice stays "sent" after a bank debit | Expected until the debit clears; it is marked paid on `checkout.session.async_payment_succeeded` |

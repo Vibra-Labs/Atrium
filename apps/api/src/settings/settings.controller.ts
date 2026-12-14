@@ -8,6 +8,7 @@ import {
   Body,
   UseGuards,
 } from "@nestjs/common";
+import { Throttle } from "@nestjs/throttler";
 import { SettingsService } from "./settings.service";
 import { UpdateSettingsDto, SaveCustomDomainDto } from "./settings.dto";
 import { AuthGuard, RolesGuard, Roles, CurrentOrg, CurrentUser, RequiresFeature } from "../common";
@@ -78,8 +79,11 @@ export class SettingsController {
     return this.settingsService.removeCustomDomain(orgId);
   }
 
-  @Get("custom-domain/verify")
+  // POST: a successful check marks the domain verified.
+  @Post("custom-domain/verify")
   @Roles("owner")
+  // Each check does DNS lookups, so it gets a tighter limit than the global one.
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
   verifyCustomDomain(@CurrentOrg("id") orgId: string) {
     return this.settingsService.verifyCustomDomain(orgId);
   }

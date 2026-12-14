@@ -29,13 +29,44 @@ Run from the repository root with `bun run <script>`.
 | `test:all`   | Run unit tests + e2e tests                           |
 | `lint`       | Lint all packages                                    |
 | `db:generate`| Regenerate the Prisma client                         |
-| `db:push`    | Push schema changes to the database                  |
-| `db:migrate` | Run Prisma migrations (development)                  |
-| `db:migrate:deploy` | Apply pending migrations (production)          |
+| `db:migrate` | Create a migration from your schema.prisma edits (`--name x`) |
+| `db:migrate:deploy` | Apply pending migrations                       |
+| `db:migrate:check` | Fail if schema.prisma and the migrations differ (needs `SHADOW_DATABASE_URL`) |
+| `db:push`    | Push schema.prisma straight to the database (prototyping only) |
 | `db:seed`    | Seed the database with demo data                     |
 | `clean`      | Remove build artifacts                               |
 
-## Testing
+## Schema changes
+
+The schema is versioned with Prisma Migrate (`packages/database/prisma/migrations/`).
+Every change to `schema.prisma` needs a migration:
+
+1. Edit `packages/database/prisma/schema.prisma`.
+2. Run `bun run db:migrate:new short_description`. It writes
+   `prisma/migrations/<timestamp>_short_description/migration.sql` and doesn't
+   touch your dev database: Prisma replays the existing migrations into a
+   scratch database (`<your db>_shadow` on the same server, created if needed,
+   or `SHADOW_DATABASE_URL`) and diffs that against the schema. It warns if the
+   SQL drops anything.
+3. Read the SQL. Add any data backfill the change needs (an `UPDATE` in the
+   same file). You can also write a migration by hand: a new folder with a
+   later timestamp and a `migration.sql`, with `schema.prisma` updated to match.
+4. Run `bun run dev` (or `bun run db:migrate:deploy`) to apply it.
+5. Commit the migration folder with the schema change.
+
+Self-hosted installs need nothing: the container applies new migrations with
+`prisma migrate deploy` every time it starts.
+
+CI fails a pull request whose `schema.prisma` and migrations differ. To check
+locally, point `SHADOW_DATABASE_URL` at an empty scratch database and run
+`bun run db:migrate:check`.
+
+`bun run dev` applies migrations with `prisma migrate deploy`, which never
+resets a database. A dev database created before migrations is still synced
+with `prisma db push` (it never drops data); recreate it to move it to
+migrations. Avoid `bun run db:migrate` (`prisma migrate dev`) on a dev database
+with drift from other branches: it offers to reset the database.
+
 
 ```bash
 bun run test          # Unit tests (Bun test runner)

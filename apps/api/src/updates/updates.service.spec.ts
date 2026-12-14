@@ -8,6 +8,7 @@ import type { PrismaService } from "../prisma/prisma.service";
 import type { NotificationsService } from "../notifications/notifications.service";
 import type { ActivityService } from "../activity/activity.service";
 import type { StorageProvider } from "./../files/storage/storage.interface";
+import type { Response } from "express";
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -251,5 +252,86 @@ describe("UpdatesService.findTimelineForClient", () => {
     await service.findTimelineForClient("p1", "owner-1", "org-1", 1, 20, true);
     expect(mockPrisma.projectClient.findFirst).not.toHaveBeenCalled();
     expect(service.findTimeline).toHaveBeenCalledWith("p1", "org-1", 1, 20, false);
+  });
+});
+
+describe("UpdatesService.getAttachment", () => {
+  let service: UpdatesService;
+
+  function fakeRes(): { res: Response; headers: Record<string, string> } {
+    const headers: Record<string, string> = {};
+    const res = {
+      setHeader: (name: string, value: string): void => {
+        headers[name.toLowerCase()] = value;
+      },
+    } as unknown as Response;
+    return { res, headers };
+  }
+
+  beforeEach(() => {
+    clearAllMocks();
+    service = new UpdatesService(
+      mockPrisma as unknown as PrismaService,
+      mockNotifications,
+      mockActivity,
+      mockStorage as unknown as StorageProvider,
+    );
+  });
+
+  async function serve(mime: string, name: string, storedType: string): Promise<Record<string, string>> {
+    mockPrisma.projectUpdate.findFirst.mockReturnValue(
+      Promise.resolve(makeUpdate({ internal: false, attachmentKey: "k", attachmentMimeType: mime, attachmentName: name })),
+    );
+    const pipe = mock((): void => {});
+    mockStorage.download.mockReturnValue(Promise.resolve({ body: { pipe } as never, contentType: storedType }));
+    const { res, headers } = fakeRes();
+    await service.getAttachment(UPDATE_ID, ORG, ADMIN, "owner", res);
+    expect(pipe).toHaveBeenCalledWith(res);
+    return headers;
+  }
+
+  it("never serves an uploader-claimed text/html as a page", async () => {
+    const headers = await serve("text/html", "mockup.html", "text/html");
+    expect(headers["content-type"]).toBe("application/octet-stream");
+    expect(headers["content-disposition"]).toStartWith("attachment;");
+    expect(headers["x-content-type-options"]).toBe("nosniff");
+    expect(headers["content-security-policy"]).toBe("default-src 'none'; sandbox");
+  });
+
+  it("never echoes a claimed JavaScript type, even on a .png name", async () => {
+    const headers = await serve("application/javascript", "chart.png", "application/javascript");
+    expect(headers["content-type"]).toBe("image/png");
+    expect(headers["x-content-type-options"]).toBe("nosniff");
+  });
+
+  it("keeps real images inline so previews still render", async () => {
+    const headers = await serve("image/png", "photo.png", "image/png");
+    expect(headers["content-type"]).toBe("image/png");
+    expect(headers["content-disposition"]).toStartWith("inline;");
+  });
+});
+
+describe("UpdatesService.findByProject", () => {
+  it("points a legacy attachment at the API, never at a presigned bucket URL", async () => {
+    const legacy = { ...makeUpdate({ internal: false, attachmentKey: "k", attachmentMimeType: "text/html" }), _count: { comments: 0 } };
+    const prisma = {
+      projectUpdate: {
+        findMany: mock(() => Promise.resolve([legacy])),
+        count: mock(() => Promise.resolve(1)),
+      },
+      user: { findMany: mock(() => Promise.resolve([])) },
+    };
+    const storage = { ...mockStorage, getSignedUrl: mock(() => Promise.resolve("https://bucket.example/signed")) };
+    const service = new UpdatesService(
+      prisma as unknown as PrismaService,
+      mockNotifications,
+      mockActivity,
+      storage as unknown as StorageProvider,
+    );
+
+    const result = await service.findByProject(PROJECT_ID, ORG);
+
+    expect(result.data[0].attachmentUrl).toBe(`/api/updates/${UPDATE_ID}/attachment`);
+    expect(storage.getSignedUrl).not.toHaveBeenCalled();
   });
 });

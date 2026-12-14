@@ -5,6 +5,7 @@ import { setActiveOrgAndRedirect } from "@/lib/api";
 import { destinationAfterSignIn } from "@/lib/two-factor-redirect";
 import { TwoFactorSetup } from "@/components/two-factor/two-factor-setup";
 import { AddPasskey } from "@/components/two-factor/add-passkey";
+import { EmailVerificationBanner } from "@/app/(dashboard)/email-verification-banner";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "";
 
@@ -18,12 +19,20 @@ async function goOn(): Promise<void> {
 export function SetupClient({ onCustomDomain }: { onCustomDomain: boolean }): React.ReactElement {
   const [passkeysOffered, setPasskeysOffered] = useState(false);
   const [step, setStep] = useState<Step>("choose");
+  // Set when the address isn't confirmed yet: adding a factor waits for that when email works.
+  const [unverifiedEmail, setUnverifiedEmail] = useState<string | null>(null);
 
   useEffect(() => {
     fetch(`${API_URL}/api/two-factor/status`, { credentials: "include" })
       .then((res: Response) => res.json())
       .then((status: { passkeysOffered?: boolean }) => setPasskeysOffered(status.passkeysOffered === true && !onCustomDomain))
       .catch((err: unknown) => console.error("Could not load two-factor status", err));
+    fetch(`${API_URL}/api/auth/get-session`, { credentials: "include" })
+      .then((res: Response) => res.json())
+      .then((session: { user?: { email?: string; emailVerified?: boolean } } | null) => {
+        if (session?.user?.email && session.user.emailVerified === false) setUnverifiedEmail(session.user.email);
+      })
+      .catch((err: unknown) => console.error("Could not load the session", err));
   }, [onCustomDomain]);
 
   const signOut = async (): Promise<void> => {
@@ -49,6 +58,8 @@ export function SetupClient({ onCustomDomain }: { onCustomDomain: boolean }): Re
             Your workspace requires two-factor for owners and admins. It takes about a minute.
           </p>
         </div>
+
+        {unverifiedEmail && <EmailVerificationBanner email={unverifiedEmail} />}
 
         {step === "passkey-added" ? (
           <div className="space-y-4">

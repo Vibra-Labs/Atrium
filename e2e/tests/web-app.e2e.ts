@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import type { APIRequestContext, APIResponse, BrowserContext, Page } from "@playwright/test";
 import { readFileSync } from "fs";
-import { disableWorkspaceEmail, enableWorkspaceEmail, getCsrfToken, getPlanFeatures } from "./helpers";
+import { getCsrfToken, getPlanFeatures } from "./helpers";
 
 const WEB = "http://localhost:3000";
 const API = "http://localhost:3001/api";
@@ -125,15 +125,9 @@ test.describe("Installable web app", () => {
     }
   });
 
+  // The sign-in link button shows only with a trusted auth-email channel: in e2e,
+  // the server's RESEND_API_KEY (see playwright.config.ts).
   test.describe("sign-in links from the installed iPhone app", () => {
-    test.beforeEach(async ({ request }) => {
-      await enableWorkspaceEmail(request);
-    });
-
-    test.afterEach(async ({ request }) => {
-      await disableWorkspaceEmail(request);
-    });
-
     test("explains that the link opens in Safari", async ({ browser }) => {
       const context: BrowserContext = await browser.newContext({ storageState: undefined, userAgent: IPHONE_UA });
       // Pretend to be launched from the Home Screen.

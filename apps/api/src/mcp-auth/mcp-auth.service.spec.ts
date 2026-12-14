@@ -2,6 +2,7 @@ import { describe, expect, it, mock } from "bun:test";
 import { ForbiddenException, NotFoundException } from "@nestjs/common";
 import { makeSignature } from "better-auth/crypto";
 import { McpAuthService } from "./mcp-auth.service";
+import { SessionCache } from "../auth/session-cache";
 import { hashOAuthToken, ORG_MEMBER_FIELDS } from "../common";
 import type { PrismaCall } from "../common/testing/prisma-args";
 
@@ -21,6 +22,8 @@ function build(
     members?: unknown[];
     grants?: unknown[];
     apps?: unknown[];
+    /** BETTER_AUTH_SECRETS, for key rotation. */
+    secrets?: string;
   } = {},
 ) {
   const prisma = {
@@ -50,9 +53,11 @@ function build(
     },
     $transaction: mock((ops: Promise<unknown>[]) => Promise.all(ops)),
   };
-  const config = { getOrThrow: () => SECRET };
-  const service = new McpAuthService(prisma as never, config as never);
-  return { service, prisma };
+  const env: Record<string, string | undefined> = { BETTER_AUTH_SECRET: SECRET, BETTER_AUTH_SECRETS: opts.secrets };
+  const config = { get: (key: string) => env[key], getOrThrow: (key: string) => env[key] };
+  const cache = new SessionCache();
+  const service = new McpAuthService(prisma as never, config as never, cache);
+  return { service, prisma, cache };
 }
 
 const token = { token: hashOAuthToken("tok"), userId: "u1", clientId: "c1", expiresAt: future, revoked: null, confirmation: null };
@@ -138,8 +143,11 @@ describe("McpAuthService grants", () => {
   });
 
   it("revokeGrant deletes the grant and tokens, but keeps the consent record", async () => {
-    const { service, prisma } = build({ grant });
+    const { service, prisma, cache } = build({ grant });
+    cache.setBearer("oauth:hash", { user: { id: "u1" }, session: {}, expiresAt: Date.now() + 30_000 } as never);
     await service.revokeGrant("g1", "u1", "org1", "admin");
+    // Or the app's cached token would keep working for up to 30 seconds.
+    expect(cache.getBearer("oauth:hash")).toBeUndefined();
     expect(prisma.oauthAccessToken.deleteMany).toHaveBeenCalledWith({ where: { userId: "u1", clientId: "c1" } });
     expect(prisma.oauthRefreshToken.deleteMany).toHaveBeenCalledWith({ where: { userId: "u1", clientId: "c1" } });
     expect(prisma.mcpGrant.delete).toHaveBeenCalledWith({ where: { id: "g1" } });
@@ -239,6 +247,16 @@ describe("McpAuthService.consentRequest", () => {
       redirectURI: "https://claude.ai/cb",
       expiresAt: new Date(Number(exp(future)) * 1000),
     });
+  });
+
+  it("accepts a request signed with Better Auth's current secret while rotating", async () => {
+    // With BETTER_AUTH_SECRETS set, Better Auth signs with its first entry, not BETTER_AUTH_SECRET.
+    const rotated: string = "r".repeat(40);
+    const query = new URLSearchParams(Object.entries({ ...base, exp: exp(future) }).sort(([a], [b]) => (a < b ? -1 : 1)));
+    query.set("sig", await makeSignature(query.toString(), rotated));
+    const { service } = build({ secrets: `2:${rotated},1:${SECRET}` });
+    expect((await service.consentRequest(query.toString())).clientId).toBe("c1");
+    await expect(build().service.consentRequest(query.toString())).rejects.toBeInstanceOf(NotFoundException);
   });
 
   it("rejects an unsigned, tampered or expired request", async () => {

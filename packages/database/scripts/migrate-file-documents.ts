@@ -1,17 +1,14 @@
 /**
- * One-time migration: move document data from legacy `file` table columns
- * into the new `document` table.
+ * One-time upgrade of a pre-migrations install, step 2 of 2 (documents). Run
+ * AFTER stash-legacy-columns.ts and the `prisma db push` that follows it.
  *
  * The old schema stored document metadata directly on the `file` table:
  *   - documentType, documentTitle, documentStatus, respondedAt, respondedById, respondReason
  *
- * The new schema uses a separate `document` table. This script:
- * 1. Checks if the old columns still exist on `file`
- * 2. Reads any rows with non-null documentType (i.e., files that were documents)
- * 3. Creates corresponding rows in the `document` table
- * 4. Skips files that already have a linked document (idempotent)
- *
- * Run BEFORE `prisma db push --accept-data-loss` so the data is preserved.
+ * The new schema uses a separate `document` table. stash-legacy-columns.ts
+ * saved those columns in `atrium_legacy.file_document`; this creates the
+ * matching `document` (and `document_response`) rows, skipping files that
+ * already have one, then deletes the stash.
  *
  * Usage: DATABASE_URL="..." bun run packages/database/scripts/migrate-file-documents.ts
  */
@@ -21,35 +18,12 @@ import { PrismaClient } from "@prisma/client";
 async function main() {
   const prisma = new PrismaClient();
   try {
-    // Check if the old columns exist
-    const columns = await prisma.$queryRaw<{ column_name: string }[]>`
-      SELECT column_name FROM information_schema.columns
-      WHERE table_name = 'file' AND column_name IN ('documentType', 'documentTitle', 'documentStatus')
-    `;
+    const stash = await prisma.$queryRawUnsafe<{ exists: boolean }[]>(
+      "SELECT to_regclass('atrium_legacy.file_document') IS NOT NULL AS exists",
+    );
+    if (!stash[0]?.exists) return;
 
-    if (columns.length === 0) {
-      console.log("Legacy document columns not found on file table — nothing to migrate.");
-      return;
-    }
-
-    console.log("Found legacy document columns on file table. Checking for data...");
-
-    // Ensure the document table exists (it may not if this runs before prisma db push)
-    const docTableExists = await prisma.$queryRaw<{ exists: boolean }[]>`
-      SELECT EXISTS (
-        SELECT 1 FROM information_schema.tables
-        WHERE table_name = 'document'
-      ) as exists
-    `;
-
-    if (!docTableExists[0]?.exists) {
-      console.log("Document table does not exist yet. Run prisma db push first, then re-run this script.");
-      console.log("WARNING: You must run prisma db push WITHOUT --accept-data-loss first to create the document table,");
-      console.log("then run this migration, then run prisma db push --accept-data-loss to drop the old columns.");
-      return;
-    }
-
-    // Query old document data from file table
+    // Legacy document data, joined back to the file it belonged to
     const legacyDocs = await prisma.$queryRaw<
       {
         id: string;
@@ -66,17 +40,12 @@ async function main() {
         respondReason: string | null;
       }[]
     >`
-      SELECT id, filename, "projectId", "organizationId", "uploadedById", "createdAt",
-             "documentType", "documentTitle", "documentStatus",
-             "respondedAt", "respondedById", "respondReason"
-      FROM file
-      WHERE "documentType" IS NOT NULL
+      SELECT f.id, f.filename, f."projectId", f."organizationId", f."uploadedById", f."createdAt",
+             l."documentType", l."documentTitle", l."documentStatus",
+             l."respondedAt", l."respondedById", l."respondReason"
+      FROM atrium_legacy.file_document l
+      JOIN file f ON f.id = l.id
     `;
-
-    if (legacyDocs.length === 0) {
-      console.log("No legacy document data found. Nothing to migrate.");
-      return;
-    }
 
     console.log(`Found ${legacyDocs.length} file(s) with document data to migrate.`);
 
@@ -116,8 +85,11 @@ async function main() {
 
       console.log(`  Migrated file ${doc.id} → document ${newDoc.id} (type=${doc.documentType}, status=${status})`);
 
-      // If there was a response, create a DocumentResponse
-      if (doc.respondedAt && doc.respondedById) {
+      // If there was a response (by a user who still exists), create a DocumentResponse
+      const responder = doc.respondedById
+        ? await prisma.user.findUnique({ where: { id: doc.respondedById }, select: { id: true } })
+        : null;
+      if (doc.respondedAt && responder) {
         const action =
           status === "accepted" ? "accepted" :
           status === "declined" ? "declined" :
@@ -126,7 +98,7 @@ async function main() {
         await prisma.documentResponse.create({
           data: {
             documentId: newDoc.id,
-            userId: doc.respondedById,
+            userId: responder.id,
             action,
             reason: doc.respondReason || undefined,
             createdAt: doc.respondedAt,
@@ -139,7 +111,8 @@ async function main() {
       migrated++;
     }
 
-    console.log(`\nMigration complete: ${migrated} migrated, ${skipped} skipped.`);
+    await prisma.$executeRawUnsafe("DROP TABLE atrium_legacy.file_document");
+    console.log(`Document migration complete: ${migrated} migrated, ${skipped} skipped.`);
   } finally {
     await prisma.$disconnect();
   }

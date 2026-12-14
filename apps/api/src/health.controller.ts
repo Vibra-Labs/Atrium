@@ -45,10 +45,18 @@ export class HealthController {
     // reaches the API over a private network, `remoteAddress` will NOT be a
     // loopback address and every request will receive 403. In that case, replace
     // the loopback check with a shared secret header validated here.
+    //
+    // A reverse proxy on this host (Caddy's public site) also connects from
+    // loopback, but adds X-Forwarded-For; Caddy's on-demand TLS "ask" call does
+    // not. docker/Caddyfile also blocks this path on the public site.
     const remoteIp = req.socket.remoteAddress ?? "";
-    if (!LOOPBACK.has(remoteIp)) { res.status(403).send(); return; }
+    const proxied: boolean = req.headers["x-forwarded-for"] !== undefined;
+    if (!LOOPBACK.has(remoteIp) || proxied) { res.status(403).send(); return; }
     if (!domain) { res.status(400).send(); return; }
-    const org = await this.prisma.organization.findUnique({ where: { customDomain: domain } });
+    // No certificate for a domain until its owner has proven control of it.
+    const org = await this.prisma.organization.findUnique({
+      where: { customDomain: domain, customDomainVerifiedAt: { not: null } },
+    });
     // A workspace that dropped to Free keeps its saved domain but stops serving it.
     const entitled: boolean = org ? await this.billingService.hasFeature(org.id, "custom_domain") : false;
     res.status(entitled ? 200 : 404).send();

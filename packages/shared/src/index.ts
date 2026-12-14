@@ -16,6 +16,11 @@ export const SMTP_DEFAULT_PORTS: Record<SmtpSecurity, number> = {
   none: 25,
 };
 
+/** The only ports a workspace's SMTP server may use: the standard mail submission and relay ports. */
+export const SMTP_ALLOWED_PORTS: number[] = [25, 465, 587, 2525];
+
+export const SMTP_PORT_MESSAGE: string = "SMTP port must be one of 25, 465, 587 or 2525";
+
 export const PROJECT_STATUSES = {
   NOT_STARTED: "not_started",
   IN_PROGRESS: "in_progress",

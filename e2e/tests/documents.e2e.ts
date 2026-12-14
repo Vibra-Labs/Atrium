@@ -6,6 +6,7 @@ import {
   getCsrfTokenFromContext,
   getOrCreateProject,
   getPlanFeatures,
+  markEmailVerified,
   openProjectTab,
 } from "./helpers";
 import type { PortalClientProject } from "./helpers";
@@ -1181,6 +1182,8 @@ test.describe("Document access for portal clients", () => {
         headers: { Origin: WEB_URL },
       });
       expect(clientSignup.ok(), await clientSignup.text()).toBe(true);
+      // Joining needs a confirmed email while the install can send one (see playwright.config.ts).
+      await markEmailVerified(clientEmail);
       const accept = await client.page.request.post(`${API_URL}/api/auth/organization/accept-invitation`, {
         data: { invitationId },
         headers: { Origin: WEB_URL },
@@ -1222,5 +1225,119 @@ test.describe("Document access for portal clients", () => {
       await client.context.close();
       await owner.context.close();
     }
+  });
+});
+
+test.describe.serial("Direct signing links are attributed in the audit trail", () => {
+  // pdf-lib parses this, so the server can stamp a date field into it.
+  const MINIMAL_PDF: string = [
+    "%PDF-1.4",
+    "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj",
+    "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj",
+    "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >> endobj",
+    "trailer << /Root 1 0 R >>",
+    "%%EOF",
+    "",
+  ].join("\n");
+
+  interface AuditEventRow {
+    action: string;
+    detail: string | null;
+    user: { name: string } | null;
+  }
+
+  let portal: PortalClientProject;
+  let documentId: string;
+  let token: string;
+
+  test.beforeAll(async ({ browser }) => {
+    test.setTimeout(120000);
+    portal = await createPortalClientProject(browser, "sign-link", "Signing Link Audit E2E");
+    const { owner, ownerHeaders } = portal;
+
+    const { body, boundary } = buildDocumentMultipart(portal.projectId, {
+      type: "contract",
+      title: "Signing link contract",
+      filename: "signing-link.pdf",
+      content: MINIMAL_PDF,
+      requiresSignature: true,
+    });
+    const createRes = await owner.request.post(`${API}/documents`, {
+      data: body,
+      headers: { "Content-Type": `multipart/form-data; boundary=${boundary}`, ...ownerHeaders },
+    });
+    expect(createRes.status()).toBe(201);
+    documentId = ((await createRes.json()) as { id: string }).id;
+
+    const fieldsRes = await owner.request.put(`${API}/documents/${documentId}/signature-fields`, {
+      data: { fields: [{ pageNumber: 0, x: 0.5, y: 0.8, width: 0.18, height: 0.035, type: "date" }] },
+      headers: ownerHeaders,
+    });
+    expect(fieldsRes.ok()).toBeTruthy();
+    const sendRes = await owner.request.post(`${API}/documents/${documentId}/send`, { data: {}, headers: ownerHeaders });
+    expect(sendRes.ok()).toBeTruthy();
+
+    const clientsRes = await owner.request.get(`${API}/clients?limit=100`);
+    const clients: { data: { userId: string; user: { email: string } }[] } = await clientsRes.json();
+    const clientUserId: string | undefined = clients.data.find((m) => m.user.email === portal.clientEmail)?.userId;
+    expect(clientUserId).toBeTruthy();
+
+    const linkRes = await owner.request.post(`${API}/documents/${documentId}/generate-access-token`, {
+      data: { userId: clientUserId },
+      headers: ownerHeaders,
+    });
+    expect(linkRes.ok()).toBeTruthy();
+    token = ((await linkRes.json()) as { token: string }).token;
+  });
+
+  test.afterAll(async () => {
+    await portal?.close();
+  });
+
+  async function auditTrail(): Promise<AuditEventRow[]> {
+    const res = await portal.owner.request.get(`${API}/documents/${documentId}/audit-trail?limit=50`);
+    expect(res.ok()).toBeTruthy();
+    return ((await res.json()) as { data: AuditEventRow[] }).data;
+  }
+
+  test("generating a link is recorded with the staff member and the signer", async () => {
+    const generated: AuditEventRow | undefined = (await auditTrail()).find((e) => e.action === "signing_link_generated");
+    expect(generated).toBeTruthy();
+    expect(generated!.user?.name).toBeTruthy();
+    expect(generated!.detail).toMatch(/^Signing link generated for /);
+  });
+
+  test("a signature through the link says who issued it", async ({ browser }) => {
+    const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+    try {
+      const page: Page = await context.newPage();
+      await page.request.get(`${API}/health`);
+      const csrf: string = await getCsrfTokenFromContext(context);
+
+      const info = await page.request.get(`${API}/documents/sign-via-token/${token}`);
+      expect(info.ok()).toBeTruthy();
+      const { document } = (await info.json()) as { document: { signatureFields: { id: string }[] } };
+
+      const signRes = await page.request.post(`${API}/documents/sign-via-token/${token}/sign`, {
+        multipart: { method: "type", fieldId: document.signatureFields[0].id },
+        headers: { "x-csrf-token": csrf },
+      });
+      expect(signRes.ok()).toBeTruthy();
+    } finally {
+      await context.close();
+    }
+
+    const signed: AuditEventRow | undefined = (await auditTrail()).find((e) => e.action === "signed");
+    expect(signed?.detail).toMatch(/^Signed through a link issued by .+, not from the signer's own login$/);
+  });
+
+  test("the dashboard audit trail shows the signing-link notes", async () => {
+    await openProjectTab(portal.owner, portal.projectId, "files");
+    // Row actions only render once the document row is expanded.
+    await portal.owner.getByText("Signing link contract").first().click({ timeout: 10000 });
+    await portal.owner.getByTitle("Audit trail").first().click();
+    await expect(portal.owner.getByRole("heading", { name: "Audit Trail" })).toBeVisible({ timeout: 10000 });
+    await expect(portal.owner.getByTestId("audit-event-detail").filter({ hasText: /Signing link generated for/ })).toBeVisible();
+    await expect(portal.owner.getByTestId("audit-event-detail").filter({ hasText: /issued by/ })).toBeVisible();
   });
 });

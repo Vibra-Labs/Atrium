@@ -6,7 +6,10 @@
  * index must be applied via raw SQL. The index is idempotent — CREATE
  * UNIQUE INDEX IF NOT EXISTS will be a no-op on repeat runs.
  *
- * This must run AFTER `prisma db push` so the table exists.
+ * The 0_init migration creates it on new databases. This script covers
+ * databases whose schema came from `prisma db push` (installs from before
+ * migrations, and dev databases still on db push), which skips it. Run it
+ * AFTER the push so the table exists.
  */
 import { PrismaClient } from "@prisma/client";
 

@@ -28,6 +28,7 @@ function build(): { service: MailService; settings: { getEffectiveEmailConfig: R
       config,
       settings as unknown as SettingsService,
       logger as never,
+      {} as never,
     ),
     settings,
   };

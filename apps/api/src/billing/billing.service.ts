@@ -339,8 +339,12 @@ export class BillingService {
   async handleWebhookEvent(event: Stripe.Event) {
     switch (event.type) {
       case "checkout.session.completed":
-        await this.handleCheckoutCompleted(
-          event.data.object as Stripe.Checkout.Session,
+      case "checkout.session.async_payment_succeeded":
+        await this.handleCheckoutCompleted(event.data.object);
+        break;
+      case "checkout.session.async_payment_failed":
+        this.logger.warn(
+          `Plan payment failed for org ${event.data.object.metadata?.organizationId ?? "unknown"}; plan not activated`,
         );
         break;
       case "customer.subscription.updated":
@@ -415,6 +419,14 @@ export class BillingService {
     const orgId = session.metadata?.organizationId;
     const planSlug = session.metadata?.planSlug;
     if (!orgId || !planSlug) return;
+
+    // Bank debits complete checkout before the money moves; the plan is
+    // activated when checkout.session.async_payment_succeeded arrives.
+    // A trial checkout reports no_payment_required.
+    if (session.payment_status === "unpaid") {
+      this.logger.log(`Plan checkout for org ${orgId} completed unpaid; waiting for payment to clear`);
+      return;
+    }
 
     const plan = await this.prisma.subscriptionPlan.findUnique({
       where: { slug: planSlug },

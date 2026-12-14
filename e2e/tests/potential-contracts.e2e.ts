@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import {
+  confirmInviteEmail,
   contactIdByEmail,
   createOwner,
   createPortalClientProject,
@@ -389,6 +390,7 @@ test.describe("Potential contracts", () => {
     await clientPage.locator("#email").fill(email);
     await clientPage.locator("#password").fill("Client123!");
     await clientPage.getByRole("button", { name: /create account & join/i }).click();
+    await confirmInviteEmail(clientPage, email, invite.id);
     await expect(clientPage).toHaveURL(/\/portal/, { timeout: 20000 });
     await clientPage.goto(`${WEB}/portal/projects`);
     await expect(clientPage.getByText("Clinic rebuild")).toBeVisible({ timeout: 15000 });

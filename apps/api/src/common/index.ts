@@ -15,6 +15,7 @@ export { PaginationQueryDto } from "./dto/pagination.dto";
 export { paginationArgs, paginatedResponse } from "./helpers/paginate";
 export type { Paginated } from "./helpers/paginate";
 export { sanitizeFilename, contentDisposition } from "./utils/sanitize";
+export { setUserContentHeaders } from "./utils/user-content";
 export { toCsv } from "./utils/csv";
 export type { CsvColumn } from "./utils/csv";
 export { assertProjectAccess } from "./helpers/assert-project-access";

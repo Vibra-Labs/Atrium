@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import type { Browser, Page, BrowserContext } from "@playwright/test";
-import { getCsrfToken, getCsrfTokenFromContext } from "./helpers";
+import { confirmInviteEmail, getCsrfToken, getCsrfTokenFromContext } from "./helpers";
 
 const API = "http://localhost:3001/api";
 const API_URL = "http://localhost:3001";
@@ -254,6 +254,7 @@ test.describe("Edit flows", () => {
     await clientPage
       .getByRole("button", { name: /create account & join/i })
       .click();
+    await confirmInviteEmail(clientPage, clientEmail, invitationId);
     await expect(clientPage).toHaveURL(/\/portal/, { timeout: 20000 });
 
     // 3. Assign the new client to the project so /projects/mine/:id works.

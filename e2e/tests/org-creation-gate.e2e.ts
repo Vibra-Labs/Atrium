@@ -1,4 +1,5 @@
 import { test, expect, type Browser } from "@playwright/test";
+import { markEmailVerified } from "./helpers";
 
 const API_URL = "http://localhost:3001";
 const WEB_URL = "http://localhost:3000";
@@ -77,6 +78,8 @@ test.describe("Organization creation gate", () => {
       },
     );
     expect(signup.ok(), await signup.text()).toBe(true);
+    // Joining needs a confirmed email while the install can send one (see playwright.config.ts).
+    await markEmailVerified(clientEmail);
 
     const accept = await clientPage.request.post(
       `${API_URL}/api/auth/organization/accept-invitation`,

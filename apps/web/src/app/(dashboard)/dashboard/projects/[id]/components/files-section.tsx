@@ -120,6 +120,8 @@ interface AuditEvent {
   createdAt: string;
   ipAddress?: string;
   user?: { id: string; name: string; email: string } | null;
+  /** Plain-language note, e.g. which staff member issued the signing link a signature came through. */
+  detail?: string | null;
 }
 
 interface PaginatedResponse<T> {
@@ -1374,6 +1376,7 @@ export function FilesSection({
                       <span className="font-medium">{event.user?.name || "System"}</span>
                       <span className="text-xs px-2 py-0.5 rounded-full font-medium" style={{ backgroundColor: statusColors[event.action]?.bg || "#f3f4f6", color: statusColors[event.action]?.text || "#374151" }}>{event.action}</span>
                     </div>
+                    {event.detail && <div data-testid="audit-event-detail" className="text-xs mt-0.5">{event.detail}</div>}
                     <div className="text-xs text-[var(--muted-foreground)] mt-0.5">{new Date(event.createdAt).toLocaleString()}{event.ipAddress && ` · IP: ${event.ipAddress}`}</div>
                   </div>
                 </div>

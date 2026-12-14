@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeEach, afterEach, mock } from "bun:test";
+import { describe, test, expect, beforeEach, mock } from "bun:test";
 import { UnfurlService, parseMeta } from "./unfurl.service";
 
 describe("parseMeta", () => {
@@ -93,27 +93,25 @@ describe("parseMeta", () => {
 
 describe("UnfurlService.unfurl", () => {
   let service: UnfurlService;
-  const originalFetch = globalThis.fetch;
+
+  function page(body: string) {
+    return mock(async (url: string) => ({ finalUrl: url, status: 200, contentType: "text/html", body }));
+  }
 
   beforeEach(() => {
     service = new UnfurlService();
   });
 
-  afterEach(() => {
-    globalThis.fetch = originalFetch;
-  });
-
   test("returns null when the response has no meta at all", async () => {
-    globalThis.fetch = mock(async () =>
-      new Response("<html><body>nothing here</body></html>", {
-        status: 200,
-        headers: { "Content-Type": "text/html" },
-      }),
-    ) as unknown as typeof fetch;
-
-    // Point at a public-looking hostname that still resolves (example.com does).
+    service.fetchPage = page("<html><body>nothing here</body></html>");
     const result = await service.unfurl("https://example.com/empty");
     expect(result).toBeNull();
+  });
+
+  test("returns a card for a page with meta", async () => {
+    service.fetchPage = page("<html><head><title>Hello</title></head></html>");
+    const result = await service.unfurl("https://example.com/hello");
+    expect(result?.title).toBe("Hello");
   });
 
   test("returns null on SSRF-blocked hosts (localhost)", async () => {
@@ -128,17 +126,11 @@ describe("UnfurlService.unfurl", () => {
   });
 
   test("caches null results (second call does not re-fetch)", async () => {
-    let calls = 0;
-    globalThis.fetch = mock(async () => {
-      calls++;
-      return new Response("<html></html>", {
-        status: 200,
-        headers: { "Content-Type": "text/html" },
-      });
-    }) as unknown as typeof fetch;
+    const fetchPage = page("<html></html>");
+    service.fetchPage = fetchPage;
 
     await service.unfurl("https://example.com/a");
     await service.unfurl("https://example.com/a");
-    expect(calls).toBe(1);
+    expect(fetchPage).toHaveBeenCalledTimes(1);
   });
 });

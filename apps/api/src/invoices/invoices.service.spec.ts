@@ -46,6 +46,7 @@ function makeBasePrisma() {
         Promise.resolve({ id: "proj-1", organizationId: "org-1" }),
       ),
       findMany: mock((_args: unknown) => Promise.resolve([] as { id: string }[])),
+      updateMany: mock((_args: unknown) => Promise.resolve({ count: 0 })),
     },
     projectClient: {
       findMany: mock((_args: unknown): Promise<unknown[]> => Promise.resolve([])),
@@ -584,6 +585,29 @@ describe("InvoicesService", () => {
     await service.update("inv-1", { status: "sent" }, orgId);
 
     expect(mockNotifications.notifyInvoiceSent).toHaveBeenCalledWith("inv-1");
+  });
+
+  test("sending an invoice makes a sample project a real one", async () => {
+    prisma.invoice.findFirst.mockImplementation(() =>
+      Promise.resolve({ id: "inv-1", status: "draft", organizationId: orgId, projectId: "proj-1" }),
+    );
+
+    await service.update("inv-1", { status: "sent" }, orgId);
+
+    expect(prisma.project.updateMany).toHaveBeenCalledWith({
+      where: { id: "proj-1", organizationId: orgId, isSample: true },
+      data: { isSample: false },
+    });
+  });
+
+  test("editing a draft leaves the sample project as it is", async () => {
+    prisma.invoice.findFirst.mockImplementation(() =>
+      Promise.resolve({ id: "inv-1", status: "draft", organizationId: orgId, projectId: "proj-1" }),
+    );
+
+    await service.update("inv-1", { notes: "Thanks" }, orgId);
+
+    expect(prisma.project.updateMany).not.toHaveBeenCalled();
   });
 
   // --- marking paid ---

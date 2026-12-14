@@ -468,6 +468,8 @@ export class ProjectsService implements OnApplicationBootstrap {
           data: {
             ...rest,
             ...dateFields,
+            // Giving the sample a client makes it a real project.
+            ...(clientUserIds.length ? { isSample: false } : {}),
             clients: {
               create: clientUserIds.map((userId) => ({ userId })),
             },
@@ -606,10 +608,16 @@ export class ProjectsService implements OnApplicationBootstrap {
   }
 
   async remove(id: string, organizationId: string) {
-    const result = await this.prisma.project.deleteMany({
-      where: { id, organizationId },
+    await this.prisma.$transaction(async (tx) => {
+      // Invoices outlive their project, except the sample's seeded draft, which nobody has used.
+      await tx.invoice.deleteMany({
+        where: { organizationId, projectId: id, project: { isSample: true } },
+      });
+      const result: { count: number } = await tx.project.deleteMany({
+        where: { id, organizationId },
+      });
+      if (result.count === 0) throw new NotFoundException("Project not found");
     });
-    if (result.count === 0) throw new NotFoundException("Project not found");
   }
 
   async getStatuses(organizationId: string) {

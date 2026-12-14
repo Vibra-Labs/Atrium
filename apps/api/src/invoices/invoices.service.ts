@@ -376,6 +376,13 @@ export class InvoicesService {
     }
 
     if (isTransitionToSent) {
+      if (invoice.projectId) {
+        // Sending the sample's invoice makes it a real project.
+        await this.prisma.project.updateMany({
+          where: { id: invoice.projectId, organizationId: orgId, isSample: true },
+          data: { isSample: false },
+        });
+      }
       this.notifications.notifyInvoiceSent(id);
     }
 

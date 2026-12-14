@@ -23,6 +23,9 @@ const mockPrisma = {
     delete: mock((args: PrismaArgs): Promise<unknown> => Promise.resolve({ id: args.where?.id })),
     deleteMany: mock((): Promise<unknown> => Promise.resolve({ count: 1 })),
   },
+  invoice: {
+    deleteMany: mock((): Promise<unknown> => Promise.resolve({ count: 0 })),
+  },
   projectClient: {
     findMany: mock((_args: unknown): Promise<unknown> => Promise.resolve([] as { userId: string }[])),
     deleteMany: mock((): Promise<unknown> => Promise.resolve({ count: 0 })),
@@ -294,6 +297,29 @@ describe("ProjectsService", () => {
     expect(mockContactSync.linkProjectClients).toHaveBeenCalledWith("p1", "org-1", ["u1"]);
   });
 
+  it("giving the sample project a client makes it a real project", async () => {
+    mockPrisma.project.findFirst.mockReturnValue(
+      Promise.resolve({ id: "p1", organizationId: "org-1", archivedAt: null, isSample: true }),
+    );
+    mockPrisma.member.count.mockReturnValue(Promise.resolve(1));
+
+    await service.update("p1", { clientUserIds: ["u1"] }, "org-1");
+
+    const data = (mockPrisma.project.update.mock.calls.at(-1) as unknown as [{ data: Record<string, unknown> }])[0].data;
+    expect(data.isSample).toBe(false);
+  });
+
+  it("taking every client off a project does not touch the sample flag", async () => {
+    mockPrisma.project.findFirst.mockReturnValue(
+      Promise.resolve({ id: "p1", organizationId: "org-1", archivedAt: null }),
+    );
+
+    await service.update("p1", { clientUserIds: [] }, "org-1");
+
+    const data = (mockPrisma.project.update.mock.calls.at(-1) as unknown as [{ data: Record<string, unknown> }])[0].data;
+    expect(data).not.toHaveProperty("isSample");
+  });
+
   it("update ends the contact links of clients taken off the project", async () => {
     mockPrisma.project.findFirst.mockReturnValue(
       Promise.resolve({ id: "p1", organizationId: "org-1", archivedAt: null }),
@@ -400,6 +426,14 @@ describe("ProjectsService", () => {
     await service.remove("1", "org-1");
     expect(mockPrisma.project.deleteMany).toHaveBeenCalledWith({
       where: { id: "1", organizationId: "org-1" },
+    });
+  });
+
+  it("remove also deletes a sample's invoices, which can never have been sent", async () => {
+    await service.remove("1", "org-1");
+    // A real project's invoices are kept (their project is just cleared).
+    expect(mockPrisma.invoice.deleteMany).toHaveBeenCalledWith({
+      where: { organizationId: "org-1", projectId: "1", project: { isSample: true } },
     });
   });
 
@@ -650,6 +684,21 @@ describe("ProjectsService", () => {
       expect(mockPrisma.taskLabel.createMany).not.toHaveBeenCalled();
       // Labels on the project are still copied
       expect(mockPrisma.projectLabel.createMany).toHaveBeenCalled();
+    });
+
+    it("a copy of the sample is a real project", async () => {
+      mockPrisma.project.findFirst.mockReturnValue(Promise.resolve({ ...sourceProject, isSample: true }));
+      mockPrisma.project.create.mockReturnValue(
+        Promise.resolve({ id: "new-s", name: "Mine", organizationId: "org-1" }),
+      );
+      mockPrisma.project.findUnique.mockReturnValue(
+        Promise.resolve({ id: "new-s", name: "Mine", organizationId: "org-1", clients: [] }),
+      );
+
+      await service.duplicate("src-1", { name: "Mine", includeTasks: false }, "org-1");
+
+      const data = (mockPrisma.project.create.mock.calls.at(-1) as unknown as [{ data: Record<string, unknown> }])[0].data;
+      expect(data).not.toHaveProperty("isSample");
     });
 
     it("copies clients when includeClients is true", async () => {

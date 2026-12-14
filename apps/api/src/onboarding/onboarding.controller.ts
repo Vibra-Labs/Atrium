@@ -22,6 +22,7 @@ import { PlanOffersService } from "../plan-offers/plan-offers.service";
 import { publicApiUrl } from "../common/helpers/public-api-url";
 import { PrismaService } from "../prisma/prisma.service";
 import { RedditConversionsService } from "./reddit-conversions";
+import { SampleProjectService } from "./sample-project";
 
 @Controller("onboarding")
 @Public()
@@ -36,6 +37,7 @@ export class OnboardingController {
     private planOffers: PlanOffersService,
     private prisma: PrismaService,
     private reddit: RedditConversionsService,
+    private sampleProject: SampleProjectService,
   ) {}
 
   @Post("signup")
@@ -80,6 +82,9 @@ export class OnboardingController {
         (err.message as string) || "Signup failed",
       );
     }
+
+    const signupData: { user?: { id?: string } } | null = await signupRes.json().catch(() => null);
+    const userId: string | undefined = signupData?.user?.id;
 
     // 2. Extract session cookies from signup response
     const setCookies = signupRes.headers.getSetCookie?.() ?? [];
@@ -180,6 +185,15 @@ export class OnboardingController {
         userAgent,
         attribution: body.attribution,
       });
+    }
+
+    // 4c. Give the workspace an example project to look around. Must not fail the signup.
+    if (orgId && userId) {
+      try {
+        await this.sampleProject.seed(orgId, userId);
+      } catch (err) {
+        this.logger.error({ err, orgId }, "Failed to seed the sample project");
+      }
     }
 
     // 5. Forward all cookies to client

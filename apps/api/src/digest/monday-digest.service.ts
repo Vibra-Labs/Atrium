@@ -49,7 +49,8 @@ export class MondayDigestService {
       status: { in: ["open", "in_progress"] },
       dueDate: { lte: new Date(now.getTime() + WEEK_MS) },
       OR: [{ assigneeId: userId }, { assigneeId: null }],
-      project: { archivedAt: null },
+      // The sample project's made-up tasks are not real work to remind anyone about.
+      project: { archivedAt: null, isSample: false },
       internal: false,
     };
     // Unread notifications cover what clients did: comments, requests, signatures, payments.

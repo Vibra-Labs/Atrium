@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { createOwner } from "./helpers";
+import { createOwner, getCsrfTokenFromContext, inviteAndAcceptClient } from "./helpers";
 
 const API_URL = "http://localhost:3001";
 const WEB_URL = "http://localhost:3000";
@@ -8,15 +8,18 @@ const WEB_URL = "http://localhost:3000";
 // what a client sees before setting anything up.
 
 test.describe("sample project", () => {
+  test.setTimeout(120000);
+
   test("a new workspace has a labelled sample that is free and can be deleted", async ({ browser }) => {
     const { context, page } = await createOwner(browser, "sample-owner");
-    const invoiceNumbers = async (): Promise<string[]> => {
+    type InvoiceRow = { id: string; invoiceNumber: string };
+    const invoices = async (): Promise<InvoiceRow[]> => {
       const res = await page.request.get(`${API_URL}/api/invoices`);
       expect(res.ok()).toBe(true);
-      const body: { invoiceNumber: string }[] | { data: { invoiceNumber: string }[] } = await res.json();
-      const list: { invoiceNumber: string }[] = Array.isArray(body) ? body : body.data;
-      return list.map((i) => i.invoiceNumber);
+      const body: InvoiceRow[] | { data: InvoiceRow[] } = await res.json();
+      return Array.isArray(body) ? body : body.data;
     };
+    const invoiceNumbers = async (): Promise<string[]> => (await invoices()).map((i) => i.invoiceNumber);
 
     await page.goto(`${WEB_URL}/dashboard/projects`);
     const row = page.getByRole("link", { name: /Website Redesign \(Sample\)/ });
@@ -50,14 +53,53 @@ test.describe("sample project", () => {
     const events: { projectId: string | null }[] = await calendar.json();
     expect(events.filter((e) => e.projectId === projectId)).toHaveLength(0);
 
-    // The sample can't be shared with real clients: no picker, and the API refuses.
+    // View as client (the owner previewing as themselves) shows the sample's draft invoice.
+    const session: { user: { id: string } } = await (await page.request.get(`${API_URL}/api/auth/get-session`)).json();
+    const preview = await page.request.get(`${API_URL}/api/invoices/mine?projectId=${projectId}`, {
+      headers: { "x-preview-as": session.user.id },
+    });
+    expect(preview.ok()).toBe(true);
+    const previewBody: { data: { invoiceNumber: string }[] } = await preview.json();
+    expect(previewBody.data.map((i) => i.invoiceNumber)).toContain("INV-0000");
+
+    // Nobody can receive it, so it can't be sent (and never counts as revenue).
+    const headers: Record<string, string> = { "x-csrf-token": await getCsrfTokenFromContext(context) };
+    const sampleInvoice: InvoiceRow | undefined = (await invoices()).find((i) => i.invoiceNumber === "INV-0000");
+    expect(sampleInvoice).toBeTruthy();
+    const send = await page.request.put(`${API_URL}/api/invoices/${sampleInvoice?.id}`, {
+      data: { status: "sent" },
+      headers,
+    });
+    expect(send.status()).toBe(400);
+    expect(await send.text()).toContain("sample project");
+
+    // The sample can't be shared with a real client: no picker, and the API refuses.
     await expect(page.getByTestId("sample-clients-note")).toBeAttached();
+    const { clientEmail } = await inviteAndAcceptClient(browser, page, "sample-client");
+    const clients: { data?: { userId: string; user: { email: string } }[] } = await (
+      await page.request.get(`${API_URL}/api/clients?limit=100`)
+    ).json();
+    const clientUserId: string | undefined = clients.data?.find((m) => m.user.email === clientEmail)?.userId;
+    expect(clientUserId).toBeTruthy();
     const share = await page.request.put(`${API_URL}/api/projects/${projectId}`, {
-      data: { clientUserIds: [projectId] },
-      headers: { "x-csrf-token": (await context.cookies()).find((c) => c.name === "csrf-token")?.value ?? "" },
+      data: { clientUserIds: [clientUserId] },
+      headers,
     });
     expect(share.status()).toBe(400);
     expect(await share.text()).toContain("sample project");
+
+    // A copy of the sample is a real project: it counts toward the plan.
+    const copy = await page.request.post(`${API_URL}/api/projects/${projectId}/duplicate`, {
+      data: { name: "My first project", includeTasks: false },
+      headers,
+    });
+    expect(copy.ok()).toBe(true);
+    const copyBody: { isSample: boolean; description: string | null } = await copy.json();
+    expect(copyBody.isSample).toBe(false);
+    expect(copyBody.description).toBeNull();
+    expect((await (await page.request.get(`${API_URL}/api/billing/subscription`)).json()).usage.projects).toBe(1);
+
+    await page.goto(`${WEB_URL}/dashboard/projects/${projectId}`);
 
     await page.getByRole("button", { name: "Delete sample" }).click();
     await page.getByRole("button", { name: "Delete sample" }).last().click();

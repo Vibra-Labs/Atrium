@@ -31,6 +31,12 @@ function parsePaidAt(value: string): Date {
 // Statuses a portal client must never see (list, detail, PDF).
 export const CLIENT_HIDDEN_STATUSES: string[] = ["draft", "cancelled"];
 
+// What a client sees. The sample project's draft also shows, so an owner trying View as
+// client sees an invoice; the sample can't have clients, so nobody else ever sees it.
+const CLIENT_VISIBLE: { OR: ({ status: { notIn: string[] } } | { status: "draft"; project: { isSample: true } })[] } = {
+  OR: [{ status: { notIn: CLIENT_HIDDEN_STATUSES } }, { status: "draft", project: { isSample: true } }],
+};
+
 @Injectable()
 export class InvoicesService {
   private readonly logger = new Logger(InvoicesService.name);
@@ -246,7 +252,7 @@ export class InvoicesService {
     const where = {
       organizationId: orgId,
       projectId: { in: projectIds },
-      status: { notIn: CLIENT_HIDDEN_STATUSES },
+      ...CLIENT_VISIBLE,
     };
 
     const [data, total] = await Promise.all([
@@ -263,8 +269,8 @@ export class InvoicesService {
 
   async findOneMine(id: string, userId: string, orgId: string, isPrivileged = false) {
     const invoice = await this.prisma.invoice.findFirst({
-      // Same visibility as findMine: clients never see drafts or cancelled invoices.
-      where: { id, organizationId: orgId, status: { notIn: CLIENT_HIDDEN_STATUSES } },
+      // Same visibility as findMine.
+      where: { id, organizationId: orgId, ...CLIENT_VISIBLE },
       include: {
         lineItems: true,
         uploadedFile: true,
@@ -292,9 +298,14 @@ export class InvoicesService {
   async update(id: string, dto: UpdateInvoiceDto, orgId: string) {
     const invoice = await this.prisma.invoice.findFirst({
       where: { id, organizationId: orgId },
-      include: { lineItems: true },
+      include: { lineItems: true, project: { select: { isSample: true } } },
     });
     if (!invoice) throw new NotFoundException("Invoice not found");
+
+    // Nobody can receive the sample's invoices, and a sent one would count as real revenue.
+    if (dto.status === "sent" && invoice.project?.isSample) {
+      throw new BadRequestException("This invoice is on the sample project, so it can't be sent.");
+    }
 
     if (dto.status && dto.status !== invoice.status) {
       const allowedTransitions: Record<string, string[]> = {

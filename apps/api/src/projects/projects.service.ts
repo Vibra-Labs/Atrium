@@ -4,7 +4,6 @@ import {
   Logger,
   NotFoundException,
 } from "@nestjs/common";
-import { SAMPLE_INVOICE_NUMBER } from "../onboarding/sample-project";
 import type { OnApplicationBootstrap } from "@nestjs/common";
 import { randomUUID } from "crypto";
 import * as Sentry from "@sentry/nestjs";
@@ -533,7 +532,8 @@ export class ProjectsService implements OnApplicationBootstrap {
       const newProject = await tx.project.create({
         data: {
           name: dto.name,
-          description: source.description,
+          // The sample's description only explains the sample.
+          description: source.isSample ? null : source.description,
           startDate: source.startDate,
           endDate: source.endDate,
           organizationId,
@@ -612,16 +612,9 @@ export class ProjectsService implements OnApplicationBootstrap {
 
   async remove(id: string, organizationId: string) {
     await this.prisma.$transaction(async (tx) => {
-      // Invoices outlive their project. The one exception is the sample's own
-      // seeded draft; anything else on the sample is kept like a real project's.
+      // Invoices outlive their project, except the sample's: they can never be sent.
       await tx.invoice.deleteMany({
-        where: {
-          organizationId,
-          projectId: id,
-          project: { isSample: true },
-          invoiceNumber: SAMPLE_INVOICE_NUMBER,
-          status: "draft",
-        },
+        where: { organizationId, projectId: id, project: { isSample: true } },
       });
       const result: { count: number } = await tx.project.deleteMany({
         where: { id, organizationId },

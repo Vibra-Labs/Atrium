@@ -420,17 +420,11 @@ describe("ProjectsService", () => {
     });
   });
 
-  it("remove also deletes the seeded draft invoice of a sample, and nothing else", async () => {
+  it("remove also deletes a sample's invoices, which can never have been sent", async () => {
     await service.remove("1", "org-1");
-    // Any other invoice on the sample (sent, paid, made by the owner) is kept, like a real project's.
+    // A real project's invoices are kept (their project is just cleared).
     expect(mockPrisma.invoice.deleteMany).toHaveBeenCalledWith({
-      where: {
-        organizationId: "org-1",
-        projectId: "1",
-        project: { isSample: true },
-        invoiceNumber: "INV-0000",
-        status: "draft",
-      },
+      where: { organizationId: "org-1", projectId: "1", project: { isSample: true } },
     });
   });
 
@@ -696,6 +690,22 @@ describe("ProjectsService", () => {
       expect(mockPrisma.taskLabel.createMany).not.toHaveBeenCalled();
       // Labels on the project are still copied
       expect(mockPrisma.projectLabel.createMany).toHaveBeenCalled();
+    });
+
+    it("a copy of the sample is a real project without the sample's instructions", async () => {
+      mockPrisma.project.findFirst.mockReturnValue(Promise.resolve({ ...sourceProject, isSample: true }));
+      mockPrisma.project.create.mockReturnValue(
+        Promise.resolve({ id: "new-s", name: "Mine", organizationId: "org-1" }),
+      );
+      mockPrisma.project.findUnique.mockReturnValue(
+        Promise.resolve({ id: "new-s", name: "Mine", organizationId: "org-1", clients: [] }),
+      );
+
+      await service.duplicate("src-1", { name: "Mine", includeTasks: false }, "org-1");
+
+      const data = (mockPrisma.project.create.mock.calls.at(-1) as unknown as [{ data: Record<string, unknown> }])[0].data;
+      expect(data.description).toBeNull();
+      expect(data).not.toHaveProperty("isSample");
     });
 
     it("copies clients when includeClients is true", async () => {

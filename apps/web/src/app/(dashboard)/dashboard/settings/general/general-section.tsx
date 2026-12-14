@@ -5,6 +5,7 @@ import { apiFetch } from "@/lib/api";
 import { useToast } from "@/components/toast";
 import { Mail, HardDrive, Send, BarChart2, Clock } from "lucide-react";
 import { enableSentry } from "@/lib/sentry";
+import { useAppConfig } from "@/lib/app-config";
 import { SMTP_DEFAULT_PORTS } from "@atrium/shared";
 import type { SmtpSecurity } from "@atrium/shared";
 
@@ -67,6 +68,9 @@ export function GeneralSection(): React.ReactElement {
   const [saving, setSaving] = useState<boolean>(false);
   const [testingEmail, setTestingEmail] = useState<boolean>(false);
   const { success, error: showError } = useToast();
+  // On the hosted service Atrium already sends every workspace's email, so its own settings are optional and tucked away.
+  const hosted: boolean = useAppConfig()?.billingEnabled === true;
+  const [ownEmailOpen, setOwnEmailOpen] = useState<boolean>(false);
 
   const [editedApiKey, setEditedApiKey] = useState<boolean>(false);
   const [editedSmtpPass, setEditedSmtpPass] = useState<boolean>(false);
@@ -82,6 +86,8 @@ export function GeneralSection(): React.ReactElement {
         setHasResendApiKey(!!data.resendApiKey);
         setHasSmtpPass(!!data.smtpPass);
         setSettings(data);
+        // A workspace that already has its own email settings sees them without opening anything.
+        setOwnEmailOpen(!!data.emailProvider);
         setLoading(false);
       })
       .catch((err) => {
@@ -160,6 +166,148 @@ export function GeneralSection(): React.ReactElement {
 
   if (loading) return <div>Loading...</div>;
 
+  const emailFields: React.ReactElement = (
+    <>
+      <div className="space-y-2">
+        <label className="text-sm font-medium">Email Provider</label>
+        <select
+          value={settings.emailProvider ?? ""}
+          onChange={(e) =>
+            setSettings({ ...settings, emailProvider: e.target.value || null })
+          }
+          className="w-full px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)]"
+        >
+          <option value="">None (disabled)</option>
+          <option value="resend">Resend</option>
+          <option value="smtp">SMTP</option>
+        </select>
+      </div>
+
+      <div className="space-y-2">
+        <label className="text-sm font-medium">From Email</label>
+        <input
+          type="email"
+          placeholder="noreply@example.com"
+          value={settings.emailFrom ?? ""}
+          onChange={(e) => setSettings({ ...settings, emailFrom: e.target.value })}
+          className="w-full px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)]"
+        />
+        <p className="text-xs text-[var(--muted-foreground)]">
+          The sender address for outgoing emails.
+        </p>
+      </div>
+
+      {settings.emailProvider === "resend" && (
+        <div className="space-y-2 p-4 border border-[var(--border)] rounded-lg">
+          <label className="text-sm font-medium">Resend API Key</label>
+          <input
+            type="password"
+            placeholder={hasResendApiKey ? "Enter new key to replace" : "re_xxxxxxxx"}
+            value={editedApiKey ? (settings.resendApiKey ?? "") : ""}
+            onChange={(e) => {
+              setEditedApiKey(true);
+              setSettings({ ...settings, resendApiKey: e.target.value });
+            }}
+            className="w-full px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)]"
+          />
+          {!editedApiKey && hasResendApiKey && (
+            <p className="text-xs text-[var(--muted-foreground)]">
+              An API key is already configured. Enter a new value to replace it.
+            </p>
+          )}
+        </div>
+      )}
+
+      {settings.emailProvider === "smtp" && (
+        <div className="space-y-3 p-4 border border-[var(--border)] rounded-lg">
+          <div className="space-y-2">
+            <label className="text-sm font-medium">SMTP Host</label>
+            <input
+              type="text"
+              placeholder="smtp.example.com"
+              value={settings.smtpHost ?? ""}
+              onChange={(e) => setSettings({ ...settings, smtpHost: e.target.value })}
+              className="w-full px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)]"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-2">
+              <label htmlFor="smtp-security" className="text-sm font-medium">Security</label>
+              <select
+                id="smtp-security"
+                value={settings.smtpSecurity}
+                onChange={(e) => setSettings(withSmtpSecurity(settings, e.target.value as SmtpSecurity))}
+                className="w-full px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)]"
+              >
+                {SMTP_SECURITY_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-2">
+              <label htmlFor="smtp-port" className="text-sm font-medium">Port</label>
+              <input
+                id="smtp-port"
+                type="number"
+                value={smtpPort(settings)}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    smtpPort: e.target.value ? parseInt(e.target.value, 10) : null,
+                  })
+                }
+                className="w-full px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)]"
+              />
+            </div>
+          </div>
+          <p className="text-xs text-[var(--muted-foreground)]">
+            Most providers use STARTTLS on port 587 or SSL/TLS on port 465. Change the port if yours differs.
+          </p>
+          <div className="space-y-2">
+            <label className="text-sm font-medium">Username</label>
+            <input
+              type="text"
+              placeholder="SMTP username"
+              value={settings.smtpUser ?? ""}
+              onChange={(e) => setSettings({ ...settings, smtpUser: e.target.value })}
+              className="w-full px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)]"
+            />
+          </div>
+          <div className="space-y-2">
+            <label className="text-sm font-medium">Password</label>
+            <input
+              type="password"
+              placeholder={hasSmtpPass ? "Enter new password to replace" : "SMTP password"}
+              value={editedSmtpPass ? (settings.smtpPass ?? "") : ""}
+              onChange={(e) => {
+                setEditedSmtpPass(true);
+                setSettings({ ...settings, smtpPass: e.target.value });
+              }}
+              className="w-full px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)]"
+            />
+            {!editedSmtpPass && hasSmtpPass && (
+              <p className="text-xs text-[var(--muted-foreground)]">
+                A password is already configured. Enter a new value to replace it.
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+
+      {settings.emailProvider && (
+        <button
+          type="button"
+          onClick={handleTestEmail}
+          disabled={testingEmail}
+          className="flex items-center gap-2 px-4 py-2 border border-[var(--border)] rounded-lg text-sm font-medium hover:bg-[var(--muted)] transition-colors"
+        >
+          <Send size={16} />
+          {testingEmail ? "Sending..." : "Send Test Email"}
+        </button>
+      )}
+    </>
+  );
+
   return (
     <div className="max-w-lg divide-y divide-[var(--border)]">
       <form onSubmit={handleSave} className="space-y-0">
@@ -168,146 +316,28 @@ export function GeneralSection(): React.ReactElement {
             <Mail size={18} />
             <h2 className="text-base font-semibold">Email</h2>
           </div>
-          <p className="text-sm text-[var(--muted-foreground)]">
-            Configure how Atrium sends emails (invitations, password resets, etc.)
-          </p>
-
-          <div className="space-y-2">
-            <label className="text-sm font-medium">Email Provider</label>
-            <select
-              value={settings.emailProvider ?? ""}
-              onChange={(e) =>
-                setSettings({ ...settings, emailProvider: e.target.value || null })
-              }
-              className="w-full px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)]"
-            >
-              <option value="">None (disabled)</option>
-              <option value="resend">Resend</option>
-              <option value="smtp">SMTP</option>
-            </select>
-          </div>
-
-          <div className="space-y-2">
-            <label className="text-sm font-medium">From Email</label>
-            <input
-              type="email"
-              placeholder="noreply@example.com"
-              value={settings.emailFrom ?? ""}
-              onChange={(e) => setSettings({ ...settings, emailFrom: e.target.value })}
-              className="w-full px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)]"
-            />
-            <p className="text-xs text-[var(--muted-foreground)]">
-              The sender address for outgoing emails.
+          {hosted ? (
+            <p className="text-sm text-[var(--muted-foreground)]">
+              Email is already set up. Atrium sends your invites, notifications and invoices for you. Only add your own
+              mail settings if you want emails to come from your own domain.
             </p>
-          </div>
-
-          {settings.emailProvider === "resend" && (
-            <div className="space-y-2 p-4 border border-[var(--border)] rounded-lg">
-              <label className="text-sm font-medium">Resend API Key</label>
-              <input
-                type="password"
-                placeholder={hasResendApiKey ? "Enter new key to replace" : "re_xxxxxxxx"}
-                value={editedApiKey ? (settings.resendApiKey ?? "") : ""}
-                onChange={(e) => {
-                  setEditedApiKey(true);
-                  setSettings({ ...settings, resendApiKey: e.target.value });
-                }}
-                className="w-full px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)]"
-              />
-              {!editedApiKey && hasResendApiKey && (
-                <p className="text-xs text-[var(--muted-foreground)]">
-                  An API key is already configured. Enter a new value to replace it.
-                </p>
-              )}
-            </div>
+          ) : (
+            <p className="text-sm text-[var(--muted-foreground)]">
+              Configure how Atrium sends emails (invitations, password resets, etc.)
+            </p>
           )}
 
-          {settings.emailProvider === "smtp" && (
-            <div className="space-y-3 p-4 border border-[var(--border)] rounded-lg">
-              <div className="space-y-2">
-                <label className="text-sm font-medium">SMTP Host</label>
-                <input
-                  type="text"
-                  placeholder="smtp.example.com"
-                  value={settings.smtpHost ?? ""}
-                  onChange={(e) => setSettings({ ...settings, smtpHost: e.target.value })}
-                  className="w-full px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)]"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-2">
-                  <label htmlFor="smtp-security" className="text-sm font-medium">Security</label>
-                  <select
-                    id="smtp-security"
-                    value={settings.smtpSecurity}
-                    onChange={(e) => setSettings(withSmtpSecurity(settings, e.target.value as SmtpSecurity))}
-                    className="w-full px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)]"
-                  >
-                    {SMTP_SECURITY_OPTIONS.map((option) => (
-                      <option key={option.value} value={option.value}>{option.label}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="space-y-2">
-                  <label htmlFor="smtp-port" className="text-sm font-medium">Port</label>
-                  <input
-                    id="smtp-port"
-                    type="number"
-                    value={smtpPort(settings)}
-                    onChange={(e) =>
-                      setSettings({
-                        ...settings,
-                        smtpPort: e.target.value ? parseInt(e.target.value, 10) : null,
-                      })
-                    }
-                    className="w-full px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)]"
-                  />
-                </div>
-              </div>
-              <p className="text-xs text-[var(--muted-foreground)]">
-                Most providers use STARTTLS on port 587 or SSL/TLS on port 465. Change the port if yours differs.
-              </p>
-              <div className="space-y-2">
-                <label className="text-sm font-medium">Username</label>
-                <input
-                  type="text"
-                  placeholder="SMTP username"
-                  value={settings.smtpUser ?? ""}
-                  onChange={(e) => setSettings({ ...settings, smtpUser: e.target.value })}
-                  className="w-full px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)]"
-                />
-              </div>
-              <div className="space-y-2">
-                <label className="text-sm font-medium">Password</label>
-                <input
-                  type="password"
-                  placeholder={hasSmtpPass ? "Enter new password to replace" : "SMTP password"}
-                  value={editedSmtpPass ? (settings.smtpPass ?? "") : ""}
-                  onChange={(e) => {
-                    setEditedSmtpPass(true);
-                    setSettings({ ...settings, smtpPass: e.target.value });
-                  }}
-                  className="w-full px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)]"
-                />
-                {!editedSmtpPass && hasSmtpPass && (
-                  <p className="text-xs text-[var(--muted-foreground)]">
-                    A password is already configured. Enter a new value to replace it.
-                  </p>
-                )}
-              </div>
-            </div>
-          )}
-
-          {settings.emailProvider && (
-            <button
-              type="button"
-              onClick={handleTestEmail}
-              disabled={testingEmail}
-              className="flex items-center gap-2 px-4 py-2 border border-[var(--border)] rounded-lg text-sm font-medium hover:bg-[var(--muted)] transition-colors"
+          {hosted ? (
+            <details
+              open={ownEmailOpen}
+              onToggle={(e) => setOwnEmailOpen(e.currentTarget.open)}
+              className="rounded-lg border border-[var(--border)] px-4 py-3"
             >
-              <Send size={16} />
-              {testingEmail ? "Sending..." : "Send Test Email"}
-            </button>
+              <summary className="cursor-pointer text-sm font-medium">Use my own email (optional)</summary>
+              <div className="space-y-4 pt-4">{emailFields}</div>
+            </details>
+          ) : (
+            emailFields
           )}
         </section>
 

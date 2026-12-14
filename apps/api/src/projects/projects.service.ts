@@ -441,6 +441,10 @@ export class ProjectsService implements OnApplicationBootstrap {
     if (data.clientUserIds?.length && existing.pursuit && existing.pursuit.outcome !== "won") {
       throw new BadRequestException("Mark it won to give portal access");
     }
+    // The sample is free, so it can't become an extra real client project.
+    if (data.clientUserIds?.length && existing.isSample) {
+      throw new BadRequestException("This is a sample project. Create your own project to give clients access.");
+    }
 
     const { clientUserIds, startDate, endDate, ...rest } = data;
     const dateFields: ProjectUpdateInput = {};

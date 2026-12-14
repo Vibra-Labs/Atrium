@@ -297,6 +297,20 @@ describe("ProjectsService", () => {
     expect(mockContactSync.linkProjectClients).toHaveBeenCalledWith("p1", "org-1", ["u1"]);
   });
 
+  it("update refuses to give clients access to the sample project", async () => {
+    // The sample is free, so it must not become an extra real client project.
+    mockPrisma.project.findFirst.mockReturnValue(
+      Promise.resolve({ id: "p1", organizationId: "org-1", archivedAt: null, isSample: true }),
+    );
+    mockPrisma.member.count.mockReturnValue(Promise.resolve(1));
+    mockContactSync.linkProjectClients.mockClear();
+
+    await expect(service.update("p1", { clientUserIds: ["u1"] }, "org-1")).rejects.toThrow(
+      "Create your own project to give clients access",
+    );
+    expect(mockContactSync.linkProjectClients).not.toHaveBeenCalled();
+  });
+
   it("update ends the contact links of clients taken off the project", async () => {
     mockPrisma.project.findFirst.mockReturnValue(
       Promise.resolve({ id: "p1", organizationId: "org-1", archivedAt: null }),

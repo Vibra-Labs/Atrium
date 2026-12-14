@@ -830,7 +830,16 @@ export default function ProjectDetailPage() {
               <ChevronDown size={14} className="shrink-0 text-[var(--muted-foreground)] transition-transform group-open:rotate-180" />
             </summary>
             <div className="mt-4 divide-y divide-[var(--border)]">
-              {!isPursuit && (
+              {/* The sample is free, so it can't be shared with real clients. */}
+              {project.isSample && (
+                <div className="py-4 first:pt-0 last:pb-0 space-y-1" data-testid="sample-clients-note">
+                  <h3 className="text-xs font-medium text-[var(--muted-foreground)]">Clients</h3>
+                  <p className="text-xs text-[var(--muted-foreground)]">
+                    Clients can&apos;t be added to the sample. Create your own project to share it with a client.
+                  </p>
+                </div>
+              )}
+              {!isPursuit && !project.isSample && (
                 <div className="py-4 first:pt-0 last:pb-0 space-y-3">
                   <h3 className="text-xs font-medium text-[var(--muted-foreground)]">
                     Clients{assignedIds.size > 0 && ` (${assignedIds.size})`}

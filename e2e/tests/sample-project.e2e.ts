@@ -40,6 +40,15 @@ test.describe("sample project", () => {
     expect((Array.isArray(taskBody) ? taskBody : taskBody.data).length).toBeGreaterThan(0);
     expect(await invoiceNumbers()).toContain("INV-0000");
 
+    // The sample can't be shared with real clients: no picker, and the API refuses.
+    await expect(page.getByTestId("sample-clients-note")).toBeAttached();
+    const share = await page.request.put(`${API_URL}/api/projects/${projectId}`, {
+      data: { clientUserIds: [projectId] },
+      headers: { "x-csrf-token": (await context.cookies()).find((c) => c.name === "csrf-token")?.value ?? "" },
+    });
+    expect(share.status()).toBe(400);
+    expect(await share.text()).toContain("sample project");
+
     await page.getByRole("button", { name: "Delete sample" }).click();
     await page.getByRole("button", { name: "Delete sample" }).last().click();
     await expect(page).toHaveURL(/\/dashboard\/projects$/, { timeout: 15000 });

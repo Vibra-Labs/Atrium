@@ -13,7 +13,7 @@ test.describe("sample project", () => {
     const invoiceNumbers = async (): Promise<string[]> => {
       const res = await page.request.get(`${API_URL}/api/invoices`);
       expect(res.ok()).toBe(true);
-      const body = await res.json();
+      const body: { invoiceNumber: string }[] | { data: { invoiceNumber: string }[] } = await res.json();
       const list: { invoiceNumber: string }[] = Array.isArray(body) ? body : body.data;
       return list.map((i) => i.invoiceNumber);
     };
@@ -36,7 +36,7 @@ test.describe("sample project", () => {
     const projectId: string = page.url().split("/").pop() ?? "";
     const tasks = await page.request.get(`${API_URL}/api/tasks/project/${projectId}`);
     expect(tasks.ok()).toBe(true);
-    const taskBody = await tasks.json();
+    const taskBody: unknown[] | { data: unknown[] } = await tasks.json();
     expect((Array.isArray(taskBody) ? taskBody : taskBody.data).length).toBeGreaterThan(0);
     expect(await invoiceNumbers()).toContain("INV-0000");
 

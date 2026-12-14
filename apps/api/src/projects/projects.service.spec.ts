@@ -406,11 +406,27 @@ describe("ProjectsService", () => {
     });
   });
 
-  it("remove also deletes a sample project's draft invoice, and only a sample's", async () => {
+  it("remove also deletes the seeded draft invoice of a sample, and nothing else", async () => {
     await service.remove("1", "org-1");
+    // Any other invoice on the sample (sent, paid, made by the owner) is kept, like a real project's.
     expect(mockPrisma.invoice.deleteMany).toHaveBeenCalledWith({
-      where: { organizationId: "org-1", projectId: "1", project: { isSample: true } },
+      where: {
+        organizationId: "org-1",
+        projectId: "1",
+        project: { isSample: true },
+        invoiceNumber: "INV-0000",
+        status: "draft",
+      },
     });
+  });
+
+  it("getStats leaves the sample project out of the project counts", async () => {
+    mockPrisma.project.count = mock((): Promise<unknown> => Promise.resolve(0));
+    await service.getStats("org-1");
+    const wheres = (mockPrisma.project.count as unknown as { mock: { calls: [{ where: Record<string, unknown> }][] } })
+      .mock.calls.map((c) => c[0].where);
+    expect(wheres).toHaveLength(4);
+    for (const where of wheres) expect(where.isSample).toBe(false);
   });
 
   describe("findAll inactive projects", () => {

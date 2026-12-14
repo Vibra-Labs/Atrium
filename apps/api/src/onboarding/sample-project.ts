@@ -132,7 +132,7 @@ export class SampleProjectService {
 
     const plan: SampleProjectPlan = buildSampleProject(now);
     await this.prisma.$transaction(async (tx) => {
-      const project = await tx.project.create({
+      const project: { id: string } = await tx.project.create({
         data: { ...plan.project, organizationId },
         select: { id: true },
       });
@@ -160,7 +160,7 @@ export class SampleProjectService {
         });
       }
 
-      const file = await tx.file.create({
+      const file: { id: string } = await tx.file.create({
         data: { ...plan.file, projectId, organizationId, uploadedById: ownerId },
         select: { id: true },
       });

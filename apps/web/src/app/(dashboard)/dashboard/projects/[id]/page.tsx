@@ -447,8 +447,8 @@ export default function ProjectDetailPage() {
     }
   };
 
-  const handleDeleteSample = async () => {
-    const ok = await confirm({
+  const handleDeleteSample = async (): Promise<void> => {
+    const ok: boolean = await confirm({
       title: "Delete sample project",
       message: "Delete the sample project and its example tasks, update, file and invoice?",
       confirmLabel: "Delete sample",

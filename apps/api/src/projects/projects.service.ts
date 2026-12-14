@@ -4,6 +4,7 @@ import {
   Logger,
   NotFoundException,
 } from "@nestjs/common";
+import { SAMPLE_INVOICE_NUMBER } from "../onboarding/sample-project";
 import type { OnApplicationBootstrap } from "@nestjs/common";
 import { randomUUID } from "crypto";
 import * as Sentry from "@sentry/nestjs";
@@ -606,14 +607,23 @@ export class ProjectsService implements OnApplicationBootstrap {
   }
 
   async remove(id: string, organizationId: string) {
-    // A real project's invoices outlive it; the sample's draft invoice goes with it.
-    await this.prisma.invoice.deleteMany({
-      where: { organizationId, projectId: id, project: { isSample: true } },
+    await this.prisma.$transaction(async (tx) => {
+      // Invoices outlive their project. The one exception is the sample's own
+      // seeded draft; anything else on the sample is kept like a real project's.
+      await tx.invoice.deleteMany({
+        where: {
+          organizationId,
+          projectId: id,
+          project: { isSample: true },
+          invoiceNumber: SAMPLE_INVOICE_NUMBER,
+          status: "draft",
+        },
+      });
+      const result = await tx.project.deleteMany({
+        where: { id, organizationId },
+      });
+      if (result.count === 0) throw new NotFoundException("Project not found");
     });
-    const result = await this.prisma.project.deleteMany({
-      where: { id, organizationId },
-    });
-    if (result.count === 0) throw new NotFoundException("Project not found");
   }
 
   async getStatuses(organizationId: string) {
@@ -626,16 +636,16 @@ export class ProjectsService implements OnApplicationBootstrap {
   async getStats(organizationId: string) {
     const [total, inProgress, inReview, completed, waitingReviews, waitingSignatures] = await Promise.all([
       this.prisma.project.count({
-        where: { organizationId, archivedAt: null, status: { not: PROJECT_STATUSES.CANCELLED }, ...NOT_OPEN_PURSUIT },
+        where: { organizationId, archivedAt: null, isSample: false, status: { not: PROJECT_STATUSES.CANCELLED }, ...NOT_OPEN_PURSUIT },
       }),
       this.prisma.project.count({
-        where: { organizationId, archivedAt: null, status: "in_progress", ...NOT_OPEN_PURSUIT },
+        where: { organizationId, archivedAt: null, isSample: false, status: "in_progress", ...NOT_OPEN_PURSUIT },
       }),
       this.prisma.project.count({
-        where: { organizationId, archivedAt: null, status: "in_review", ...NOT_OPEN_PURSUIT },
+        where: { organizationId, archivedAt: null, isSample: false, status: "in_review", ...NOT_OPEN_PURSUIT },
       }),
       this.prisma.project.count({
-        where: { organizationId, archivedAt: null, status: "completed", ...NOT_OPEN_PURSUIT },
+        where: { organizationId, archivedAt: null, isSample: false, status: "completed", ...NOT_OPEN_PURSUIT },
       }),
       this.prisma.document.count({
         where: {

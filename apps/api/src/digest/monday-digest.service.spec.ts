@@ -46,7 +46,7 @@ describe("MondayDigestService.collect", () => {
       status: { in: ["open", "in_progress"] },
       dueDate: { lte: NEXT_WEEK },
       OR: [{ assigneeId: "u1" }, { assigneeId: null }],
-      project: { archivedAt: null },
+      project: { archivedAt: null, isSample: false },
       internal: false,
     });
     expect(digest.tasks).toEqual([

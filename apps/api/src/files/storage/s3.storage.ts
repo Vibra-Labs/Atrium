@@ -69,10 +69,16 @@ export class S3Storage implements StorageProvider {
     };
   }
 
+  /**
+   * The stored ContentType is whatever the uploader claimed, so a presigned URL
+   * never serves it: the object always downloads as an opaque attachment.
+   */
   async getSignedUrl(key: string, expiresIn = 3600): Promise<string> {
     const command = new GetObjectCommand({
       Bucket: this.bucket,
       Key: key,
+      ResponseContentType: "application/octet-stream",
+      ResponseContentDisposition: "attachment",
     });
     return getSignedUrl(this.client, command, { expiresIn });
   }

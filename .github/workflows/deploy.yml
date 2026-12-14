@@ -3,6 +3,8 @@ name: Deploy
 on:
   push:
     branches: [main]
+    # Release tags (vX.Y.Z) publish versioned images that self-hosters can pin
+    tags: ["v*"]
   workflow_dispatch:
 
 jobs:
@@ -24,6 +26,18 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
+      - name: Image tags
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: vibralabs/atrium
+          tags: |
+            type=sha,format=long,prefix=
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
@@ -40,9 +54,8 @@ jobs:
             NEXT_PUBLIC_STRIPE_MODE=${{ vars.STRIPE_MODE || 'test' }}
             NEXT_PUBLIC_SENTRY_DSN=${{ secrets.NEXT_PUBLIC_SENTRY_DSN }}
             SENTRY_AUTH_TOKEN=${{ secrets.SENTRY_AUTH_TOKEN }}
-          tags: |
-            vibralabs/atrium:${{ github.sha }}
-            vibralabs/atrium:latest
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
           no-cache: true
 
       # The description drifted for eight months because this was only ever run

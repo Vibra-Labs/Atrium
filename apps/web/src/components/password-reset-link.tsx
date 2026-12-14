@@ -7,16 +7,18 @@ import { copyToClipboard } from "@/lib/clipboard";
 import { useConfirm } from "@/components/confirm-modal";
 import { useToast } from "@/components/toast";
 
+/** A link the admin shares themselves: only returned when this workspace can't send email. */
 export interface ResetLink {
   url: string;
   email: string;
-  emailSent: boolean;
-  emailViaOrgConfig: boolean;
 }
 
+type ResetResponse = { emailed: true; email: string } | ({ emailed: false } & ResetLink);
+
 /**
- * "Send password reset link" for a member (staff or portal client): confirms, asks the API for a
- * link, and keeps it so <ResetLinkModal> can show it for sharing when email isn't delivered.
+ * "Send password reset link" for a member (staff or portal client): confirms and asks the API to
+ * send one. When email works the link goes only to the person; otherwise the API returns it and
+ * <ResetLinkModal> shows it for the admin to share.
  */
 export function usePasswordReset(): {
   resetLink: ResetLink | null;
@@ -32,15 +34,19 @@ export function usePasswordReset(): {
   async function sendReset(memberId: string, email: string): Promise<void> {
     const ok = await confirm({
       title: "Send Password Reset Link",
-      message: `Generate a password reset link for ${email}? An email will also be sent if email delivery is configured. You'll see the link here so you can share it directly if needed.`,
+      message: `Send a password reset link to ${email}? If email isn't set up on this server, you'll get the link here to share with them yourself.`,
       confirmLabel: "Generate Link",
     });
     if (!ok) return;
     setResettingMemberId(memberId);
     try {
-      const res = await apiFetch<ResetLink>(`/clients/${memberId}/reset-password`, { method: "POST" });
-      setResetLink(res);
-      success(res.emailViaOrgConfig ? `Reset link emailed to ${res.email}` : `Reset link generated for ${res.email}`);
+      const res = await apiFetch<ResetResponse>(`/clients/${memberId}/reset-password`, { method: "POST" });
+      if (res.emailed) {
+        success(`Reset link emailed to ${res.email}`);
+      } else {
+        setResetLink({ url: res.url, email: res.email });
+        success(`Reset link generated for ${res.email}`);
+      }
     } catch (err) {
       console.error(err);
       showError(err instanceof Error ? err.message : "Failed to generate reset link");
@@ -93,18 +99,9 @@ export function ResetLinkModal({
           </button>
         </div>
 
-        <div
-          className={
-            resetLink.emailViaOrgConfig
-              ? "p-3 rounded-lg text-sm bg-green-50 text-green-800 border border-green-200"
-              : "p-3 rounded-lg text-sm bg-amber-50 text-amber-900 border border-amber-200"
-          }
-        >
-          {resetLink.emailViaOrgConfig
-            ? `An email with this link was sent to ${resetLink.email} via your organization's email config.`
-            : resetLink.emailSent
-              ? `Sent via the platform default to ${resetLink.email}. If it doesn't arrive, share the link below directly.`
-              : "No email provider is configured, so no email was sent. Copy the link below and share it with the user directly."}
+        <div className="p-3 rounded-lg text-sm bg-amber-50 text-amber-900 border border-amber-200">
+          No email provider is configured, so no email was sent. Copy the link below and share it with the user
+          directly.
         </div>
 
         <div className="space-y-2">

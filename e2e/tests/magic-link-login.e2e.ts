@@ -1,12 +1,6 @@
 import { test, expect } from "@playwright/test";
 import type { BrowserContext, Page, Route } from "@playwright/test";
-import {
-  createPortalClientProject,
-  disableWorkspaceEmail,
-  enableWorkspaceEmail,
-  latestMagicLinkToken,
-  withDb,
-} from "./helpers";
+import { createPortalClientProject, latestMagicLinkToken, withDb } from "./helpers";
 import type { PortalClientProject } from "./helpers";
 
 const WEB_URL = "http://localhost:3000";
@@ -41,16 +35,9 @@ async function followLink(page: Page, email: string, link: LinkRequest): Promise
   return token;
 }
 
+// The button only shows when the install has a trusted auth-email channel: in e2e,
+// the server's RESEND_API_KEY (see playwright.config.ts).
 test.describe("Sign in with an emailed link", () => {
-  // The button only shows when something can send email.
-  test.beforeEach(async ({ request }) => {
-    await enableWorkspaceEmail(request);
-  });
-
-  test.afterEach(async ({ request }) => {
-    await disableWorkspaceEmail(request);
-  });
-
   test("the login page asks the server whether sign-in links can be emailed", async ({ request }) => {
     const res = await request.get("http://localhost:3001/api/sign-in-options");
     expect(res.ok()).toBe(true);

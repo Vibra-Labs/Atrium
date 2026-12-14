@@ -125,6 +125,14 @@ describe("BrandingService", () => {
       expect(result!.logoSrc).toContain("/api/branding/logo/org-1");
     });
 
+    it("only serves a domain whose ownership was verified", async () => {
+      mockPrisma.organization.findUnique.mockReturnValue(Promise.resolve(null));
+      await service.findByDomain("portal.acme.com");
+      expect(mockPrisma.organization.findUnique).toHaveBeenCalledWith({
+        where: { customDomain: "portal.acme.com", customDomainVerifiedAt: { not: null } },
+      });
+    });
+
     it("returns null logoSrc when org has no logo", async () => {
       mockPrisma.organization.findUnique.mockReturnValue(
         Promise.resolve({ id: "org-2", name: "No Logo" }),

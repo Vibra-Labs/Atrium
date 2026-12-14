@@ -8,12 +8,49 @@ import { createCipheriv, createDecipheriv, randomBytes, hkdfSync } from "crypto"
 import dns from "node:dns/promises";
 import { isValidTimeZone } from "../common/helpers/local-time";
 import { insecureCookiesInProduction } from "../common/helpers/secure-cookies";
-import { SMTP_DEFAULT_PORTS } from "@atrium/shared";
-import { resolveSmtpSecurity, smtpErrorMessage, smtpTransportOptions } from "../mail/smtp-security";
+import { SMTP_DEFAULT_PORTS, SMTP_PORT_MESSAGE } from "@atrium/shared";
+import { resolveSmtpSecurity, smtpErrorLogFields, smtpErrorMessage } from "../mail/smtp-security";
 import type { SmtpConfig } from "../mail/smtp-security";
+import { firstOrganizationId } from "../common/helpers/first-organization";
+import { isAllowedSmtpPort, lookupAll, resolveSmtpConnection, SmtpPortError, smtpAllowsPrivateHosts } from "../mail/smtp-host-guard";
+import type { LookupAll } from "../mail/smtp-host-guard";
+import { SsrfError } from "../embeds/safe-fetch";
+import { domainVerificationRecord, txtRecordsContain } from "./custom-domain-verification";
+import type { DomainVerificationRecord } from "./custom-domain-verification";
 
 const ENCRYPTION_ALGORITHM = "aes-256-gcm";
 const EMAIL_CONFIG_TTL_MS = 60_000;
+/** Why an SMTP host was refused, whether it is private or does not resolve at all. */
+const SMTP_HOST_REFUSED_MESSAGE = "SMTP host must resolve to a public address";
+
+/** A DNS lookup that found no such record (as opposed to a resolver failure). */
+function isDnsNotFound(err: unknown): boolean {
+  const code: string | undefined = (err as { code?: string }).code;
+  return code === "ENODATA" || code === "ENOTFOUND" || code === "ESERVFAIL";
+}
+
+export interface CustomDomainState {
+  customDomain: string | null;
+  /** Ownership proven with the TXT record; only then is the domain served. */
+  verified: boolean;
+  /** The TXT record to add, while the domain is unverified. */
+  verification: DomainVerificationRecord | null;
+}
+
+export interface CustomDomainVerifyResult {
+  verified: boolean;
+  domain?: string;
+  reason?: string;
+  /** Set when ownership is proven but the CNAME does not point here yet. */
+  cnameWarning?: string;
+}
+
+/** The DNS lookups the service makes; replaced in tests. */
+export interface SettingsDns {
+  resolveTxt(name: string): Promise<string[][]>;
+  resolveCname(name: string): Promise<string[]>;
+  lookupAll: LookupAll;
+}
 
 export interface EffectiveEmailConfig {
   provider: string | null;
@@ -26,6 +63,12 @@ export interface EffectiveEmailConfig {
 @Injectable()
 export class SettingsService {
   private encryptionKey: Buffer;
+  private domainVerificationKey: Buffer;
+  resolver: SettingsDns = {
+    resolveTxt: (name: string): Promise<string[][]> => dns.resolveTxt(name),
+    resolveCname: (name: string): Promise<string[]> => dns.resolveCname(name),
+    lookupAll,
+  };
   private emailConfigCache = new Map<
     string,
     { value: Promise<EffectiveEmailConfig>; expiresAt: number }
@@ -41,6 +84,9 @@ export class SettingsService {
     // secret is never reused directly as AES key material.
     this.encryptionKey = Buffer.from(
       hkdfSync("sha256", secret, "atrium-settings-encryption", "aes-256-gcm-key", 32),
+    );
+    this.domainVerificationKey = Buffer.from(
+      hkdfSync("sha256", secret, "atrium-domain-verification", "hmac-sha256-key", 32),
     );
   }
 
@@ -102,8 +148,14 @@ export class SettingsService {
     // Copy non-sensitive fields directly
     if (dto.emailProvider !== undefined) data.emailProvider = dto.emailProvider;
     if (dto.emailFrom !== undefined) data.emailFrom = dto.emailFrom;
-    if (dto.smtpHost !== undefined) data.smtpHost = dto.smtpHost;
-    if (dto.smtpPort !== undefined) data.smtpPort = dto.smtpPort;
+    if (dto.smtpPort !== undefined) {
+      if (dto.smtpPort !== null && !isAllowedSmtpPort(dto.smtpPort)) throw new BadRequestException(SMTP_PORT_MESSAGE);
+      data.smtpPort = dto.smtpPort;
+    }
+    if (dto.smtpHost !== undefined) {
+      if (dto.smtpHost) await this.assertSmtpHostAllowed(organizationId, dto.smtpHost);
+      data.smtpHost = dto.smtpHost;
+    }
     if (dto.smtpUser !== undefined) data.smtpUser = dto.smtpUser;
     if (dto.smtpSecurity !== undefined) {
       data.smtpSecurity = dto.smtpSecurity;
@@ -247,19 +299,74 @@ export class SettingsService {
     return 50;
   }
 
-  async saveCustomDomain(organizationId: string, domain: string) {
+  /**
+   * Whether this workspace may use a private SMTP host; see smtpAllowsPrivateHosts
+   * and firstOrganizationId.
+   */
+  smtpAllowsPrivateHosts(organizationId: string | undefined): Promise<boolean> {
+    return smtpAllowsPrivateHosts(this.config, organizationId, (): Promise<string | null> => firstOrganizationId(this.prisma));
+  }
+
+  /**
+   * Unless this workspace may use private hosts, an SMTP host must resolve only
+   * to public addresses, so a workspace cannot use the mailer to reach the
+   * server's own network. Sends check again at connect time, since DNS can
+   * change after saving.
+   */
+  private async assertSmtpHostAllowed(organizationId: string, host: string): Promise<void> {
+    if (await this.smtpAllowsPrivateHosts(organizationId)) return;
+    try {
+      await resolveSmtpConnection(
+        { host, port: SMTP_DEFAULT_PORTS.starttls, user: null, pass: null, security: "none" },
+        false,
+        this.resolver.lookupAll,
+      );
+    } catch (err: unknown) {
+      this.logger.warn({ host, error: err instanceof Error ? err.message : String(err) }, "Refused SMTP host");
+      // One message whatever the reason, so a workspace can't probe which internal hostnames exist.
+      throw new BadRequestException(SMTP_HOST_REFUSED_MESSAGE);
+    }
+  }
+
+  private customDomainState(organizationId: string, domain: string | null, verifiedAt: Date | null): CustomDomainState {
+    if (!domain) return { customDomain: null, verified: false, verification: null };
+    const verified: boolean = verifiedAt !== null;
+    return {
+      customDomain: domain,
+      verified,
+      verification: verified ? null : domainVerificationRecord(this.domainVerificationKey, organizationId, domain),
+    };
+  }
+
+  async saveCustomDomain(organizationId: string, domain: string): Promise<CustomDomainState> {
     const webUrl = this.config.get<string>("WEB_URL") ?? "";
     const mainHostname = webUrl ? new URL(webUrl).hostname : "";
     if (mainHostname && domain === mainHostname) {
       throw new BadRequestException("Cannot use the main application domain as a custom domain.");
     }
 
+    const current = await this.prisma.organization.findUnique({
+      where: { id: organizationId },
+      select: { customDomain: true, customDomainVerifiedAt: true },
+    });
+    // Re-saving the same domain keeps its verification; a new domain must be proven again.
+    const verifiedAt: Date | null = current?.customDomain === domain ? current.customDomainVerifiedAt : null;
+
     try {
-      return await this.prisma.organization.update({
-        where: { id: organizationId },
-        data: { customDomain: domain },
-        select: { customDomain: true },
+      const org = await this.prisma.$transaction(async (tx) => {
+        // An unproven claim by another workspace does not block the real owner;
+        // whoever adds the TXT record first keeps the domain.
+        await tx.organization.updateMany({
+          where: { customDomain: domain, customDomainVerifiedAt: null, id: { not: organizationId } },
+          data: { customDomain: null },
+        });
+        return tx.organization.update({
+          where: { id: organizationId },
+          data: { customDomain: domain, customDomainVerifiedAt: verifiedAt },
+          select: { customDomain: true, customDomainVerifiedAt: true },
+        });
       });
+      return this.customDomainState(organizationId, org.customDomain, org.customDomainVerifiedAt);
     } catch (err: unknown) {
       if ((err as { code?: string }).code === "P2002") {
         throw new ConflictException("This domain is already in use by another organization.");
@@ -268,56 +375,89 @@ export class SettingsService {
     }
   }
 
-  async removeCustomDomain(organizationId: string) {
-    return this.prisma.organization.update({
+  async removeCustomDomain(organizationId: string): Promise<CustomDomainState> {
+    await this.prisma.organization.update({
       where: { id: organizationId },
-      data: { customDomain: null },
-      select: { customDomain: true },
+      data: { customDomain: null, customDomainVerifiedAt: null },
+      select: { id: true },
     });
+    return this.customDomainState(organizationId, null, null);
   }
 
-  async getCustomDomain(organizationId: string) {
+  async getCustomDomain(organizationId: string): Promise<CustomDomainState> {
     const org = await this.prisma.organization.findUnique({
       where: { id: organizationId },
-      select: { customDomain: true },
+      select: { customDomain: true, customDomainVerifiedAt: true },
     });
-    return { customDomain: org?.customDomain ?? null };
+    return this.customDomainState(organizationId, org?.customDomain ?? null, org?.customDomainVerifiedAt ?? null);
   }
 
-  async verifyCustomDomain(organizationId: string) {
-    const { customDomain: domain } = await this.getCustomDomain(organizationId);
+  /**
+   * Proves control of the saved domain by its _atrium-verify TXT record and, once
+   * found, marks it verified so it is served. Also reports whether the CNAME points here.
+   */
+  async verifyCustomDomain(organizationId: string): Promise<CustomDomainVerifyResult> {
+    const org = await this.prisma.organization.findUnique({
+      where: { id: organizationId },
+      select: { customDomain: true, customDomainVerifiedAt: true },
+    });
+    const domain: string | null = org?.customDomain ?? null;
     if (!domain) return { verified: false, reason: "No domain configured" };
 
+    if (!org?.customDomainVerifiedAt) {
+      const record: DomainVerificationRecord = domainVerificationRecord(this.domainVerificationKey, organizationId, domain);
+      let records: string[][] = [];
+      try {
+        records = await this.resolver.resolveTxt(record.name);
+      } catch (err: unknown) {
+        if (!isDnsNotFound(err)) throw err;
+        this.logger.info({ domain, code: (err as { code?: string }).code }, "Custom domain verification record not found");
+      }
+      if (!txtRecordsContain(records, record.value)) {
+        return {
+          verified: false,
+          domain,
+          reason: `No TXT record ${record.name} with value ${record.value} found. DNS may still be propagating.`,
+        };
+      }
+      // Only mark it if this workspace still holds the domain.
+      await this.prisma.organization.updateMany({
+        where: { id: organizationId, customDomain: domain },
+        data: { customDomainVerifiedAt: new Date() },
+      });
+    }
+
+    const cnameWarning: string | undefined = await this.cnameWarning(domain);
+    return { verified: true, domain, ...(cnameWarning ? { cnameWarning } : {}) };
+  }
+
+  /** Why the domain's CNAME does not route here yet, or undefined when it does. */
+  private async cnameWarning(domain: string): Promise<string | undefined> {
     const webUrl = this.config.get<string>("WEB_URL") ?? "";
     const mainDomain = webUrl ? new URL(webUrl).hostname.toLowerCase() : "";
-    if (!mainDomain) return { verified: false, domain, reason: "MAIN_DOMAIN not configured on this instance" };
+    if (!mainDomain) return "MAIN_DOMAIN not configured on this instance";
 
     const normalize = (s: string) => s.replace(/\.$/, "").toLowerCase();
 
     try {
-      const cnames = await dns.resolveCname(domain);
-      const verified = cnames.some((c) => normalize(c) === mainDomain);
-      return {
-        verified,
-        domain,
-        reason: verified ? undefined : `CNAME points to ${cnames[0] ?? "unknown"}, expected ${mainDomain}`,
-      };
+      const cnames = await this.resolver.resolveCname(domain);
+      if (cnames.some((c) => normalize(c) === mainDomain)) return undefined;
+      return `CNAME points to ${cnames[0] ?? "unknown"}, expected ${mainDomain}`;
     } catch (err: unknown) {
-      const code = (err as { code?: string }).code;
-      if (code === "ENODATA" || code === "ENOTFOUND" || code === "ESERVFAIL") {
-        return { verified: false, domain, reason: "No CNAME record found — DNS may still be propagating" };
-      }
+      if (isDnsNotFound(err)) return "No CNAME record found. DNS may still be propagating";
       throw err;
     }
   }
 
-  async testEmailConfig(organizationId: string, recipientEmail: string) {
+  async testEmailConfig(organizationId: string, recipientEmail: string): Promise<{ success: boolean; message: string }> {
     const emailConfig = await this.getEffectiveEmailConfig(organizationId);
 
     if (!emailConfig.provider) {
       return { success: false, message: "No email provider configured" };
     }
 
+    const subject = "Atrium - Test Email";
+    const html = `<p>This is a test email from Atrium to verify your email configuration is working correctly.</p><p>If you received this, your email settings are configured properly.</p>`;
     try {
       if (emailConfig.provider === "resend") {
         if (!emailConfig.apiKey) {
@@ -325,31 +465,35 @@ export class SettingsService {
         }
         const { Resend } = await import("resend");
         const resend = new Resend(emailConfig.apiKey);
-        await resend.emails.send({
-          from: emailConfig.from,
-          to: recipientEmail,
-          subject: "Atrium - Test Email",
-          html: `<p>This is a test email from Atrium to verify your email configuration is working correctly.</p><p>If you received this, your email settings are configured properly.</p>`,
-        });
+        // Resend reports failures in the result rather than throwing. Its messages come from
+        // Resend's own API, not from a host the workspace chose, so they are safe to show.
+        const { error } = await resend.emails.send({ from: emailConfig.from, to: recipientEmail, subject, html });
+        if (error) {
+          this.logger.warn({ recipientEmail, errorName: error.name, error: error.message }, "Test email failed");
+          return { success: false, message: `Failed to send test email: ${error.message}` };
+        }
       } else if (emailConfig.provider === "smtp") {
         const nodemailer = await import("nodemailer");
-        const transporter = nodemailer.createTransport(smtpTransportOptions(emailConfig.smtp!));
-        await transporter.sendMail({
-          from: emailConfig.from,
-          to: recipientEmail,
-          subject: "Atrium - Test Email",
-          html: `<p>This is a test email from Atrium to verify your email configuration is working correctly.</p><p>If you received this, your email settings are configured properly.</p>`,
-        });
+        const allowPrivate: boolean = await this.smtpAllowsPrivateHosts(organizationId);
+        const options = await resolveSmtpConnection(emailConfig.smtp!, allowPrivate, this.resolver.lookupAll);
+        const transporter = nodemailer.createTransport(options);
+        await transporter.sendMail({ from: emailConfig.from, to: recipientEmail, subject, html });
       }
 
       this.logger.info({ recipientEmail }, "Test email sent successfully");
       return { success: true, message: "Test email sent" };
     } catch (err) {
-      const raw: string = err instanceof Error ? err.message : "Unknown error";
       const smtp: SmtpConfig | null = emailConfig.smtp;
-      const message: string = smtp ? smtpErrorMessage(err, smtp.security, smtp.port) : raw;
-      this.logger.warn({ recipientEmail, error: raw }, "Test email failed");
-      return { success: false, message: `Failed to send test email: ${message}` };
+      this.logger.warn({ recipientEmail, ...smtpErrorLogFields(err, smtp) }, "Test email failed");
+      return { success: false, message: `Failed to send test email: ${this.testEmailErrorMessage(err, smtp)}` };
     }
+  }
+
+  /** Only our own wording: the mail server's reply is never shown (see SMTP_ERROR). */
+  private testEmailErrorMessage(err: unknown, smtp: SmtpConfig | null): string {
+    if (err instanceof SmtpPortError) return SMTP_PORT_MESSAGE;
+    if (err instanceof SsrfError) return SMTP_HOST_REFUSED_MESSAGE;
+    if (!smtp) return "The email couldn't be sent";
+    return smtpErrorMessage(err, smtp.security, smtp.port);
   }
 }

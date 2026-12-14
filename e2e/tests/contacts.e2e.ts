@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import type { APIRequestContext, Page } from "@playwright/test";
-import { applyContactFilter, createOwner, getCsrfToken, openSearchPalette } from "./helpers";
+import { applyContactFilter, confirmInviteEmail, createOwner, getCsrfToken, openSearchPalette } from "./helpers";
 
 const API = "http://localhost:3001/api";
 
@@ -706,6 +706,7 @@ test.describe("Contact page", () => {
     await clientPage.locator("#email").fill(email);
     await clientPage.locator("#password").fill("Client123!");
     await clientPage.getByRole("button", { name: /create account & join/i }).click();
+    await confirmInviteEmail(clientPage, email, invite.id);
     await expect(clientPage).toHaveURL(/\/portal/, { timeout: 20000 });
     await clientCtx.close();
 
@@ -738,6 +739,7 @@ test.describe("Contact page", () => {
     await clientPage.locator("#email").fill(email);
     await clientPage.locator("#password").fill("Client123!");
     await clientPage.getByRole("button", { name: /create account & join/i }).click();
+    await confirmInviteEmail(clientPage, email, new URL(inviteLink).searchParams.get("id") ?? "");
     await expect(clientPage).toHaveURL(/\/portal/, { timeout: 20000 });
     await clientCtx.close();
 

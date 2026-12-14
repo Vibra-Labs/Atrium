@@ -58,7 +58,17 @@ jobs:
 
       - run: bun run db:generate
 
-      - run: bun run db:push
+      # A schema.prisma change without a matching migration fails here. The
+      # shadow database is scratch space for replaying the migrations.
+      - name: Check migrations match schema.prisma
+        run: |
+          echo "CREATE DATABASE atrium_shadow;" | packages/database/node_modules/.bin/prisma db execute --stdin --url "$DATABASE_URL"
+          bun run db:migrate:check
+        env:
+          SHADOW_DATABASE_URL: postgresql://atrium:atrium@localhost:5432/atrium_shadow
+
+      # Builds the schema the way a fresh install does.
+      - run: bun run db:migrate:deploy
 
       - run: bun run build
 
@@ -77,7 +87,7 @@ jobs:
 
       # Plans, and only plans -- the seed upserts free, pro and lifetime and
       # touches nothing else. The e2e suite asserts on them, and nothing else in
-      # CI creates them: `db:push` builds an empty schema, and the integration
+      # CI creates them: `db:migrate:deploy` builds an empty schema, and the integration
       # suite truncates, leaving behind only the single `pro` row its demo-seed
       # spec needs. So this runs after that suite, not before it.
       - run: bun run db:seed
@@ -120,12 +130,20 @@ jobs:
       - name: Build unified image
         run: docker build -f docker/unified.Dockerfile -t atrium:smoke .
 
+      # The image runs with NODE_ENV=production, which refuses any secret that
+      # appears in this repo. One value per job, so the recreate below reuses it.
+      - name: Generate auth secret
+        run: |
+          secret="$(openssl rand -base64 32)"
+          echo "::add-mask::$secret"
+          echo "SMOKE_AUTH_SECRET=$secret" >> "$GITHUB_ENV"
+
       - name: Start container on a remapped port
         run: &start-container |
           docker run -d --name atrium -p 9000:8080 \
             -v atrium-uploads:/app/uploads -v atrium-db:/var/lib/postgresql/data \
             -e WEB_URL=http://localhost:9000 \
-            -e BETTER_AUTH_SECRET=ci-smoke-secret-that-is-at-least-32-chars \
+            -e BETTER_AUTH_SECRET="$SMOKE_AUTH_SECRET" \
             atrium:smoke
           for i in $(seq 1 120); do
             curl -sf http://localhost:9000/api/health >/dev/null && exit 0

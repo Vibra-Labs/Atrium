@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import type { Browser, BrowserContext, CDPSession, Page } from "@playwright/test";
 import { generate } from "otplib";
-import { createOwner, inviteAndAcceptClient, latestMagicLinkToken, signIn } from "./helpers";
+import { createOwner, inviteAndAcceptClient, latestMagicLinkToken, markEmailVerified, signIn } from "./helpers";
 
 const WEB = "http://localhost:3000";
 const API = "http://localhost:3001";
@@ -102,6 +102,8 @@ async function addAdmin(browser: Browser, ownerPage: Page): Promise<{ page: Page
   const context: BrowserContext = await browser.newContext({ storageState: undefined });
   const page: Page = await context.newPage();
   expect((await authPost(page, "/sign-up/email", { name: "PK Admin", email, password })).ok()).toBe(true);
+  // Joining needs a confirmed email while the install can send one (see playwright.config.ts).
+  await markEmailVerified(email);
   expect((await authPost(page, "/organization/accept-invitation", { invitationId })).ok()).toBe(true);
   return { page, email, password };
 }
@@ -132,12 +134,8 @@ test.describe("Passkeys", () => {
     const device: Authenticator = await virtualAuthenticator(page);
     await addPasskeyInSettings(page, "Laptop");
     await enableTotp(page, password);
-    // Workspace email so the login page offers a link.
-    const settings = await page.request.patch(`${API}/api/settings`, {
-      data: { emailProvider: "smtp", smtpHost: "127.0.0.1", smtpPort: 1, emailFrom: "e2e@test.local" },
-      headers: { "x-csrf-token": await csrf(page.context()) },
-    });
-    expect(settings.ok()).toBe(true);
+    // createOwner confirms the address, as a real owner's is. A magic link into a
+    // never-confirmed account clears its factors instead, since nobody proved they own it.
 
     const context: BrowserContext = await browser.newContext({ storageState: undefined });
     const visitor: Page = await context.newPage();

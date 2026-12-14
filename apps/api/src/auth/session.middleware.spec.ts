@@ -1,6 +1,7 @@
 import { describe, expect, it, mock } from "bun:test";
 import type { NextFunction, Request, Response } from "express";
 import { SessionMiddleware } from "./session.middleware";
+import { SessionCache } from "./session-cache";
 import { hashApiKey } from "../api-keys/api-keys.service";
 import { ORG_MEMBER_FIELDS, RateLimiter } from "../common";
 
@@ -275,8 +276,8 @@ describe("SessionMiddleware bearer cache isolation", () => {
     const { mw, apiKeys } = build();
     await mw.use(req({ authorization: "Bearer atr_abc" }), {} as Response, noop());
 
-    const cache = (mw as unknown as { bearerCache: Map<string, { expiresAt: number }> }).bearerCache;
-    const entry = cache.get(`apiKey:${hashApiKey("atr_abc")}`);
+    const cache = (mw as unknown as { cache: SessionCache }).cache;
+    const entry = cache.getBearer(`apiKey:${hashApiKey("atr_abc")}`);
     expect(entry).toBeDefined();
     entry!.expiresAt = Date.now() - 1;
 
@@ -285,6 +286,33 @@ describe("SessionMiddleware bearer cache isolation", () => {
 
     expect(apiKeys.resolve).toHaveBeenCalledTimes(2);
     expect(r.user.id).toBe("u1");
+  });
+});
+
+describe("SessionMiddleware bearer cache and revocation", () => {
+  it("stops honouring a cached API key as soon as its user's entries are dropped", async () => {
+    const cache = new SessionCache();
+    const apiKeys = { resolve: mock((): Promise<unknown> => Promise.resolve(resolved)) };
+    const mw = new SessionMiddleware(
+      { auth: { api: { getSession: mock((): Promise<unknown> => Promise.resolve(null)) } } } as never,
+      apiKeys as never,
+      { resolve: mock((): Promise<unknown> => Promise.resolve(null)) } as never,
+      config() as never,
+      lastSeen() as never,
+      {} as never,
+      cache,
+    );
+    await mw.use(req({ authorization: "Bearer atr_abc" }), {} as Response, noop());
+    expect(apiKeys.resolve).toHaveBeenCalledTimes(1);
+
+    // The key is revoked: resolve now finds nothing, and revocation drops the cache.
+    apiKeys.resolve.mockImplementation(() => Promise.resolve(null));
+    cache.deleteUser("u1");
+
+    const r = req({ authorization: "Bearer atr_abc" }) as Request & { user?: unknown };
+    await mw.use(r, {} as Response, noop());
+    expect(apiKeys.resolve).toHaveBeenCalledTimes(2);
+    expect(r.user).toBeUndefined();
   });
 });
 

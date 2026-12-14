@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import type { APIRequestContext, Browser, BrowserContext, Page, PlaywrightWorkerArgs } from "@playwright/test";
 import { createHash, randomBytes } from "crypto";
+import { markEmailVerified } from "./helpers";
 
 const API_URL = "http://localhost:3001";
 const WEB_URL = "http://localhost:3000";
@@ -267,6 +268,8 @@ test.describe("MCP OAuth login", () => {
         headers: { Origin: WEB_URL },
       });
       expect(signup.ok(), await signup.text()).toBe(true);
+      // Joining needs a confirmed email while the install can send one (see playwright.config.ts).
+      await markEmailVerified(clientEmail);
       const accept = await page.request.post(`${API_URL}/api/auth/organization/accept-invitation`, {
         data: { invitationId },
         headers: { Origin: WEB_URL },

@@ -65,7 +65,10 @@ export class BrandingService {
   }
 
   async findByDomain(host: string) {
-    const org = await this.prisma.organization.findUnique({ where: { customDomain: host } });
+    // Only a domain whose owner proved control of it (TXT record) is served.
+    const org = await this.prisma.organization.findUnique({
+      where: { customDomain: host, customDomainVerifiedAt: { not: null } },
+    });
     if (!org) return null;
     const branding = await this.findByOrg(org.id);
     return this.buildBrandingShape(org, branding);

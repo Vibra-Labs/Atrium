@@ -59,43 +59,16 @@ fi
 # Ensure DIRECT_URL is set (Prisma schema references it; falls back to DATABASE_URL)
 export DIRECT_URL="${DIRECT_URL:-$DATABASE_URL}"
 
-# Sync database schema (skip with SKIP_DB_PUSH=true for pooled connections)
+# Apply database migrations (see packages/database/scripts/migrate-on-start.sh).
+# SKIP_DB_MIGRATE=true (or the older SKIP_DB_PUSH=true) leaves the schema to you.
 cd /app
-if [ "${SKIP_DB_PUSH}" = "true" ]; then
-  echo "Skipping database schema push (SKIP_DB_PUSH=true)"
+if [ "${SKIP_DB_MIGRATE:-$SKIP_DB_PUSH}" = "true" ]; then
+  echo "Skipping database migrations (SKIP_DB_MIGRATE=true)"
 else
   MIGRATION_URL="${DIRECT_URL:-$DATABASE_URL}"
-
-  # Extensions the schema needs (pg_trgm for the search indexes); must exist before db push
-  DATABASE_URL="$MIGRATION_URL" bun run ./packages/database/scripts/ensure-extensions.ts
-
-  # Old MCP OAuth tables (Better Auth <1.7) clash with the new ones; must go before db push
-  DATABASE_URL="$MIGRATION_URL" bun run ./packages/database/scripts/drop-legacy-oauth-tables.ts
-
-  # First, create new tables without dropping old columns
-  echo "Creating new tables..."
-  DATABASE_URL="$MIGRATION_URL" ./packages/database/node_modules/.bin/prisma db push --schema=./packages/database/prisma/schema.prisma --skip-generate 2>/dev/null || true
-
-  # Migrate legacy document data from file table to document table
-  echo "Running data migrations..."
-  DATABASE_URL="$MIGRATION_URL" bun run ./packages/database/scripts/migrate-file-documents.ts || true
-  DATABASE_URL="$MIGRATION_URL" bun run ./packages/database/scripts/migrate-task-completed-to-status.ts || true
-
-  # Now push schema with accept-data-loss to drop old columns
-  echo "Syncing database schema..."
-  DATABASE_URL="$MIGRATION_URL" ./packages/database/node_modules/.bin/prisma db push --schema=./packages/database/prisma/schema.prisma --skip-generate --accept-data-loss
-  echo "Database schema synced."
-
-  # Apply partial unique index on time_entry (one running entry per user)
-  DATABASE_URL="$MIGRATION_URL" bun run ./packages/database/scripts/migrate-time-entry-running-unique.ts || true
-
-  # Apply Row Level Security (locks out Supabase anon/authenticated roles)
-  # Only needed when using Supabase — set SUPABASE=true to activate
-  if [ "${SUPABASE}" = "true" ]; then
-    echo "Applying Row Level Security..."
-    DATABASE_URL="$MIGRATION_URL" bun run ./packages/database/scripts/apply-rls.ts
-    echo "RLS applied."
-  fi
+  echo "Applying database migrations..."
+  DATABASE_URL="$MIGRATION_URL" sh ./packages/database/scripts/migrate-on-start.sh
+  echo "Database schema up to date."
 fi
 
 # Start NestJS API in background

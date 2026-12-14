@@ -8,6 +8,35 @@ All notable changes to Atrium will be documented in this file.
 
 - **Who did it, in webhook payloads** — `actor` gains a `role` (`owner`, `admin` or `client`; portal clients are reported as `client`). The actor is now filled in for `project.update_posted`, `task.created`, `task.status_changed`, `task.assigned` and `client_request.created`, so Slack and Discord messages name who posted an update or moved a task. Changes made through the MCP server or an API key are attributed to the key's owner. ([#130](https://github.com/Vibra-Labs/Atrium/issues/130))
 - **Record ids in webhook payloads** — `project.update_posted` carries `data.updateId`; `comment.created` carries `data.commentId` and `data.targetId`; `task.created`, `task.assigned` and `client_request.created` carry `data.taskId`. Nothing existing is renamed or removed.
+- **Install Atrium as an app** — Staff and clients can add Atrium to their Home Screen or desktop. On a workspace's own domain, the app icon is drawn from the workspace's logo or initial. There's an offline page, and on iPhone the app explains how to turn on push notifications and that sign-in links open in Safari.
+
+### Changed
+
+- **Versioned database migrations** — The schema is now applied with Prisma Migrate (`prisma migrate deploy`) instead of `prisma db push`, so an upgrade only runs the SQL committed with it and can no longer drop data by inference. See [docs/docker.md](docs/docker.md#database-migrations).
+- **Supabase row-level security is automatic** — Every start now enables row-level security and revokes `anon`/`authenticated` access on every table in the `public` schema whenever the database has Supabase's roles, including tables a release adds. `SUPABASE=true` is no longer needed (setting it still makes a missing role an error).
+- **Sign-in emails use one trusted channel** — Sign-in links, email confirmations and password resets go only through the server's `RESEND_API_KEY`. On a self-hosted install without one, they go through the first workspace's own email settings. They never go through another workspace's mail settings. Links in these emails always point at `WEB_URL`. Hosted installs must set `RESEND_API_KEY`.
+- **A confirmed email is required for more** — When email can be sent, accepting an invite, adding a passkey or authenticator app, and creating an API key need a confirmed email. The first time someone proves they own an email (with a magic link, a password reset, or a confirmation link opened in another browser), earlier passwords, sessions, passkeys, authenticator apps, API keys and MCP grants on that account are removed.
+- **Admin password resets are stricter** — An admin can't reset the password of someone who belongs to, or is invited to, another workspace. When email works, the reset link is emailed instead of shown.
+- **Workspace SMTP is limited** — Only ports 25, 465, 587 and 2525 are accepted. A test email reports what kind of failure happened, never the mail server's reply. SMTP hosts must resolve to a public address unless `SMTP_ALLOW_PRIVATE_HOSTS=true`, or on a self-hosted install with closed signups or for its first workspace. Workspace Resend keys are unaffected.
+- **Custom domains need a DNS TXT record** — A domain is only verified once its TXT record is found.
+- **Hosted email settings** — On hosted Atrium, settings say email is already set up and keep the workspace's own mail settings out of the way.
+
+### Security
+
+- Closed account-takeover paths found in a private security advisory and its retest.
+- Uploaded files are served with allow-listed types, `nosniff` and a sandboxing CSP.
+- Fixed an open redirect after a credentials reset.
+- Tokens are removed from request logs. Request bodies, Referer headers and URL paths are no longer sent to Sentry.
+- Outbound webhook and link-preview requests are pinned to the address that was checked, and honour timeouts.
+- The API refuses to start with the shipped placeholder auth secrets. `BETTER_AUTH_SECRETS` allows rotating the secret.
+- Bank-debit payments are marked paid only once Stripe confirms them.
+- The bundled Caddyfile no longer rewrites `Origin`.
+
+### Upgrading
+
+The first start of this version upgrades an existing database once: data in columns left over from old releases is moved to its new home, the schema is brought up to date without dropping anything that holds data, and the database is marked as migrated. If something would be dropped, the container exits and says what; back up, then pin your previous version or start once with `ATRIUM_ACCEPT_DATA_LOSS=true`. `SKIP_DB_PUSH` is now `SKIP_DB_MIGRATE` (the old name still works); if you apply the schema yourself, see the docs above.
+
+Workspaces whose SMTP settings use a port other than 25, 465, 587 or 2525, or a private host they're no longer allowed to use, stop sending email until the settings are changed, or until `SMTP_ALLOW_PRIVATE_HOSTS=true` is set for private hosts. Hosted installs need `RESEND_API_KEY` for sign-in emails.
 
 ## [1.17.0] — 2026-12-07
 

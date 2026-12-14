@@ -82,6 +82,23 @@ function expressReq(
 }
 
 describe("AuthController", () => {
+  it("never logs the one-time tokens in a request URL", async () => {
+    const { controller, sent } = build();
+    const lines: string[] = [];
+    (controller as unknown as { logger: { log: (line: string) => void } }).logger = {
+      log: (line: string) => lines.push(line),
+    };
+    const req = {
+      ...expressReq("GET", {}),
+      originalUrl: "/api/auth/magic-link/verify?token=secret-tok&callbackURL=%2Fportal",
+    } as unknown as Request;
+
+    await controller.handleAuth(req, expressRes(sent));
+
+    expect(lines.join("\n")).not.toContain("secret-tok");
+    expect(lines.join("\n")).toContain("/api/auth/magic-link/verify");
+  });
+
   it("does not forward Better Auth's CORS headers, but forwards other headers and cookies", async () => {
     const upstream = new Response("{}", {
       headers: {

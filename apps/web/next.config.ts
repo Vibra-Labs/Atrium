@@ -54,7 +54,7 @@ const nextConfig: NextConfig = {
   },
   // Dev only: serve /api from the app's origin, as the Docker image does, so a
   // fresh clone works without NEXT_PUBLIC_API_URL. Production rewrites would
-  // be fixed at build time and bypass the Origin rewrite Caddy relies on.
+  // be fixed at build time and bypass Caddy's routing in the Docker image.
   async rewrites() {
     if (process.env.NODE_ENV !== "development") return [];
     const apiUrl: string = resolveInternalApiUrl(process.env);

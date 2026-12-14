@@ -17,10 +17,21 @@ import { Readable } from "stream";
 import { extname } from "path";
 import type { Response } from "express";
 import { DOWNLOAD_CACHE } from "../common/helpers/http-cache";
-import { paginationArgs, paginatedResponse, sanitizeFilename, contentDisposition, assertProjectAccess, BLOCKED_EXTENSIONS, isPrivilegedRole, assertVisibleToRole } from "../common";
+import { paginationArgs, paginatedResponse, sanitizeFilename, setUserContentHeaders, assertProjectAccess, BLOCKED_EXTENSIONS, isPrivilegedRole, assertVisibleToRole } from "../common";
 
 
 const MAX_ATTACHMENT_SIZE = 10 * 1024 * 1024; // 10MB
+
+/**
+ * Where a client fetches an update's attachment. Legacy attachments (no File row)
+ * are streamed by the API so the safe user-content headers apply; a presigned
+ * bucket URL would not.
+ */
+function attachmentUrl(update: { id: string; fileId: string | null; attachmentKey: string | null }): string | undefined {
+  if (update.fileId) return `/api/files/${update.fileId}/download`;
+  if (update.attachmentKey) return `/api/updates/${update.id}/attachment`;
+  return undefined;
+}
 
 const IMAGE_TYPES = new Set([
   "image/jpeg",
@@ -151,33 +162,24 @@ export class UpdatesService {
     });
     const authorMap = new Map(authors.map((a) => [a.id, a]));
 
-    // Generate attachment URLs: prefer file download endpoint, fall back to signed URL for legacy data
-    const enriched = await Promise.all(
-      updates.map(async (u) => {
-        let attachmentUrl: string | undefined;
-        if (u.fileId) {
-          attachmentUrl = `/api/files/${u.fileId}/download`;
-        } else if (u.attachmentKey) {
-          attachmentUrl = await this.storage.getSignedUrl(u.attachmentKey);
-        }
-        const author = authorMap.get(u.authorId);
-        return {
-          id: u.id,
-          content: u.content,
-          attachmentUrl,
-          attachmentName: u.attachmentName,
-          attachmentMimeType: u.attachmentMimeType,
-          hasAttachment: !!u.attachmentKey || !!u.fileId,
-          fileId: u.fileId,
-          projectId: u.projectId,
-          previewPrefs: coercePreviewPrefs(u.previewPrefs),
-          author: author ?? { id: u.authorId, name: "Unknown" },
-          commentCount: u._count.comments,
-          createdAt: u.createdAt,
-          updatedAt: u.updatedAt,
-        };
-      }),
-    );
+    const enriched = updates.map((u) => {
+      const author = authorMap.get(u.authorId);
+      return {
+        id: u.id,
+        content: u.content,
+        attachmentUrl: attachmentUrl(u),
+        attachmentName: u.attachmentName,
+        attachmentMimeType: u.attachmentMimeType,
+        hasAttachment: !!u.attachmentKey || !!u.fileId,
+        fileId: u.fileId,
+        projectId: u.projectId,
+        previewPrefs: coercePreviewPrefs(u.previewPrefs),
+        author: author ?? { id: u.authorId, name: "Unknown" },
+        commentCount: u._count.comments,
+        createdAt: u.createdAt,
+        updatedAt: u.updatedAt,
+      };
+    });
 
     return paginatedResponse(enriched, total, page, limit);
   }
@@ -250,33 +252,24 @@ export class UpdatesService {
       : [];
     const userMap = new Map(users.map((u) => [u.id, u]));
 
-    // Build update entries with attachment URLs
-    const updateEntries = await Promise.all(
-      updates.map(async (u) => {
-        let attachmentUrl: string | undefined;
-        if (u.fileId) {
-          attachmentUrl = `/api/files/${u.fileId}/download`;
-        } else if (u.attachmentKey) {
-          attachmentUrl = await this.storage.getSignedUrl(u.attachmentKey);
-        }
-        const author = userMap.get(u.authorId);
-        return {
-          id: u.id,
-          kind: "update" as const,
-          createdAt: u.createdAt,
-          updatedAt: u.updatedAt,
-          content: u.content,
-          attachmentUrl,
-          attachmentName: u.attachmentName,
-          attachmentMimeType: u.attachmentMimeType,
-          hasAttachment: !!u.attachmentKey || !!u.fileId,
-          fileId: u.fileId,
-          previewPrefs: coercePreviewPrefs(u.previewPrefs),
-          author: author ?? { id: u.authorId, name: "Unknown" },
-          commentCount: u._count.comments,
-        };
-      }),
-    );
+    const updateEntries = updates.map((u) => {
+      const author = userMap.get(u.authorId);
+      return {
+        id: u.id,
+        kind: "update" as const,
+        createdAt: u.createdAt,
+        updatedAt: u.updatedAt,
+        content: u.content,
+        attachmentUrl: attachmentUrl(u),
+        attachmentName: u.attachmentName,
+        attachmentMimeType: u.attachmentMimeType,
+        hasAttachment: !!u.attachmentKey || !!u.fileId,
+        fileId: u.fileId,
+        previewPrefs: coercePreviewPrefs(u.previewPrefs),
+        author: author ?? { id: u.authorId, name: "Unknown" },
+        commentCount: u._count.comments,
+      };
+    });
 
     const activityEntries = activities.map((a) => ({
       id: a.id,
@@ -404,11 +397,8 @@ export class UpdatesService {
     await assertProjectAccess(this.prisma, update.projectId, userId, role, organizationId);
 
     const { body, contentType } = await this.storage.download(update.attachmentKey);
-    res.setHeader("Content-Type", contentType);
+    setUserContentHeaders(res, update.attachmentMimeType ?? contentType, update.attachmentName ?? update.attachmentKey, true);
     res.setHeader("Cache-Control", DOWNLOAD_CACHE);
-    if (update.attachmentName) {
-      res.setHeader("Content-Disposition", contentDisposition(update.attachmentName, "inline"));
-    }
     body.pipe(res);
   }
 

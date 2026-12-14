@@ -19,7 +19,7 @@ import { FilesService, MAX_UPLOAD_BYTES, type TempUploadedFile } from "./files.s
 import { TempFileInterceptor } from "./temp-file.interceptor";
 import { CreateFileLinkDto, UpdateFileDto } from "./files.dto";
 import { DOWNLOAD_CACHE } from "../common/helpers/http-cache";
-import { AuthGuard, RolesGuard, Roles, PlanLimit, CurrentUser, CurrentOrg, CurrentMember, PaginationQueryDto, contentDisposition } from "../common";
+import { AuthGuard, RolesGuard, Roles, PlanLimit, CurrentUser, CurrentOrg, CurrentMember, PaginationQueryDto, setUserContentHeaders } from "../common";
 
 @Controller("files")
 @UseGuards(AuthGuard, RolesGuard)
@@ -100,8 +100,7 @@ export class FilesController {
       userId,
       role,
     );
-    res.setHeader("Content-Type", contentType);
-    res.setHeader("Content-Disposition", contentDisposition(filename));
+    setUserContentHeaders(res, contentType, filename);
     res.setHeader("Cache-Control", DOWNLOAD_CACHE);
     body.pipe(res);
   }

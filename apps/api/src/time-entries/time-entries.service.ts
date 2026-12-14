@@ -191,7 +191,7 @@ export class TimeEntriesService {
     // creates the new one. Two concurrent calls can both observe `running`
     // as null and proceed to create, so a partial unique index on
     // ("organizationId", "userId") WHERE "endedAt" IS NULL is applied at
-    // the database level (see migrate-time-entry-running-unique.ts). We
+    // the database level (see the 0_init migration). We
     // translate the resulting P2002 into a 409 ConflictException for the
     // caller — typically a double-click or two browser tabs racing.
     try {

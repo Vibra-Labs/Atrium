@@ -1,5 +1,6 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { safeFetch, SsrfError } from "./safe-fetch";
+import type { SafeFetchResult } from "./safe-fetch";
 
 export interface UnfurlCard {
   url: string;
@@ -22,6 +23,8 @@ const CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
 export class UnfurlService {
   private readonly logger = new Logger(UnfurlService.name);
   private readonly cache = new Map<string, CacheEntry>();
+  /** Swappable in tests, which must not reach the network. */
+  fetchPage: (url: string) => Promise<SafeFetchResult> = safeFetch;
 
   async unfurl(url: string): Promise<UnfurlCard | null> {
     const cached = this.cache.get(url);
@@ -47,7 +50,7 @@ export class UnfurlService {
   }
 
   private async fetchAndParse(url: string): Promise<UnfurlCard | null> {
-    const response = await safeFetch(url);
+    const response: SafeFetchResult = await this.fetchPage(url);
     if (response.status < 200 || response.status >= 300) return null;
 
     // Only parse HTML-ish responses.

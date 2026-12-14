@@ -269,7 +269,7 @@ test.describe("Custom Domain API", () => {
     expect(data.customDomain).toBeNull();
   });
 
-  test("GET /verify returns verified:false when no domain is configured", async ({
+  test("POST /verify returns verified:false when no domain is configured", async ({
     request,
   }) => {
     // Ensure no domain is set first
@@ -278,12 +278,68 @@ test.describe("Custom Domain API", () => {
       headers: { "x-csrf-token": csrf },
     });
 
-    const res = await request.get(`${API}/settings/custom-domain/verify`);
-    expect(res.status()).toBe(200);
+    const res = await request.post(`${API}/settings/custom-domain/verify`, {
+      headers: { "x-csrf-token": csrf },
+    });
+    expect([200, 201]).toContain(res.status());
 
     const data = await res.json();
     expect(data.verified).toBe(false);
     expect(typeof data.reason).toBe("string");
+  });
+
+  test("a saved domain is unverified, shows its TXT record, and is not served until verified", async ({
+    request,
+  }) => {
+    const { custom_domain } = await getPlanFeatures(request);
+    test.skip(!custom_domain, "Custom domains need the custom_domain feature");
+    const csrf = getCsrfToken();
+    const domain = `portal-${Date.now()}.e2e-verify.example.com`;
+    try {
+      const saveRes = await request.put(`${API}/settings/custom-domain`, {
+        data: { domain },
+        headers: { "x-csrf-token": csrf },
+      });
+      expect(saveRes.status()).toBe(200);
+      const saved = await saveRes.json();
+      expect(saved.verified).toBe(false);
+      expect(saved.verification).toMatchObject({ type: "TXT", name: `_atrium-verify.${domain}` });
+      expect(saved.verification.value).toMatch(/^atrium-verify=[0-9a-f]{32}$/);
+
+      // Nobody has added the TXT record, so the domain is neither verified nor served.
+      const verifyRes = await request.post(`${API}/settings/custom-domain/verify`, {
+        headers: { "x-csrf-token": csrf },
+      });
+      expect((await verifyRes.json()).verified).toBe(false);
+      expect((await request.get(`${API}/branding/domain?host=${domain}`)).status()).toBe(204);
+    } finally {
+      await request.delete(`${API}/settings/custom-domain`, { headers: { "x-csrf-token": csrf } });
+    }
+  });
+
+  test("the settings page shows the TXT record to add for an unverified domain", async ({
+    page,
+    request,
+  }) => {
+    const { custom_domain } = await getPlanFeatures(request);
+    test.skip(!custom_domain, "Custom domains need the custom_domain feature");
+    const csrf = getCsrfToken();
+    const domain = `portal-${Date.now()}.e2e-verify-ui.example.com`;
+    const saveRes = await request.put(`${API}/settings/custom-domain`, {
+      data: { domain },
+      headers: { "x-csrf-token": csrf },
+    });
+    expect(saveRes.status()).toBe(200);
+    try {
+      await page.goto("/dashboard/settings/branding");
+      const record = page.getByTestId("domain-verification-record");
+      await expect(record).toBeVisible({ timeout: 15000 });
+      await expect(record).toContainText(`_atrium-verify.${domain}`);
+      await expect(page.getByRole("button", { name: "Verify ownership" })).toBeVisible();
+      await expect(page.getByTestId("domain-verified")).toHaveCount(0);
+    } finally {
+      await request.delete(`${API}/settings/custom-domain`, { headers: { "x-csrf-token": csrf } });
+    }
   });
 
   test("mutating endpoints require authentication (no session = 401 or 403)", async ({

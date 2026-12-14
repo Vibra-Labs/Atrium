@@ -16,6 +16,10 @@ export function ProfileSection(): React.ReactElement {
   const { userName } = useSession();
   const [name, setName] = useState<string>(userName);
 
+  // Someone without a password (joined by link, or whose pre-confirmation sign-in methods were removed)
+  // sets a first one without a current password. Null until we know.
+  const [hasPassword, setHasPassword] = useState<boolean | null>(null);
+  const linkOnly: boolean = hasPassword === false;
   const [currentPassword, setCurrentPassword] = useState<string>("");
   const [newPassword, setNewPassword] = useState<string>("");
   const [confirmPassword, setConfirmPassword] = useState<string>("");
@@ -27,6 +31,12 @@ export function ProfileSection(): React.ReactElement {
     apiFetch<DeletionInfo>("/account/deletion-info")
       .then(setDeletionInfo)
       .catch((err) => console.error(err));
+    apiFetch<{ hasPassword: boolean }>("/account/password")
+      .then((res) => setHasPassword(res.hasPassword))
+      .catch((err: unknown) => {
+        console.error("Could not load password status", err);
+        setHasPassword(true);
+      });
   }, []);
 
   const handleUpdateProfile = async (e: React.FormEvent): Promise<void> => {
@@ -54,11 +64,20 @@ export function ProfileSection(): React.ReactElement {
       return;
     }
     try {
-      await apiFetch("/auth/change-password", {
-        method: "POST",
-        body: JSON.stringify({ currentPassword, newPassword }),
-      });
-      success("Password changed");
+      if (linkOnly) {
+        await apiFetch("/account/password", {
+          method: "POST",
+          body: JSON.stringify({ newPassword }),
+        });
+        success("Password set");
+        setHasPassword(true);
+      } else {
+        await apiFetch("/auth/change-password", {
+          method: "POST",
+          body: JSON.stringify({ currentPassword, newPassword }),
+        });
+        success("Password changed");
+      }
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
@@ -135,21 +154,25 @@ export function ProfileSection(): React.ReactElement {
       <EmailPreferencesSection />
 
       <div className="max-w-md">
-        <h2 className="text-base font-semibold mb-3">Change Password</h2>
+        <h2 className="text-base font-semibold mb-3">{linkOnly ? "Set a Password" : "Change Password"}</h2>
         <form onSubmit={handleChangePassword} className="space-y-3">
+          {!linkOnly && (
+            <div>
+              <label htmlFor="current-password" className="text-sm text-[var(--muted-foreground)]">Current Password</label>
+              <input
+                id="current-password"
+                type="password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                required
+                className="w-full mt-1 px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)]"
+              />
+            </div>
+          )}
           <div>
-            <label className="text-sm text-[var(--muted-foreground)]">Current Password</label>
+            <label htmlFor="new-password" className="text-sm text-[var(--muted-foreground)]">New Password</label>
             <input
-              type="password"
-              value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-              required
-              className="w-full mt-1 px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)]"
-            />
-          </div>
-          <div>
-            <label className="text-sm text-[var(--muted-foreground)]">New Password</label>
-            <input
+              id="new-password"
               type="password"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
@@ -159,8 +182,9 @@ export function ProfileSection(): React.ReactElement {
             />
           </div>
           <div>
-            <label className="text-sm text-[var(--muted-foreground)]">Confirm New Password</label>
+            <label htmlFor="confirm-password" className="text-sm text-[var(--muted-foreground)]">Confirm New Password</label>
             <input
+              id="confirm-password"
               type="password"
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
@@ -172,7 +196,7 @@ export function ProfileSection(): React.ReactElement {
             type="submit"
             className="px-4 py-2 bg-[var(--primary)] text-white rounded-lg text-sm font-medium"
           >
-            Change Password
+            {linkOnly ? "Set Password" : "Change Password"}
           </button>
         </form>
       </div>

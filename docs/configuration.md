@@ -33,8 +33,31 @@ That's all you need. Everything below is optional.
 
 | Variable | Default | Description |
 |---|---|---|
-| `RESEND_API_KEY` | -- | Resend API key for transactional email |
+| `RESEND_API_KEY` | -- | Resend API key for transactional email. When set, emails that sign someone in or change their credentials always go through it (see below) |
 | `EMAIL_FROM` | `noreply@atrium.local` | Sender address for outbound email |
+| `SMTP_ALLOW_PRIVATE_HOSTS` | `false` | Set to `true` to let every workspace point its SMTP settings at a private, loopback or link-local host (see below) |
+
+Each workspace can also send through its own Resend key or SMTP server, under Settings → General.
+
+**Which emails use them.** Sign-in links, email confirmation and password resets (self-service or issued by an admin) carry a token that lets the reader into the account, and a workspace admin could point their SMTP settings at a server they read. So these go through `RESEND_API_KEY` whenever it is set. Without it, on a self-hosted install (`BILLING_ENABLED` not `true`) they go through the operator's workspace's own settings: the instance's first workspace (the earliest created), however many other workspaces exist, so workspaces created by later signups never change this. If that workspace has no email settings of its own, or the install is hosted (`BILLING_ENABLED=true`), the email is not sent. With no such channel, "Email me a sign-in link" and one-click invites are unavailable, and nobody is asked to confirm their address before joining a workspace or adding a passkey, authenticator app or API key, since no confirmation email could arrive. **Hosted installs must set `RESEND_API_KEY`.** The links in these emails always open on `WEB_URL`, never a workspace's custom domain. Invitations, notifications, invoices and other email keep using the workspace's settings.
+
+**Resend** needs only an API key. Mail always goes to Resend's public API, so it works the same on every install and needs no extra setting.
+
+**SMTP** lets the workspace choose the host and port, so two rules apply:
+
+- The port must be 25, 465, 587 or 2525.
+- The host must resolve to a public address, checked on save and on every connection. Public providers (Gmail, Microsoft 365, Amazon SES, Postmark and so on) always qualify. A private, loopback or link-local host (a local relay, `localhost`, `10.x`, `192.168.x`) is allowed only in these cases:
+
+| Install | Private SMTP host allowed? |
+|---|---|
+| Self-hosted, signups closed (`ALLOW_SIGNUPS=false`) | Yes, for every workspace |
+| Self-hosted, signups open | Only the first workspace (the operator's own) |
+| Hosted (`BILLING_ENABLED=true`) | No |
+| Any install with `SMTP_ALLOW_PRIVATE_HOSTS=true` | Yes, for every workspace |
+
+So an operator who points their own workspace at a mail server on their network doesn't need `SMTP_ALLOW_PRIVATE_HOSTS`. Set it only when other workspaces, created by people who signed up, should be able to use private hosts too, or on a hosted install. It exists because a private SMTP host lets the mailer reach the server's own network, which anyone who can sign up could otherwise probe.
+
+A failed test email says only what kind of failure it was (could not connect, login rejected, TLS failed, message refused); the details are in the API log.
 
 **Other**
 

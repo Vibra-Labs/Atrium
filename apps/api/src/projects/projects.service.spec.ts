@@ -297,18 +297,27 @@ describe("ProjectsService", () => {
     expect(mockContactSync.linkProjectClients).toHaveBeenCalledWith("p1", "org-1", ["u1"]);
   });
 
-  it("update refuses to give clients access to the sample project", async () => {
-    // The sample is free, so it must not become an extra real client project.
+  it("giving the sample project a client makes it a real project", async () => {
     mockPrisma.project.findFirst.mockReturnValue(
       Promise.resolve({ id: "p1", organizationId: "org-1", archivedAt: null, isSample: true }),
     );
     mockPrisma.member.count.mockReturnValue(Promise.resolve(1));
-    mockContactSync.linkProjectClients.mockClear();
 
-    await expect(service.update("p1", { clientUserIds: ["u1"] }, "org-1")).rejects.toThrow(
-      "Create your own project to give clients access",
+    await service.update("p1", { clientUserIds: ["u1"] }, "org-1");
+
+    const data = (mockPrisma.project.update.mock.calls.at(-1) as unknown as [{ data: Record<string, unknown> }])[0].data;
+    expect(data.isSample).toBe(false);
+  });
+
+  it("taking every client off a project does not touch the sample flag", async () => {
+    mockPrisma.project.findFirst.mockReturnValue(
+      Promise.resolve({ id: "p1", organizationId: "org-1", archivedAt: null }),
     );
-    expect(mockContactSync.linkProjectClients).not.toHaveBeenCalled();
+
+    await service.update("p1", { clientUserIds: [] }, "org-1");
+
+    const data = (mockPrisma.project.update.mock.calls.at(-1) as unknown as [{ data: Record<string, unknown> }])[0].data;
+    expect(data).not.toHaveProperty("isSample");
   });
 
   it("update ends the contact links of clients taken off the project", async () => {
@@ -426,21 +435,6 @@ describe("ProjectsService", () => {
     expect(mockPrisma.invoice.deleteMany).toHaveBeenCalledWith({
       where: { organizationId: "org-1", projectId: "1", project: { isSample: true } },
     });
-  });
-
-  it("getStats leaves the sample project out of the project counts", async () => {
-    const count = mock((): Promise<unknown> => Promise.resolve(0));
-    const original = mockPrisma.project.count;
-    mockPrisma.project.count = count;
-    try {
-      await service.getStats("org-1");
-    } finally {
-      mockPrisma.project.count = original;
-    }
-    const wheres = (count as unknown as { mock: { calls: [{ where: Record<string, unknown> }][] } })
-      .mock.calls.map((c) => c[0].where);
-    expect(wheres).toHaveLength(4);
-    for (const where of wheres) expect(where.isSample).toBe(false);
   });
 
   describe("findAll inactive projects", () => {
@@ -692,7 +686,7 @@ describe("ProjectsService", () => {
       expect(mockPrisma.projectLabel.createMany).toHaveBeenCalled();
     });
 
-    it("a copy of the sample is a real project without the sample's instructions", async () => {
+    it("a copy of the sample is a real project", async () => {
       mockPrisma.project.findFirst.mockReturnValue(Promise.resolve({ ...sourceProject, isSample: true }));
       mockPrisma.project.create.mockReturnValue(
         Promise.resolve({ id: "new-s", name: "Mine", organizationId: "org-1" }),
@@ -704,7 +698,6 @@ describe("ProjectsService", () => {
       await service.duplicate("src-1", { name: "Mine", includeTasks: false }, "org-1");
 
       const data = (mockPrisma.project.create.mock.calls.at(-1) as unknown as [{ data: Record<string, unknown> }])[0].data;
-      expect(data.description).toBeNull();
       expect(data).not.toHaveProperty("isSample");
     });
 

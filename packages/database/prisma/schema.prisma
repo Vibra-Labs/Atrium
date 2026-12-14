@@ -495,7 +495,7 @@ model Project {
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
   archivedAt     DateTime?
-  // The example project seeded into a workspace at signup. Not counted against the plan.
+  // The example project seeded at signup. Cleared once it is used for real (a client added or its invoice sent).
   isSample       Boolean   @default(false)
 
   hourlyRateCents Int?

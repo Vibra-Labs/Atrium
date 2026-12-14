@@ -440,10 +440,6 @@ export class ProjectsService implements OnApplicationBootstrap {
     if (data.clientUserIds?.length && existing.pursuit && existing.pursuit.outcome !== "won") {
       throw new BadRequestException("Mark it won to give portal access");
     }
-    // The sample is free, so it can't become an extra real client project.
-    if (data.clientUserIds?.length && existing.isSample) {
-      throw new BadRequestException("This is a sample project. Create your own project to give clients access.");
-    }
 
     const { clientUserIds, startDate, endDate, ...rest } = data;
     const dateFields: ProjectUpdateInput = {};
@@ -472,6 +468,8 @@ export class ProjectsService implements OnApplicationBootstrap {
           data: {
             ...rest,
             ...dateFields,
+            // Giving the sample a client makes it a real project.
+            ...(clientUserIds.length ? { isSample: false } : {}),
             clients: {
               create: clientUserIds.map((userId) => ({ userId })),
             },
@@ -532,8 +530,7 @@ export class ProjectsService implements OnApplicationBootstrap {
       const newProject = await tx.project.create({
         data: {
           name: dto.name,
-          // The sample's description only explains the sample.
-          description: source.isSample ? null : source.description,
+          description: source.description,
           startDate: source.startDate,
           endDate: source.endDate,
           organizationId,
@@ -612,7 +609,7 @@ export class ProjectsService implements OnApplicationBootstrap {
 
   async remove(id: string, organizationId: string) {
     await this.prisma.$transaction(async (tx) => {
-      // Invoices outlive their project, except the sample's: they can never be sent.
+      // Invoices outlive their project, except the sample's seeded draft, which nobody has used.
       await tx.invoice.deleteMany({
         where: { organizationId, projectId: id, project: { isSample: true } },
       });
@@ -633,16 +630,16 @@ export class ProjectsService implements OnApplicationBootstrap {
   async getStats(organizationId: string) {
     const [total, inProgress, inReview, completed, waitingReviews, waitingSignatures] = await Promise.all([
       this.prisma.project.count({
-        where: { organizationId, archivedAt: null, isSample: false, status: { not: PROJECT_STATUSES.CANCELLED }, ...NOT_OPEN_PURSUIT },
+        where: { organizationId, archivedAt: null, status: { not: PROJECT_STATUSES.CANCELLED }, ...NOT_OPEN_PURSUIT },
       }),
       this.prisma.project.count({
-        where: { organizationId, archivedAt: null, isSample: false, status: "in_progress", ...NOT_OPEN_PURSUIT },
+        where: { organizationId, archivedAt: null, status: "in_progress", ...NOT_OPEN_PURSUIT },
       }),
       this.prisma.project.count({
-        where: { organizationId, archivedAt: null, isSample: false, status: "in_review", ...NOT_OPEN_PURSUIT },
+        where: { organizationId, archivedAt: null, status: "in_review", ...NOT_OPEN_PURSUIT },
       }),
       this.prisma.project.count({
-        where: { organizationId, archivedAt: null, isSample: false, status: "completed", ...NOT_OPEN_PURSUIT },
+        where: { organizationId, archivedAt: null, status: "completed", ...NOT_OPEN_PURSUIT },
       }),
       this.prisma.document.count({
         where: {

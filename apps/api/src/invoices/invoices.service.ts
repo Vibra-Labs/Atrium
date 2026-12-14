@@ -20,7 +20,6 @@ interface InvoiceWhereInput {
   organizationId?: string;
   projectId?: string;
   status?: string;
-  OR?: ({ projectId: null } | { project: { isSample: false } })[];
 }
 
 /** A date-only value is stored at noon UTC so it reads as the same day in every timezone. */
@@ -30,12 +29,6 @@ function parsePaidAt(value: string): Date {
 
 // Statuses a portal client must never see (list, detail, PDF).
 export const CLIENT_HIDDEN_STATUSES: string[] = ["draft", "cancelled"];
-
-// What a client sees. The sample project's draft also shows, so an owner trying View as
-// client sees an invoice; the sample can't have clients, so nobody else ever sees it.
-const CLIENT_VISIBLE: { OR: ({ status: { notIn: string[] } } | { status: "draft"; project: { isSample: true } })[] } = {
-  OR: [{ status: { notIn: CLIENT_HIDDEN_STATUSES } }, { status: "draft", project: { isSample: true } }],
-};
 
 @Injectable()
 export class InvoicesService {
@@ -252,7 +245,7 @@ export class InvoicesService {
     const where = {
       organizationId: orgId,
       projectId: { in: projectIds },
-      ...CLIENT_VISIBLE,
+      status: { notIn: CLIENT_HIDDEN_STATUSES },
     };
 
     const [data, total] = await Promise.all([
@@ -269,8 +262,8 @@ export class InvoicesService {
 
   async findOneMine(id: string, userId: string, orgId: string, isPrivileged = false) {
     const invoice = await this.prisma.invoice.findFirst({
-      // Same visibility as findMine.
-      where: { id, organizationId: orgId, ...CLIENT_VISIBLE },
+      // Same visibility as findMine: clients never see drafts or cancelled invoices.
+      where: { id, organizationId: orgId, status: { notIn: CLIENT_HIDDEN_STATUSES } },
       include: {
         lineItems: true,
         uploadedFile: true,
@@ -298,14 +291,9 @@ export class InvoicesService {
   async update(id: string, dto: UpdateInvoiceDto, orgId: string) {
     const invoice = await this.prisma.invoice.findFirst({
       where: { id, organizationId: orgId },
-      include: { lineItems: true, project: { select: { isSample: true } } },
+      include: { lineItems: true },
     });
     if (!invoice) throw new NotFoundException("Invoice not found");
-
-    // Nobody can receive the sample's invoices, and a sent one would count as real revenue.
-    if (dto.status === "sent" && invoice.project?.isSample) {
-      throw new BadRequestException("This invoice is on the sample project, so it can't be sent.");
-    }
 
     if (dto.status && dto.status !== invoice.status) {
       const allowedTransitions: Record<string, string[]> = {
@@ -388,6 +376,13 @@ export class InvoicesService {
     }
 
     if (isTransitionToSent) {
+      if (invoice.projectId) {
+        // Sending the sample's invoice makes it a real project.
+        await this.prisma.project.updateMany({
+          where: { id: invoice.projectId, organizationId: orgId, isSample: true },
+          data: { isSample: false },
+        });
+      }
       this.notifications.notifyInvoiceSent(id);
     }
 
@@ -430,8 +425,6 @@ export class InvoicesService {
   async getStats(orgId: string, projectId?: string) {
     const where: InvoiceWhereInput = { organizationId: orgId };
     if (projectId) where.projectId = projectId;
-    // The sample project's seeded invoice stays out of the workspace totals.
-    else where.OR = [{ projectId: null }, { project: { isSample: false } }];
 
     const [counts, totals] = await Promise.all([
       this.prisma.invoice.groupBy({
@@ -465,9 +458,7 @@ export class InvoicesService {
             ), 0) as total
           FROM "invoice" i
           LEFT JOIN "invoice_line_item" li ON li."invoiceId" = i.id
-          LEFT JOIN "project" p ON p.id = i."projectId"
           WHERE i."organizationId" = ${orgId}
-            AND (i."projectId" IS NULL OR p."isSample" = false)
           GROUP BY i.status
         `,
     ]);

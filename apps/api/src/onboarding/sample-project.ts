@@ -50,9 +50,9 @@ export function buildSampleProject(now: Date): SampleProjectPlan {
   const at = (days: number): Date => daysFrom(now, days);
   return {
     project: {
-      name: "Website Redesign (Sample)",
+      name: "Website Redesign",
       description:
-        "An example project to show what your clients see. Open it with \"View as client\", look around, then delete it when you're ready.",
+        "An example project to show what your clients see. Open it with \"View as client\", look around, then make it your own or delete it.",
       status: "in_progress",
       startDate: at(-7),
       endDate: at(21),

@@ -611,8 +611,8 @@ export default function ProjectDetailPage() {
           <p className="flex items-start sm:items-center gap-2 text-[var(--foreground)]">
             <Sparkles size={14} className="text-[var(--primary)] shrink-0 mt-0.5 sm:mt-0" />
             <span>
-              This is a sample project. Click <strong>View as client</strong> to see what your clients see. It
-              doesn&apos;t count toward your plan.
+              This is a sample project. Click <strong>View as client</strong> to see what your clients see. Make
+              it your own by adding a client, or delete it to free up the project slot.
             </span>
           </p>
           {isOwner && (
@@ -830,16 +830,7 @@ export default function ProjectDetailPage() {
               <ChevronDown size={14} className="shrink-0 text-[var(--muted-foreground)] transition-transform group-open:rotate-180" />
             </summary>
             <div className="mt-4 divide-y divide-[var(--border)]">
-              {/* The sample is free, so it can't be shared with real clients. */}
-              {project.isSample && (
-                <div className="py-4 first:pt-0 last:pb-0 space-y-1" data-testid="sample-clients-note">
-                  <h3 className="text-xs font-medium text-[var(--muted-foreground)]">Clients</h3>
-                  <p className="text-xs text-[var(--muted-foreground)]">
-                    Clients can&apos;t be added to the sample. Create your own project to share it with a client.
-                  </p>
-                </div>
-              )}
-              {!isPursuit && !project.isSample && (
+              {!isPursuit && (
                 <div className="py-4 first:pt-0 last:pb-0 space-y-3">
                   <h3 className="text-xs font-medium text-[var(--muted-foreground)]">
                     Clients{assignedIds.size > 0 && ` (${assignedIds.size})`}

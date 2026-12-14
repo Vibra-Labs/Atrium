@@ -46,6 +46,7 @@ function makeBasePrisma() {
         Promise.resolve({ id: "proj-1", organizationId: "org-1" }),
       ),
       findMany: mock((_args: unknown) => Promise.resolve([] as { id: string }[])),
+      updateMany: mock((_args: unknown) => Promise.resolve({ count: 0 })),
     },
     projectClient: {
       findMany: mock((_args: unknown): Promise<unknown[]> => Promise.resolve([])),
@@ -546,28 +547,6 @@ describe("InvoicesService", () => {
     expect(stats.overdueCount).toBe(3);
   });
 
-  test("getStats leaves the sample project's invoice out of the workspace totals", async () => {
-    prisma.invoice.groupBy.mockImplementation(() => Promise.resolve([]));
-    prisma.$queryRaw.mockImplementation(() => Promise.resolve([]));
-
-    await service.getStats(orgId);
-
-    const groupByArgs = prisma.invoice.groupBy.mock.calls.at(-1) as unknown as [{ where: Record<string, unknown> }];
-    expect(groupByArgs[0].where.OR).toEqual([{ projectId: null }, { project: { isSample: false } }]);
-    const sql: string = (prisma.$queryRaw.mock.calls.at(-1) as unknown as [string[]])[0].join("?");
-    expect(sql).toContain('"isSample" = false');
-  });
-
-  test("getStats for one project still counts that project's invoices", async () => {
-    prisma.invoice.groupBy.mockImplementation(() => Promise.resolve([]));
-    prisma.$queryRaw.mockImplementation(() => Promise.resolve([]));
-
-    await service.getStats(orgId, "proj-1");
-
-    const groupByArgs = prisma.invoice.groupBy.mock.calls.at(-1) as unknown as [{ where: Record<string, unknown> }];
-    expect(groupByArgs[0].where).toEqual({ organizationId: orgId, projectId: "proj-1" });
-  });
-
   test("getStats returns zeroes when there are no invoices", async () => {
     prisma.invoice.groupBy.mockImplementation(() => Promise.resolve([]));
     prisma.$queryRaw.mockImplementation(() => Promise.resolve([]));
@@ -608,17 +587,27 @@ describe("InvoicesService", () => {
     expect(mockNotifications.notifyInvoiceSent).toHaveBeenCalledWith("inv-1");
   });
 
-  test("update refuses to send an invoice on the sample project", async () => {
+  test("sending an invoice makes a sample project a real one", async () => {
     prisma.invoice.findFirst.mockImplementation(() =>
-      Promise.resolve({ id: "inv-1", status: "draft", organizationId: orgId, project: { isSample: true } }),
+      Promise.resolve({ id: "inv-1", status: "draft", organizationId: orgId, projectId: "proj-1" }),
     );
 
-    const updates: number = prisma.invoice.update.mock.calls.length;
-    const notices: number = mockNotifications.notifyInvoiceSent.mock.calls.length;
+    await service.update("inv-1", { status: "sent" }, orgId);
 
-    await expect(service.update("inv-1", { status: "sent" }, orgId)).rejects.toThrow("sample project");
-    expect(prisma.invoice.update.mock.calls.length).toBe(updates);
-    expect(mockNotifications.notifyInvoiceSent.mock.calls.length).toBe(notices);
+    expect(prisma.project.updateMany).toHaveBeenCalledWith({
+      where: { id: "proj-1", organizationId: orgId, isSample: true },
+      data: { isSample: false },
+    });
+  });
+
+  test("editing a draft leaves the sample project as it is", async () => {
+    prisma.invoice.findFirst.mockImplementation(() =>
+      Promise.resolve({ id: "inv-1", status: "draft", organizationId: orgId, projectId: "proj-1" }),
+    );
+
+    await service.update("inv-1", { notes: "Thanks" }, orgId);
+
+    expect(prisma.project.updateMany).not.toHaveBeenCalled();
   });
 
   // --- marking paid ---
@@ -696,16 +685,11 @@ describe("InvoicesService", () => {
   // --- findOneMine ---
 
   describe("findOneMine", () => {
-    // The mock honours the visibility filter the service puts in `where`.
-    function invoiceWithStatus(status: string, isSample: boolean = false) {
+    // The mock honours the status filter the service puts in `where`.
+    function invoiceWithStatus(status: string) {
       prisma.invoice.findFirst.mockImplementation(((args: PrismaArgs) => {
-        const rules = (args.where?.OR ?? []) as { status: string | { notIn: string[] }; project?: { isSample: boolean } }[];
-        const visible: boolean = rules.some((r) =>
-          typeof r.status === "string"
-            ? r.status === status && (!r.project || r.project.isSample === isSample)
-            : !r.status.notIn.includes(status),
-        );
-        if (!visible) return Promise.resolve(null);
+        const notIn = (args.where?.status as { notIn?: string[] } | undefined)?.notIn ?? [];
+        if (notIn.includes(status)) return Promise.resolve(null);
         return Promise.resolve({ id: "inv-1", status, projectId: "proj-1" });
       }) as never);
       prisma.projectClient.findFirst.mockImplementation(() => Promise.resolve({ id: "pc-1" }) as never);
@@ -736,12 +720,6 @@ describe("InvoicesService", () => {
         await expect(service.findOneMine("inv-1", "user-1", orgId)).rejects.toBeInstanceOf(NotFoundException);
       });
     }
-
-    test("the sample project's draft invoice shows in View as client", async () => {
-      invoiceWithStatus("draft", true);
-      const result = await service.findOneMine("inv-1", "owner-1", orgId, true);
-      expect(result.id).toBe("inv-1");
-    });
   });
 
   describe("findMine", () => {
@@ -760,16 +738,6 @@ describe("InvoicesService", () => {
       );
       const args = prisma.invoice.findMany.mock.calls.at(-1)?.[0] as { where: { projectId: { in: string[] } } };
       expect(args.where.projectId.in).toEqual(["proj-1", "proj-2"]);
-    });
-
-    test("clients never see drafts, except the sample project's own", async () => {
-      prisma.projectClient.findMany.mockImplementation(() => Promise.resolve([{ projectId: "proj-1" }]) as never);
-      await service.findMine("user-1", orgId);
-      const args = prisma.invoice.findMany.mock.calls.at(-1)?.[0] as { where: { OR: unknown[] } };
-      expect(args.where.OR).toEqual([
-        { status: { notIn: ["draft", "cancelled"] } },
-        { status: "draft", project: { isSample: true } },
-      ]);
     });
   });
 });

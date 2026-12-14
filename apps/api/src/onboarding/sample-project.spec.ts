@@ -7,9 +7,9 @@ const DAY = 24 * 60 * 60 * 1000;
 describe("buildSampleProject", () => {
   const plan = buildSampleProject(NOW);
 
-  it("is marked as a sample and named so", () => {
+  it("is marked as a sample, with a name a real client could see", () => {
     expect(plan.project.isSample).toBe(true);
-    expect(plan.project.name).toContain("Sample");
+    expect(plan.project.name).not.toContain("Sample");
   });
 
   it("has tasks in more than one state, including a decision for the client", () => {

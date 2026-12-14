@@ -30,7 +30,7 @@ async function fetchBranding(path: string, fresh: boolean = false): Promise<Bran
 }
 
 /** The visitor's X-Forwarded-For, for uncached server-side API calls. */
-export async function visitorHeaders(): Promise<Record<string, string>> {
+async function visitorHeaders(): Promise<Record<string, string>> {
   const forwardedFor: string | null = (await headers()).get("x-forwarded-for");
   return forwardedFor ? { "X-Forwarded-For": forwardedFor } : {};
 }
@@ -40,8 +40,12 @@ function loggedNull(err: unknown): null {
   return null;
 }
 
-export function getBrandingByDomain(host: string, fresh: boolean = false): Promise<BrandingData | null> {
-  return fetchBranding(`/api/branding/domain?host=${encodeURIComponent(host)}`, fresh).catch(loggedNull);
+function domainPath(host: string): string {
+  return `/api/branding/domain?host=${encodeURIComponent(host)}`;
+}
+
+export function getBrandingByDomain(host: string): Promise<BrandingData | null> {
+  return fetchBranding(domainPath(host)).catch(loggedNull);
 }
 
 // Throws on 5xx so the caller can show a proper 404 vs error page
@@ -49,15 +53,24 @@ export function getBrandingBySlug(slug: string): Promise<BrandingData | null> {
   return fetchBranding(`/api/branding/public/${slug}`);
 }
 
-/** The login page gets it only once a logo is uploaded; forApp gets the name and color regardless. */
-export function getInstanceBranding(forApp: boolean = false, fresh: boolean = false): Promise<BrandingData | null> {
-  return fetchBranding(`/api/branding/instance${forApp ? "?for=app" : ""}`, fresh).catch(loggedNull);
+/** The login page's branding: only once a logo is uploaded (see getHostBranding for the app's). */
+export function getInstanceBranding(): Promise<BrandingData | null> {
+  return fetchBranding("/api/branding/instance").catch(loggedNull);
 }
 
-/** The installed app's look for this request: by custom domain, or a single-workspace instance. */
+/**
+ * The installed app's look for this request: by custom domain, else the single-workspace
+ * instance's (which also covers a self-hosted instance reached on another hostname).
+ * Null means plain Atrium; it throws when the API can't say, so callers don't brand a
+ * workspace's install as Atrium during an outage.
+ */
 export async function getHostBranding(fresh: boolean = false): Promise<BrandingData | null> {
   const customHost: string | null = (await headers()).get("x-custom-host");
-  return customHost ? getBrandingByDomain(customHost, fresh) : getInstanceBranding(true, fresh);
+  if (customHost) {
+    const byDomain: BrandingData | null = await fetchBranding(domainPath(customHost), fresh);
+    if (byDomain) return byDomain;
+  }
+  return fetchBranding("/api/branding/instance?for=app", fresh);
 }
 
 export function buildBrandingStyle(branding: BrandingData | null): React.CSSProperties {

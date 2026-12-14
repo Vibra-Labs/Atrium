@@ -71,14 +71,23 @@ export function appleIcon(branding: BrandingData | null): string {
 }
 
 /**
- * Where the workspace's own uploaded logo is served on the API, or null. Logos
- * hosted elsewhere are left out so the server never fetches an arbitrary URL.
+ * Where the workspace's own uploaded logo is served on the API, with its version, or
+ * null. Logos hosted elsewhere are left out so the server never fetches an arbitrary URL.
  */
 export function uploadedLogoPath(branding: BrandingData): string | null {
   if (branding.hideLogo || !branding.logoSrc || !branding.orgId) return null;
   const path: string = `/api/branding/logo/${branding.orgId}`;
-  const { pathname } = new URL(branding.logoSrc, "http://local");
-  return pathname === path ? path : null;
+  const { pathname, search } = new URL(branding.logoSrc, "http://local");
+  return pathname === path ? `${path}${search}` : null;
+}
+
+// Letters and digits the icon's built-in font can draw (Latin, with accents).
+const DRAWABLE: RegExp = /[0-9A-Za-z\u00C0-\u024F]/u;
+
+/** The letter drawn on an icon with no logo: the name's first drawable one, else "A". */
+export function iconInitial(name: string): string {
+  const first: string | undefined = Array.from(name).find((ch: string) => DRAWABLE.test(ch));
+  return (first ?? "A").toUpperCase();
 }
 
 interface ImageSignature {

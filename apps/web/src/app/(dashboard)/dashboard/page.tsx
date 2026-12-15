@@ -22,6 +22,8 @@ import { activityActionLabel } from "@/lib/activity";
 import { projectProgress } from "./progress";
 import { WeeklyUpdatesCard } from "./weekly-updates-card";
 import { ThisWeekCard } from "./this-week-card";
+import { GettingStartedCard } from "./getting-started-card";
+import { useEmailClickTracking } from "@/lib/email-click";
 import { PipelineCard, type NewKind } from "./projects/_pursuit/pursuit-ui";
 import { NewProjectModal } from "./projects/new-project-modal";
 import { CustomizeDashboard, useDashboardLayout } from "./customize-dashboard";
@@ -157,6 +159,10 @@ export default function DashboardPage() {
     ? now.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })
     : "";
 
+  useEmailClickTracking();
+  const [checklistOpen, setChecklistOpen] = useState<boolean>(false);
+  const showChecklist: boolean = layout.shows("gettingStarted") && checklistOpen;
+
   useEffect(() => {
     // 1. Project stats
     apiFetch<ProjectStats>("/projects/stats")
@@ -253,7 +259,15 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {layout.hidden !== null && !layout.shows("stats") && !showLeft && !showRight && (
+      {layout.shows("gettingStarted") && (
+        <GettingStartedCard
+          onNewProject={() => setNewKind("project")}
+          onDismiss={() => layout.toggle("gettingStarted")}
+          onOpenChange={setChecklistOpen}
+        />
+      )}
+
+      {layout.hidden !== null && !showChecklist && !layout.shows("stats") && !showLeft && !showRight && (
         <div className="p-8 text-center text-sm text-[var(--muted-foreground)] border border-dashed border-[var(--border)] rounded-2xl">
           Every card is hidden. Use Customize to bring some back.
         </div>

@@ -200,6 +200,8 @@ model Member {
   mondayDigestSentAt      DateTime?
   // Set when Atrium switched both emails off for inactivity; cleared when either is turned back on.
   scheduledEmailsPausedAt DateTime?
+  // Set when the one-time "invite your first client" email went to this owner.
+  inviteNudgeSentAt       DateTime?
 
   // Last authenticated request in this workspace, written at most hourly. Lets
   // owners see which clients are actually using the portal.

@@ -318,6 +318,7 @@ export function formatMoney(cents: number, currency: string = DEFAULT_CURRENCY):
 
 /** Cards on the staff dashboard that each person can hide or show. */
 export const DASHBOARD_WIDGETS = [
+  { key: "gettingStarted", label: "Getting started" },
   { key: "stats", label: "Summary numbers" },
   { key: "attention", label: "Needs your attention" },
   { key: "weeklyUpdates", label: "Weekly updates" },
@@ -330,6 +331,14 @@ export const DASHBOARD_WIDGETS = [
 export type DashboardWidget = (typeof DASHBOARD_WIDGETS)[number]["key"];
 
 export const DASHBOARD_WIDGET_KEYS: DashboardWidget[] = DASHBOARD_WIDGETS.map((w) => w.key);
+
+/** A step on the dashboard's getting-started checklist. */
+export type GettingStartedItem = "project" | "client" | "shared" | "branding";
+
+/** Which first steps the workspace has done, and whether it is new enough to show the checklist. */
+export interface GettingStarted extends Record<GettingStartedItem, boolean> {
+  newWorkspace: boolean;
+}
 
 // Cost and margin on potential contracts.
 /** Largest amount in cents the database holds (a 32-bit int): about $21.4M. */

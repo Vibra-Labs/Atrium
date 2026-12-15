@@ -82,6 +82,7 @@ export function StepInviteClient({ onNext, onBack }: StepInviteClientProps) {
         <p className="text-sm text-[var(--muted-foreground)] mt-1">
           Send an invitation to your first client. They will get access to the
           client portal where they can view project progress and download files.
+          Not ready yet? You can invite clients later from Contacts.
         </p>
       </div>
 
@@ -164,25 +165,25 @@ export function StepInviteClient({ onNext, onBack }: StepInviteClientProps) {
         >
           Back
         </button>
-        <div className="flex gap-3">
-          {!invited && (
-            <button
-              onClick={() => {
-                track("setup_step_skipped", { step: "invite" });
-                onNext();
-              }}
-              className="px-6 py-2 text-sm text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition-colors"
-            >
-              Skip
-            </button>
-          )}
+        {/* Before an invite there's only Skip: a Continue there skipped too, without being counted. */}
+        {invited ? (
           <button
             onClick={onNext}
             className="px-6 py-2 bg-[var(--primary)] text-white rounded-lg text-sm font-medium hover:opacity-90 transition-opacity"
           >
             Continue
           </button>
-        </div>
+        ) : (
+          <button
+            onClick={() => {
+              track("setup_step_skipped", { step: "invite" });
+              onNext();
+            }}
+            className="px-6 py-2 border border-[var(--border)] rounded-lg text-sm hover:bg-[var(--muted)] transition-colors"
+          >
+            Skip for now
+          </button>
+        )}
       </div>
     </div>
   );

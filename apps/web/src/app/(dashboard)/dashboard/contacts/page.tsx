@@ -30,6 +30,7 @@ import {
 } from "./list-state";
 import type { Filters, ListState, TabId } from "./list-state";
 import { useSearchParams } from "next/navigation";
+import { useEmailClickTracking } from "@/lib/email-click";
 import { invalidate, loadSubscription, useCachedApi } from "@/lib/cached";
 
 interface ContactRow {
@@ -132,6 +133,7 @@ export default function ContactsPage() {
   // such as /dashboard/clients -> ?access=portal, or a company page -> ?tab=companies) restore them.
   // Read while rendering, so nothing typed before the page finishes loading gets overwritten.
   const searchParams = useSearchParams();
+  useEmailClickTracking();
   const [initial] = useState<ListState>(() => readListState(`?${searchParams.toString()}`));
   const [tab, setTab] = useState<TabId>(initial.tab);
   const [search, setSearch] = useState<string>(initial.search);

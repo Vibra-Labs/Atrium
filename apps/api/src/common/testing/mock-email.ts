@@ -37,6 +37,7 @@ const TEMPLATES: string[] = [
   "ScheduledEmailsPausedEmail",
   "FormRequestEmail",
   "SecurityAlertEmail",
+  "InviteNudgeEmail",
 ];
 
 const identity = (props: Record<string, unknown>): Record<string, unknown> => props;

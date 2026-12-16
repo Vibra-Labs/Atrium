@@ -80,6 +80,9 @@ jobs:
 
       - run: bun run test
 
+      # The container entrypoint must never print database credentials.
+      - run: sh docker/unified-entrypoint.test.sh
+
       # Integration tests live in apps/api/test/integration and need a real
       # database. CI's Postgres is a throwaway service container, which is the
       # precondition they truncate tables under.

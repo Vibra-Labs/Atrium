@@ -53,7 +53,8 @@ if [ "${USE_BUILT_IN_DB}" = "true" ] || [ -z "${DATABASE_URL}" ]; then
   echo "PostgreSQL started."
   export DATABASE_URL="postgresql://${DB_USER}:${DB_PASS}@127.0.0.1:5432/${DB_NAME}"
 else
-  echo "Using external database: ${DATABASE_URL%%@*}@***"
+  # Print no part of the URL: it carries credentials, and logs get shared.
+  echo "Using external database."
 fi
 
 # Ensure DIRECT_URL is set (Prisma schema references it; falls back to DATABASE_URL)

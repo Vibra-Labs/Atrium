@@ -167,13 +167,14 @@ When someone signs up from a link that carries campaign parameters, the web
 app sends them with the signup and the API stores them on the new workspace
 (`Organization.signupAttribution`). Only these keys are kept: `utm_source`,
 `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `ref`, `src`,
-`campaign` and `rdt_cid`. The `signup_started` and `signup_completed` analytics
+`campaign` and `rdt_cid`. It also keeps the `plan` from the signup URL and the
+site the visitor arrived from (`referrer`: its origin only, never a path or
+query string). The `signup_started` and `signup_completed` analytics
 events also carry a `source` and the `ref` of the button that was clicked.
 Google Tag Manager still receives only `plan`.
 
 This runs on every install, but it only records something when the signup URL
-carries those parameters, which normally only links from the Atrium marketing
-site do.
+carries those parameters or the visitor came from another site.
 
 ## Reddit Ads conversions (hosted)
 

@@ -139,7 +139,13 @@ describe("OnboardingController signup attribution", () => {
     return { controller, update, reddit };
   }
 
-  const attribution = { utm_source: "reddit", rdt_cid: "click-abc", ref: "hero" };
+  const attribution = {
+    utm_source: "reddit",
+    rdt_cid: "click-abc",
+    ref: "hero",
+    plan: "pro",
+    referrer: "https://atrium.vibralabs.co",
+  };
 
   it("saves where the signup came from on the new workspace", async () => {
     const { controller, update } = setup();

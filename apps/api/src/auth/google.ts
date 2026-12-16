@@ -40,18 +40,74 @@ export function googleVouchesForEmail(claims: GoogleEmailClaims): boolean {
   return domain === "gmail.com" || domain === "googlemail.com";
 }
 
-const PROVIDER_TOKEN_FIELDS: readonly string[] = ["accessToken", "refreshToken", "idToken"];
+const SHORT_LIVED_TOKEN_FIELDS: readonly string[] = ["accessToken", "idToken"];
 
 /**
- * An account row without the tokens a sign-in provider returned. Atrium uses
- * Google only to sign people in and never calls Google's APIs, so keeping the
- * tokens would only give a database leak something more to expose. Fields the
- * write didn't set stay unset.
+ * An account row with only the refresh token a sign-in provider returned.
+ * Atrium never calls Google's APIs; it keeps the refresh token (encrypted, see
+ * encryptOAuthTokens) only so GoogleGrantCheckTask can ask Google each day
+ * whether the account still stands. The ID token goes because Better Auth's
+ * /sign-in/social accepts one, so a leaked one could sign in while it lasts.
+ * Fields the write didn't set stay unset.
  */
-export function withoutProviderTokens<T extends Record<string, unknown>>(data: T): T {
+export function keepOnlyRefreshToken<T extends Record<string, unknown>>(data: T): T {
   const stripped: Record<string, unknown> = { ...data };
-  for (const field of PROVIDER_TOKEN_FIELDS) {
+  for (const field of SHORT_LIVED_TOKEN_FIELDS) {
     if (field in stripped) stripped[field] = null;
   }
   return stripped as T;
+}
+
+/** What Google says about a sign-in it granted. */
+export type GoogleGrantStatus = "active" | "revoked" | "unknown";
+
+const GOOGLE_TOKEN_URL: string = "https://oauth2.googleapis.com/token";
+const GOOGLE_REVOKE_URL: string = "https://oauth2.googleapis.com/revoke";
+const GOOGLE_TIMEOUT_MS: number = 10_000;
+
+/**
+ * Asks Google for a fresh access token, only to learn whether the grant still
+ * stands. `invalid_grant` means the Google account was deleted or suspended, or
+ * its owner removed Atrium's access. Anything else (an outage, a timeout, a
+ * misconfigured client) is "unknown", so it never signs anyone out.
+ */
+export async function checkGoogleGrant(
+  credentials: GoogleCredentials,
+  refreshToken: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<GoogleGrantStatus> {
+  try {
+    const res: Response = await fetchFn(GOOGLE_TOKEN_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "refresh_token",
+        refresh_token: refreshToken,
+        client_id: credentials.clientId,
+        client_secret: credentials.clientSecret,
+      }).toString(),
+      signal: AbortSignal.timeout(GOOGLE_TIMEOUT_MS),
+    });
+    if (res.ok) return "active";
+    const body: { error?: unknown } = await res.json().catch(() => ({}));
+    return res.status === 400 && body.error === "invalid_grant" ? "revoked" : "unknown";
+  } catch (err) {
+    console.error("Could not reach Google to check a sign-in grant", err);
+    return "unknown";
+  }
+}
+
+/** Tells Google to forget a grant Atrium no longer needs. Never throws: the link is gone either way. */
+export async function revokeGoogleToken(token: string, fetchFn: typeof fetch = fetch): Promise<void> {
+  try {
+    const res: Response = await fetchFn(GOOGLE_REVOKE_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ token }).toString(),
+      signal: AbortSignal.timeout(GOOGLE_TIMEOUT_MS),
+    });
+    if (!res.ok) console.error(`Google refused to revoke a token: ${res.status}`);
+  } catch (err) {
+    console.error("Could not reach Google to revoke a token", err);
+  }
 }

@@ -55,17 +55,34 @@ function base64url(value: object): string {
 
 const realFetch: typeof fetch = globalThis.fetch;
 
-/** Answers Google's token endpoint with an id token for `profile`; everything else goes out as normal. */
-function stubGoogle(profile: GoogleProfile): void {
+/** Tokens Atrium asked Google to revoke. */
+let revokedAtGoogle: string[] = [];
+
+/**
+ * Answers Google's token endpoint with an id token for `profile` (and a refresh
+ * token, as Google sends on first consent), and records revocations; everything
+ * else goes out as normal.
+ */
+function stubGoogle(profile: GoogleProfile, refreshToken?: string): void {
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url: string = input instanceof Request ? input.url : String(input);
+    if (url.startsWith("https://oauth2.googleapis.com/revoke")) {
+      revokedAtGoogle.push(new URLSearchParams(String(init?.body)).get("token") ?? "");
+      return new Response("", { status: 200 });
+    }
     if (url.startsWith("https://oauth2.googleapis.com/token")) {
       const idToken: string = `${base64url({ alg: "RS256", typ: "JWT" })}.${base64url({
         iss: "https://accounts.google.com",
         aud: "test-client.apps.googleusercontent.com",
         ...profile,
       })}.c2ln`;
-      return Response.json({ access_token: "at", id_token: idToken, expires_in: 3600, token_type: "Bearer" });
+      return Response.json({
+        access_token: "at",
+        id_token: idToken,
+        expires_in: 3600,
+        token_type: "Bearer",
+        ...(refreshToken ? { refresh_token: refreshToken } : {}),
+      });
     }
     return realFetch(input, init);
   }) as typeof fetch;
@@ -76,7 +93,9 @@ function cookiesOf(res: Response): string {
 }
 
 /** The whole redirect round trip. Returns where Better Auth sent the browser and whether it set a session. */
-async function signInWithGoogle(service: AuthService): Promise<{ location: string; signedIn: boolean }> {
+async function signInWithGoogle(
+  service: AuthService,
+): Promise<{ location: string; signedIn: boolean; cookie: string; authorizeUrl: string }> {
   const start: Response = await service.auth.handler(
     new Request(`${API}/api/auth/sign-in/social`, {
       method: "POST",
@@ -102,6 +121,8 @@ async function signInWithGoogle(service: AuthService): Promise<{ location: strin
   return {
     location: back.headers.get("location") ?? "",
     signedIn: cookiesOf(back).includes("session_token="),
+    cookie: cookiesOf(back),
+    authorizeUrl: url,
   };
 }
 
@@ -120,6 +141,7 @@ beforeEach(async () => {
   await prisma.organization.deleteMany({ where: {} });
   allowSignups = undefined;
   googleConfigured = true;
+  revokedAtGoogle = [];
 });
 
 afterEach(() => {
@@ -144,15 +166,22 @@ describe("Google sign-in", () => {
   });
 
   it("signs up a new user, verified, and sends them to name their workspace", async () => {
-    stubGoogle({ sub: "g-1", email: "new@example.test", email_verified: true, name: "New Person", hd: "example.test" });
-    const result = await signInWithGoogle(makeAuth());
+    stubGoogle({ sub: "g-1", email: "new@example.test", email_verified: true, name: "New Person", hd: "example.test" }, "rt-1");
+    const service: AuthService = makeAuth();
+    const result = await signInWithGoogle(service);
+    // Offline access, so Google hands over the refresh token the daily check uses.
+    expect(new URL(result.authorizeUrl).searchParams.get("access_type")).toBe("offline");
     expect(result.signedIn).toBe(true);
     expect(result.location).toBe(`${WEB}/create-workspace`);
     const user = await prisma.user.findFirst({ where: { email: "new@example.test" }, include: { accounts: true } });
     expect(user?.emailVerified).toBe(true);
     expect(user?.accounts.map((a) => a.providerId)).toEqual(["google"]);
-    // Sign-in only: none of Google's tokens are kept.
-    expect(user?.accounts[0]).toMatchObject({ accessToken: null, refreshToken: null, idToken: null });
+    // Only the refresh token is kept, and encrypted.
+    const account = user!.accounts[0];
+    expect(account).toMatchObject({ accessToken: null, idToken: null });
+    expect(account.refreshToken).not.toBeNull();
+    expect(account.refreshToken).not.toContain("rt-1");
+    expect(await service.decryptProviderToken(account.refreshToken!)).toBe("rt-1");
   });
 
   it("signs an existing verified account in, linking Google to it", async () => {
@@ -165,7 +194,7 @@ describe("Google sign-in", () => {
     expect(result.location).toBe(`${WEB}/dashboard`);
     const accounts = await prisma.account.findMany({ where: { userId: existing.id } });
     expect(accounts.map((a) => a.providerId)).toEqual(["google"]);
-    expect(accounts[0]).toMatchObject({ accessToken: null, refreshToken: null, idToken: null });
+    expect(accounts[0]).toMatchObject({ accessToken: null, idToken: null });
   });
 
   it("won't link a personal Google account on another domain, which may outlive the mailbox", async () => {
@@ -188,13 +217,39 @@ describe("Google sign-in", () => {
     expect(user?.emailVerified).toBe(false);
   });
 
-  it("keeps no Google tokens when a linked account signs in again", async () => {
+  it("keeps the first refresh token when a linked account signs in again without one", async () => {
+    const service: AuthService = makeAuth();
+    stubGoogle({ sub: "g-7", email: "again@gmail.com", email_verified: true, name: "Again" }, "rt-7");
+    expect((await signInWithGoogle(service)).signedIn).toBe(true);
+    // Google sends a refresh token only on first consent.
     stubGoogle({ sub: "g-7", email: "again@gmail.com", email_verified: true, name: "Again" });
-    expect((await signInWithGoogle(makeAuth())).signedIn).toBe(true);
-    expect((await signInWithGoogle(makeAuth())).signedIn).toBe(true);
+    expect((await signInWithGoogle(service)).signedIn).toBe(true);
     const accounts = await prisma.account.findMany({ where: { accountId: "g-7" } });
     expect(accounts).toHaveLength(1);
-    expect(accounts[0]).toMatchObject({ accessToken: null, refreshToken: null, idToken: null });
+    expect(accounts[0]).toMatchObject({ accessToken: null, idToken: null });
+    expect(await service.decryptProviderToken(accounts[0].refreshToken!)).toBe("rt-7");
+  });
+
+  it("revokes the grant at Google when the Google link is removed", async () => {
+    const service: AuthService = makeAuth();
+    stubGoogle({ sub: "g-8", email: "unlink@gmail.com", email_verified: true, name: "Unlink" }, "rt-8");
+    const { cookie } = await signInWithGoogle(service);
+    const user = await prisma.user.findFirstOrThrow({ where: { email: "unlink@gmail.com" } });
+    const google = await prisma.account.findFirstOrThrow({ where: { userId: user.id, providerId: "google" } });
+    // Another way in, or Better Auth refuses to remove the last one.
+    await prisma.account.create({
+      data: { id: "cred-8", userId: user.id, providerId: "credential", accountId: user.id, password: "hash" },
+    });
+    const res: Response = await service.auth.handler(
+      new Request(`${API}/api/auth/unlink-account`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: WEB, Cookie: cookie },
+        body: JSON.stringify({ accountId: google.id }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(await prisma.account.count({ where: { userId: user.id, providerId: "google" } })).toBe(0);
+    expect(revokedAtGoogle).toEqual(["rt-8"]);
   });
 
   it("won't link to an account whose email was never confirmed", async () => {

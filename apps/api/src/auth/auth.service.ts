@@ -14,6 +14,7 @@ import {
 import { ConfigService } from "@nestjs/config";
 import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
+import { decryptOAuthToken } from "better-auth/oauth2";
 import { organization, magicLink, twoFactor } from "better-auth/plugins";
 import { mcp } from "@better-auth/mcp";
 import { passkey } from "@better-auth/passkey";
@@ -48,7 +49,7 @@ import { hashOAuthToken, mcpOAuthUnavailableReason, mcpResourceUrl } from "../co
 import { isPrivilegedRole } from "../common/helpers/privileged-role";
 import { passkeyRelyingParty, passkeyUnavailableReason } from "../common/helpers/passkeys";
 import { SendLimiter } from "./send-limiter";
-import { googleCredentials, googleVouchesForEmail, withoutProviderTokens } from "./google";
+import { googleCredentials, googleVouchesForEmail, keepOnlyRefreshToken, revokeGoogleToken } from "./google";
 import type { GoogleCredentials, GoogleEmailClaims } from "./google";
 import { SessionCache } from "./session-cache";
 import { credentialsResetLocation, firstProofErrorUrl, revokeUnprovenAccess } from "./unproven-access";
@@ -392,12 +393,16 @@ export class AuthService {
       // (googleVouchesForEmail: Gmail or Google Workspace only), and the local account's
       // email must be confirmed. A Google session doesn't count as a second factor: a
       // user with 2FA is still asked for their code.
+      // Google's refresh token is stored encrypted with the auth secret.
+      account: { encryptOAuthTokens: true },
       socialProviders: google
         ? {
             google: {
               clientId: google.clientId,
               clientSecret: google.clientSecret,
               prompt: "select_account",
+              // A refresh token, so GoogleGrantCheckTask can notice a deleted or suspended Google account.
+              accessType: "offline",
               mapProfileToUser: (profile: GoogleEmailClaims) => ({ emailVerified: googleVouchesForEmail(profile) }),
             },
           }
@@ -410,10 +415,21 @@ export class AuthService {
         },
       },
       databaseHooks: {
-        // Google is used only to sign in, so none of its tokens are stored (see withoutProviderTokens).
+        // Only Google's refresh token is kept, encrypted, for the daily check (see keepOnlyRefreshToken).
         account: {
-          create: { before: async (account) => ({ data: withoutProviderTokens(account) }) },
-          update: { before: async (account) => ({ data: withoutProviderTokens(account) }) },
+          create: { before: async (account) => ({ data: keepOnlyRefreshToken(account) }) },
+          update: { before: async (account) => ({ data: keepOnlyRefreshToken(account) }) },
+          delete: {
+            // Unlinking Google also ends Atrium's grant at Google.
+            after: async (account, ctx) => {
+              if (account.providerId !== "google" || !account.refreshToken || !ctx) return;
+              try {
+                await revokeGoogleToken(await decryptOAuthToken(account.refreshToken, ctx.context));
+              } catch (err) {
+                this.logger.error(`Could not revoke the Google grant of account ${account.id}: ${err instanceof Error ? err.message : String(err)}`);
+              }
+            },
+          },
         },
         user: {
           create: {
@@ -1188,6 +1204,11 @@ export class AuthService {
    *   `organization/create` to every logged-in user, and a client of an
    *   agency has no business creating organizations on its deploy
    */
+  /** A provider token Better Auth stored encrypted (encryptOAuthTokens), in plain text. */
+  async decryptProviderToken(token: string): Promise<string> {
+    return decryptOAuthToken(token, await this.auth.$context);
+  }
+
   async mayCreateOrganization(userId: string): Promise<boolean> {
     if (this.config.get("ALLOW_SIGNUPS") === "false") return false;
 

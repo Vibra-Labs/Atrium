@@ -19,6 +19,7 @@ import { ContactSyncService } from "../contact-sync/contact-sync.service";
 import { calculateInvoiceTotal } from "./invoice-total";
 import { CLIENT_HIDDEN_STATUSES } from "../invoices/invoices.service";
 import { publicApiUrl } from "../common/helpers/public-api-url";
+import { fromStripeAmount, toStripeAmount } from "@atrium/shared";
 import { getCurrency } from "../common/helpers/currency";
 
 interface StripeConfig {
@@ -484,6 +485,39 @@ export class PaymentsService {
       throw new BadRequestException(`Invoice is ${invoice.status} and cannot be paid`);
     }
 
+    const totalCents = calculateInvoiceTotal(invoice);
+    if (totalCents <= 0) {
+      throw new BadRequestException("Invoice total must be greater than zero");
+    }
+
+    // Itemize only when every line converts to Stripe's units exactly. Rounding
+    // each line (fractional yen, say) would be multiplied by its quantity, so the
+    // charge could differ from the invoice; one line for the total avoids that.
+    const itemize: boolean =
+      invoice.type !== "uploaded" &&
+      invoice.lineItems.length > 0 &&
+      invoice.lineItems.every(
+        (li) => fromStripeAmount(toStripeAmount(li.unitPrice, this.currency), this.currency) === li.unitPrice,
+      );
+    const lineItems = itemize
+      ? invoice.lineItems.map((li) => ({
+          price_data: {
+            currency: this.currency,
+            product_data: { name: li.description },
+            unit_amount: toStripeAmount(li.unitPrice, this.currency),
+          },
+          quantity: li.quantity,
+        }))
+      : [{
+          price_data: {
+            currency: this.currency,
+            product_data: { name: `Invoice ${invoice.invoiceNumber}` },
+            unit_amount: toStripeAmount(totalCents, this.currency),
+          },
+          quantity: 1,
+        }];
+    const stripeTotal: number = lineItems.reduce((sum, li) => sum + li.price_data.unit_amount * li.quantity, 0);
+
     // Reuse existing open session
     if (invoice.stripeCheckoutSessionId) {
       let existingSession: Stripe.Checkout.Session | null = null;
@@ -503,37 +537,27 @@ export class PaymentsService {
         this.logger.warn(`Checkout session for invoice ${invoice.id} no longer exists; creating a new one`);
       }
       if (existingSession?.status === "open" && existingSession.url) {
-        return { url: existingSession.url };
+        if (existingSession.amount_total === stripeTotal && existingSession.currency === this.currency) {
+          return { url: existingSession.url };
+        }
+        // Priced differently (the invoice changed, or the session predates a
+        // currency fix). Expire it first so the old price can't still be paid.
+        try {
+          await config.stripe.checkout.sessions.expire(
+            existingSession.id ?? invoice.stripeCheckoutSessionId,
+            config.stripeAccount ? { stripeAccount: config.stripeAccount } : undefined,
+          );
+        } catch (err) {
+          this.logger.error(`Could not expire outdated checkout session for invoice ${invoice.id}`, err);
+          throw new ServiceUnavailableException("Could not update this invoice's payment link. Try again shortly.");
+        }
+        this.logger.warn(`Expired outdated checkout session for invoice ${invoice.id}; creating a new one`);
       }
       // A bank debit (ACH, SEPA, Bacs) was submitted and is still clearing.
       if (existingSession?.status === "complete" && existingSession.payment_status === "unpaid") {
         throw new BadRequestException("A payment for this invoice is already processing");
       }
     }
-
-    const totalCents = calculateInvoiceTotal(invoice);
-    if (totalCents <= 0) {
-      throw new BadRequestException("Invoice total must be greater than zero");
-    }
-
-    const lineItems =
-      invoice.type === "uploaded" || invoice.lineItems.length === 0
-        ? [{
-            price_data: {
-              currency: this.currency,
-              product_data: { name: `Invoice ${invoice.invoiceNumber}` },
-              unit_amount: totalCents,
-            },
-            quantity: 1,
-          }]
-        : invoice.lineItems.map((li) => ({
-            price_data: {
-              currency: this.currency,
-              product_data: { name: li.description },
-              unit_amount: li.unitPrice,
-            },
-            quantity: li.quantity,
-          }));
 
     const rawMethods = settings?.stripePaymentMethods ?? [];
     const paymentMethodTypes = (rawMethods.length > 0 ? rawMethods : ["card"]) as Stripe.Checkout.SessionCreateParams.PaymentMethodType[];
@@ -716,7 +740,10 @@ export class PaymentsService {
       data: {
         status: "paid",
         paidAt: new Date(),
-        paidAmount: session.amount_total ?? totalCents,
+        paidAmount:
+          session.amount_total != null
+            ? fromStripeAmount(session.amount_total, session.currency ?? this.currency)
+            : totalCents,
         stripePaymentIntentId: paymentIntentId(session),
       },
     });

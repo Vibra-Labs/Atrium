@@ -19,12 +19,21 @@ interface InvoiceWhere {
 interface StripeCheckoutMock {
   retrieve: (id: string) => Promise<unknown>;
   create: (params: unknown) => Promise<unknown>;
+  expire?: (id: string) => Promise<unknown>;
+}
+
+interface InvoiceOverrides {
+  type?: string;
+  amount?: number | null;
+  lineItems?: { description: string; quantity: number; unitPrice: number }[];
 }
 
 function makeService(
   status: string,
   existingSessionId: string | null = null,
   checkoutSessions: StripeCheckoutMock | null = null,
+  currency: string = "usd",
+  overrides: InvoiceOverrides = {},
 ): PaymentsService {
   const invoice = {
     id: "inv-1",
@@ -36,6 +45,7 @@ function makeService(
     invoiceNumber: "INV-1",
     stripeCheckoutSessionId: existingSessionId,
     lineItems: [],
+    ...overrides,
   };
   const prisma = {
     invoice: {
@@ -52,7 +62,11 @@ function makeService(
     projectClient: { findFirst: mock(() => Promise.resolve({ id: "pc-1" })) },
   };
   const config = {
-    get: (key: string, fallback?: string) => (key === "WEB_URL" ? "http://localhost:3000" : fallback),
+    get: (key: string, fallback?: string) => {
+      if (key === "WEB_URL") return "http://localhost:3000";
+      if (key === "STRIPE_CURRENCY") return currency;
+      return fallback;
+    },
     getOrThrow: () => "x".repeat(32),
   };
   return new PaymentsService(
@@ -127,9 +141,87 @@ describe("PaymentsService.createCheckoutSession — existing Stripe session", ()
     expect(create).toHaveBeenCalled();
   });
 
+  test("an open session for the right amount is reused", async () => {
+    const { result, create } = checkoutWith(() =>
+      Promise.resolve({ status: "open", url: "https://checkout.stripe.com/old", amount_total: 5000, currency: "usd" }),
+    );
+    expect(await result).toEqual({ url: "https://checkout.stripe.com/old" });
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  test("an open session priced differently is expired and replaced", async () => {
+    const expire = mock((_id: string) => Promise.resolve({}));
+    const create = mock(() => Promise.resolve({ id: "cs_new", url: "https://checkout.stripe.com/new" }));
+    const retrieve = (): Promise<unknown> =>
+      Promise.resolve({ status: "open", url: "https://checkout.stripe.com/old", amount_total: 500000, currency: "usd" });
+    const result = await makeService("sent", "cs_old", { retrieve, create, expire })
+      .createCheckoutSession("inv-1", "user-1", "org-1", returnUrl, returnUrl);
+    expect(expire).toHaveBeenCalled();
+    expect(expire.mock.calls[0][0]).toBe("cs_old");
+    expect(result).toEqual({ url: "https://checkout.stripe.com/new" });
+  });
+
+  test("a mispriced open session that can't be expired is not replaced", async () => {
+    const expire = mock(() => Promise.reject(new Error("socket hang up")));
+    const create = mock(() => Promise.resolve({ id: "cs_new", url: "https://checkout.stripe.com/new" }));
+    const retrieve = (): Promise<unknown> =>
+      Promise.resolve({ status: "open", url: "https://checkout.stripe.com/old", amount_total: 1, currency: "usd" });
+    const result = await makeService("sent", "cs_old", { retrieve, create, expire })
+      .createCheckoutSession("inv-1", "user-1", "org-1", returnUrl, returnUrl)
+      .catch((e: unknown) => e);
+    expect(result).toBeInstanceOf(ServiceUnavailableException);
+    expect(create).not.toHaveBeenCalled();
+  });
+
   test("an expired session is replaced", async () => {
     const { result, create } = checkoutWith(() => Promise.resolve({ status: "expired", url: null }));
     expect(await result).toEqual({ url: "https://checkout.stripe.com/new" });
     expect(create).toHaveBeenCalled();
+  });
+});
+
+describe("PaymentsService.createCheckoutSession — currency units", () => {
+  interface LineItemParam {
+    price_data: { currency: string; unit_amount: number };
+    quantity: number;
+  }
+
+  async function lineItemsFor(currency: string, overrides: InvoiceOverrides): Promise<LineItemParam[]> {
+    const create = mock((_params: unknown) => Promise.resolve({ id: "cs_new", url: "https://checkout.stripe.com/new" }));
+    await makeService("sent", null, { retrieve: () => Promise.resolve(null), create }, currency, overrides)
+      .createCheckoutSession("inv-1", "user-1", "org-1", returnUrl, returnUrl);
+    const params = create.mock.calls[0][0] as { line_items: LineItemParam[] };
+    return params.line_items;
+  }
+
+  test("a ¥1,000 invoice charges 1000 yen, not 100000", async () => {
+    const [item] = await lineItemsFor("jpy", { amount: 100000 });
+    expect(item.price_data).toMatchObject({ currency: "jpy", unit_amount: 1000 });
+  });
+
+  test("a 12.34 KWD line item charges 12340 thousandths", async () => {
+    const [item] = await lineItemsFor("kwd", {
+      type: "itemized",
+      amount: null,
+      lineItems: [{ description: "Design", quantity: 2, unitPrice: 1234 }],
+    });
+    expect(item.price_data).toMatchObject({ currency: "kwd", unit_amount: 12340 });
+    expect(item.quantity).toBe(2);
+  });
+
+  test("fractional yen line items are charged as one line for the rounded total", async () => {
+    const items = await lineItemsFor("jpy", {
+      type: "itemized",
+      amount: null,
+      lineItems: [{ description: "Design", quantity: 3, unitPrice: 1050 }],
+    });
+    expect(items).toHaveLength(1);
+    expect(items[0].price_data.unit_amount).toBe(32);
+    expect(items[0].quantity).toBe(1);
+  });
+
+  test("a USD invoice is unchanged", async () => {
+    const [item] = await lineItemsFor("usd", { amount: 5000 });
+    expect(item.price_data).toMatchObject({ currency: "usd", unit_amount: 5000 });
   });
 });

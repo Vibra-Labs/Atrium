@@ -316,6 +316,39 @@ export function formatMoney(cents: number, currency: string = DEFAULT_CURRENCY):
   return new Intl.NumberFormat("en-US", { style: "currency", currency }).format(cents / 100);
 }
 
+// Atrium stores every amount in hundredths of the major unit. Stripe wants each
+// currency's own smallest unit (https://docs.stripe.com/currencies), so amounts
+// are converted only where they cross to and from Stripe.
+const STRIPE_ZERO_DECIMAL: ReadonlySet<string> = new Set([
+  "bif", "clp", "djf", "gnf", "jpy", "kmf", "krw", "mga", "pyg", "rwf", "vnd", "vuv", "xaf", "xof", "xpf",
+]);
+const STRIPE_THREE_DECIMAL: ReadonlySet<string> = new Set(["bhd", "jod", "kwd", "omr", "tnd"]);
+// Zero-decimal now, but Stripe still takes them as two-decimal amounts ending in 00.
+const STRIPE_WHOLE_UNITS_AS_TWO_DECIMAL: ReadonlySet<string> = new Set(["isk", "ugx"]);
+
+/** True when amounts in this currency can only be whole units (JPY, ISK, ...). */
+export function isWholeUnitCurrency(currency: string): boolean {
+  const code: string = currency.toLowerCase();
+  return STRIPE_ZERO_DECIMAL.has(code) || STRIPE_WHOLE_UNITS_AS_TWO_DECIMAL.has(code);
+}
+
+/** Converts an amount in hundredths to the integer Stripe expects for this currency. */
+export function toStripeAmount(cents: number, currency: string): number {
+  const code: string = currency.toLowerCase();
+  if (STRIPE_ZERO_DECIMAL.has(code)) return Math.round(cents / 100);
+  if (STRIPE_WHOLE_UNITS_AS_TWO_DECIMAL.has(code)) return Math.round(cents / 100) * 100;
+  if (STRIPE_THREE_DECIMAL.has(code)) return cents * 10;
+  return cents;
+}
+
+/** Converts an amount from Stripe back to hundredths. */
+export function fromStripeAmount(amount: number, currency: string): number {
+  const code: string = currency.toLowerCase();
+  if (STRIPE_ZERO_DECIMAL.has(code)) return amount * 100;
+  if (STRIPE_THREE_DECIMAL.has(code)) return Math.round(amount / 10);
+  return amount;
+}
+
 /** Cards on the staff dashboard that each person can hide or show. */
 export const DASHBOARD_WIDGETS = [
   { key: "gettingStarted", label: "Getting started" },

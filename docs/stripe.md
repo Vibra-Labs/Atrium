@@ -143,6 +143,8 @@ This applies to all invoices across the platform: amounts shown in the dashboard
 
 Bank transfer (ACH) is only offered when the currency is `usd`.
 
+Zero-decimal currencies (such as `jpy` and `krw`) and three-decimal currencies (`bhd`, `jod`, `kwd`, `omr`, `tnd`) are supported: Atrium converts amounts to [the unit Stripe expects](https://docs.stripe.com/currencies) for each currency. Amounts are entered in whole units for zero-decimal currencies and for `isk` and `ugx`. Three-decimal currencies are entered and charged to two decimal places: an invoice can't hold the third decimal (0.005 KWD).
+
 ---
 
 ## Troubleshooting

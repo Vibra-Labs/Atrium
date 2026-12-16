@@ -31,6 +31,7 @@ All notable changes to Atrium will be documented in this file.
 - The API refuses to start with the shipped placeholder auth secrets. `BETTER_AUTH_SECRETS` allows rotating the secret.
 - Bank-debit payments are marked paid only once Stripe confirms them.
 - The bundled Caddyfile no longer rewrites `Origin`.
+- The Docker image no longer prints the database username and password at startup when `DATABASE_URL` points at an external database (including the standard `docker-compose.yml`). If you have shared startup logs from an earlier version (in an issue, a chat, or a log service), change your database password.
 
 ### Upgrading
 

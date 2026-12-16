@@ -4,6 +4,7 @@ import { ConfigModule } from "@nestjs/config";
 import { APP_FILTER, APP_GUARD } from "@nestjs/core";
 import { SecondFactorGuard } from "./two-factor/second-factor.guard";
 import { TwoFactorModule } from "./two-factor/two-factor.module";
+import { SessionsModule } from "./sessions/sessions.module";
 import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
 import { LoggerModule } from "nestjs-pino";
 import { IncomingMessage, ServerResponse } from "http";
@@ -124,6 +125,7 @@ import { redactUrl } from "./common/helpers/redact-url";
     McpAuthModule,
     OrganizationModule,
     TwoFactorModule,
+    SessionsModule,
   ],
   controllers: [HealthController],
   providers: [

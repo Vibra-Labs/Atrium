@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   BadRequestException,
   Logger,
+  type OnApplicationBootstrap,
 } from "@nestjs/common";
 import * as Sentry from "@sentry/nestjs";
 import type { Invoice, InvoiceLineItem } from "@atrium/database";
@@ -15,6 +16,8 @@ import { paginationArgs, paginatedResponse } from "../common";
 import { localDate } from "../common/helpers/local-time";
 import { CreateInvoiceDto, CreateUploadedInvoiceDto, UpdateInvoiceDto, InvoiceListQueryDto } from "./invoices.dto";
 import { newRepeat, repeatChanges, type RepeatFields } from "./repeat-changes";
+import { ConfigService } from "@nestjs/config";
+import { getCurrency } from "../common/helpers/currency";
 
 interface InvoiceWhereInput {
   organizationId?: string;
@@ -31,19 +34,42 @@ function parsePaidAt(value: string): Date {
 export const CLIENT_HIDDEN_STATUSES: string[] = ["draft", "cancelled"];
 
 @Injectable()
-export class InvoicesService {
+export class InvoicesService implements OnApplicationBootstrap {
   private readonly logger = new Logger(InvoicesService.name);
 
   constructor(
     private prisma: PrismaService,
     private notifications: NotificationsService,
     private contactSync: ContactSyncService,
+    private config: ConfigService,
   ) {}
+
+  async onApplicationBootstrap(): Promise<void> {
+    try {
+      await this.stampMissingCurrencies();
+    } catch (err) {
+      this.logger.error("Failed to record the currency of existing invoices", err);
+    }
+  }
+
+  /**
+   * Invoices from before currencies were recorded were issued in the instance currency of
+   * the time. Record it once, so a later STRIPE_CURRENCY change can't relabel them.
+   */
+  async stampMissingCurrencies(): Promise<number> {
+    const { count } = await this.prisma.invoice.updateMany({
+      where: { currency: null },
+      data: { currency: getCurrency(this.config) },
+    });
+    if (count > 0) this.logger.log(`Recorded the currency of ${count} existing invoices`);
+    return count;
+  }
 
   async create(
     dto: CreateInvoiceDto,
     orgId: string,
-    origin: { recurringFromId?: string } = {},
+    // A repeating invoice's copy keeps the template's currency.
+    origin: { recurringFromId?: string; currency?: string | null } = {},
     retries: number = 0,
   ): Promise<Invoice & { lineItems: InvoiceLineItem[] }> {
     if (dto.projectId) {
@@ -85,6 +111,7 @@ export class InvoicesService {
             organizationId: orgId,
             ...repeat,
             recurringFromId: origin.recurringFromId,
+            currency: origin.currency || getCurrency(this.config),
             lineItems: {
               create: dto.lineItems.map((item) => ({
                 description: item.description,
@@ -139,6 +166,7 @@ export class InvoicesService {
             type: "uploaded",
             status: "draft",
             amount: dto.amount,
+            currency: getCurrency(this.config),
             dueDate: dto.dueDate ? new Date(dto.dueDate) : undefined,
             notes: dto.notes,
             uploadedFileId: fileId,

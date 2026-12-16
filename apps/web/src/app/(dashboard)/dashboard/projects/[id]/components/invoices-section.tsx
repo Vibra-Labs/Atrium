@@ -41,6 +41,7 @@ interface InvoiceListItem {
   recurrence?: Recurrence | null;
   nextIssueAt?: string | null;
   autoSend?: boolean;
+  currency?: string | null; // stamped at creation; null = the instance currency
 }
 
 interface InvoiceStats {
@@ -816,6 +817,9 @@ export function InvoicesSection({
             const colors = statusColors[inv.status] || statusColors.draft;
             const isUploaded = inv.type === "uploaded";
             const total = invoiceTotal(inv);
+            // Each invoice shows the currency it was issued in.
+            const invCurrency: string = inv.currency || currency;
+            const invAmountStep: string = currencyStep(invCurrency);
             const isExpanded = expandedId === inv.id;
             const isDraft = inv.status === "draft";
             const isEditing = editingId === inv.id;
@@ -843,7 +847,7 @@ export function InvoicesSection({
                     )}
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    <span className="text-sm font-medium">{formatCurrency(total, currency)}</span>
+                    <span className="text-sm font-medium">{formatCurrency(total, invCurrency)}</span>
                     <span
                       className="text-xs px-2 py-1 rounded-full font-medium capitalize"
                       style={{ backgroundColor: colors.bg, color: colors.text }}
@@ -995,21 +999,21 @@ export function InvoicesSection({
                                   className="w-16 px-2 py-1.5 border border-[var(--border)] rounded-lg bg-[var(--background)] text-sm"
                                 />
                                 <div className="relative flex-1 min-w-0">
-                                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-[var(--muted-foreground)]">{currencySymbol(currency)}</span>
+                                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-[var(--muted-foreground)]">{currencySymbol(invCurrency)}</span>
                                   <input
                                     type="number"
                                     value={item.unitPrice / 100 || ""}
                                     onChange={(e) =>
-                                      updateEditItem(index, "unitPrice", parseAmountInput(e.target.value, currency))
+                                      updateEditItem(index, "unitPrice", parseAmountInput(e.target.value, invCurrency))
                                     }
-                                    step={amountStep}
+                                    step={invAmountStep}
                                     min={0}
-                                    placeholder={amountStep === "1" ? "0" : "0.00"}
+                                    placeholder={invAmountStep === "1" ? "0" : "0.00"}
                                     className="w-full pl-7 pr-3 py-1.5 border border-[var(--border)] rounded-lg bg-[var(--background)] text-sm"
                                   />
                                 </div>
                                 <span className="text-sm font-medium shrink-0">
-                                  {formatCurrency(item.quantity * item.unitPrice, currency)}
+                                  {formatCurrency(item.quantity * item.unitPrice, invCurrency)}
                                 </span>
                               </div>
                             </div>
@@ -1070,7 +1074,7 @@ export function InvoicesSection({
                             </div>
                             <div className="pt-2 border-t border-[var(--border)]">
                               <span className="text-sm text-[var(--muted-foreground)]">Amount</span>
-                              <p className="text-xl font-bold">{formatCurrency(total, currency)}</p>
+                              <p className="text-xl font-bold">{formatCurrency(total, invCurrency)}</p>
                             </div>
                           </div>
                         ) : (
@@ -1089,9 +1093,9 @@ export function InvoicesSection({
                                   <tr key={li.id || idx} className="border-t border-[var(--border)]">
                                     <td className="px-3 py-2">{li.description}</td>
                                     <td className="px-3 py-2 text-right">{li.quantity}</td>
-                                    <td className="px-3 py-2 text-right">{formatCurrency(li.unitPrice, currency)}</td>
+                                    <td className="px-3 py-2 text-right">{formatCurrency(li.unitPrice, invCurrency)}</td>
                                     <td className="px-3 py-2 text-right font-medium">
-                                      {formatCurrency(li.quantity * li.unitPrice, currency)}
+                                      {formatCurrency(li.quantity * li.unitPrice, invCurrency)}
                                     </td>
                                   </tr>
                                 ))}
@@ -1099,7 +1103,7 @@ export function InvoicesSection({
                               <tfoot>
                                 <tr className="border-t border-[var(--border)] bg-[var(--muted)]">
                                   <td colSpan={3} className="px-3 py-2 text-right font-medium">Total</td>
-                                  <td className="px-3 py-2 text-right font-bold">{formatCurrency(total, currency)}</td>
+                                  <td className="px-3 py-2 text-right font-bold">{formatCurrency(total, invCurrency)}</td>
                                 </tr>
                               </tfoot>
                             </table>
@@ -1126,7 +1130,7 @@ export function InvoicesSection({
                             </span>
                             {inv.paidAmount != null && inv.paidAmount !== total && (
                               <span className="text-green-600">
-                                Received: {formatCurrency(inv.paidAmount, currency)}
+                                Received: {formatCurrency(inv.paidAmount, invCurrency)}
                               </span>
                             )}
                           </div>

@@ -24,6 +24,7 @@ interface StripeCheckoutMock {
 
 interface InvoiceOverrides {
   type?: string;
+  currency?: string | null;
   amount?: number | null;
   lineItems?: { description: string; quantity: number; unitPrice: number }[];
 }
@@ -34,6 +35,7 @@ function makeService(
   checkoutSessions: StripeCheckoutMock | null = null,
   currency: string = "usd",
   overrides: InvoiceOverrides = {},
+  paymentMethods: string[] | null = null,
 ): PaymentsService {
   const invoice = {
     id: "inv-1",
@@ -56,7 +58,7 @@ function makeService(
     },
     systemSettings: {
       findUnique: mock(() =>
-        Promise.resolve({ stripeConnectEnabled: true, stripeConnectAccountId: "acct_1", stripePaymentMethods: null }),
+        Promise.resolve({ stripeConnectEnabled: true, stripeConnectAccountId: "acct_1", stripePaymentMethods: paymentMethods }),
       ),
     },
     projectClient: { findFirst: mock(() => Promise.resolve({ id: "pc-1" })) },
@@ -218,6 +220,33 @@ describe("PaymentsService.createCheckoutSession — currency units", () => {
     expect(items).toHaveLength(1);
     expect(items[0].price_data.unit_amount).toBe(32);
     expect(items[0].quantity).toBe(1);
+  });
+
+  test("an invoice is charged in the currency stamped on it, not the current setting", async () => {
+    const [item] = await lineItemsFor("usd", { amount: 100000, currency: "jpy" });
+    expect(item.price_data).toMatchObject({ currency: "jpy", unit_amount: 1000 });
+  });
+
+  test("an invoice from before currencies were stamped uses the instance currency", async () => {
+    const [item] = await lineItemsFor("eur", { amount: 5000, currency: null });
+    expect(item.price_data).toMatchObject({ currency: "eur", unit_amount: 5000 });
+  });
+
+  test("ACH is offered only for USD invoices, whatever was saved", async () => {
+    async function methodsFor(invoiceCurrency: string): Promise<string[]> {
+      const create = mock((_params: unknown) => Promise.resolve({ id: "cs_new", url: "https://checkout.stripe.com/new" }));
+      await makeService(
+        "sent",
+        null,
+        { retrieve: () => Promise.resolve(null), create },
+        "usd",
+        { amount: 5000, currency: invoiceCurrency },
+        ["card", "us_bank_account"],
+      ).createCheckoutSession("inv-1", "user-1", "org-1", returnUrl, returnUrl);
+      return (create.mock.calls[0][0] as { payment_method_types: string[] }).payment_method_types;
+    }
+    expect(await methodsFor("usd")).toEqual(["card", "us_bank_account"]);
+    expect(await methodsFor("eur")).toEqual(["card"]);
   });
 
   test("a USD invoice is unchanged", async () => {

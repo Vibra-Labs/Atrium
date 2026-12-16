@@ -22,7 +22,7 @@ import { InAppNotificationsService } from "./in-app-notifications.service";
 import { PushService } from "./push.service";
 import { calculateInvoiceTotal } from "../payments/invoice-total";
 import { IntegrationDispatcher } from "../integrations/integration-dispatcher.service";
-import { getCurrency } from "../common/helpers/currency";
+import { invoiceCurrency } from "../common/helpers/currency";
 import { formatMoney } from "@atrium/shared";
 
 /**
@@ -347,7 +347,7 @@ export class NotificationsService {
     if (!invoice) return;
 
     const totalCents = calculateInvoiceTotal(invoice);
-    const amount = formatMoney(totalCents, getCurrency(this.config));
+    const amount = formatMoney(totalCents, invoiceCurrency(invoice, this.config));
     const projectName = invoice.project?.name ?? "Unknown project";
 
     this.integrations.dispatch({
@@ -456,7 +456,7 @@ export class NotificationsService {
     });
     if (!invoice) return;
 
-    const amount: string = formatMoney(calculateInvoiceTotal(invoice), getCurrency(this.config));
+    const amount: string = formatMoney(calculateInvoiceTotal(invoice), invoiceCurrency(invoice, this.config));
     const projectName: string = invoice.project?.name ?? "a client";
     const link: string = invoice.project ? this.dashboardProjectPath(invoice.project.id, "invoices") : "/dashboard";
     const title: string = couldNotSend
@@ -789,7 +789,7 @@ export class NotificationsService {
     if (!invoice) return;
 
     const totalCents = calculateInvoiceTotal(invoice);
-    const amount = formatMoney(totalCents, getCurrency(this.config));
+    const amount = formatMoney(totalCents, invoiceCurrency(invoice, this.config));
 
     this.integrations.dispatch({
       event: "invoice.sent",

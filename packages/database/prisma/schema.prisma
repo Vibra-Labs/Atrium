@@ -698,6 +698,7 @@ model Invoice {
   dueDate        DateTime?
   notes          String?
   amount         Int? // Total in cents, used for uploaded invoices
+  currency       String? // ISO 4217, lowercase, stamped at creation; null = the instance currency (STRIPE_CURRENCY)
   uploadedFileId String?
   projectId      String?
   organizationId String

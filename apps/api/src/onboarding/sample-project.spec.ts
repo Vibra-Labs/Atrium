@@ -58,7 +58,7 @@ describe("SampleProjectService.seed", () => {
 
   it("writes the project and its content into the workspace, authored by the owner", async () => {
     const { prisma, tx } = makePrisma();
-    const svc = new SampleProjectService(prisma as never);
+    const svc = new SampleProjectService(prisma as never, { get: () => undefined } as never);
     await svc.seed("org-1", "user-1", NOW);
 
     const projectData = (tx.project.create.mock.calls[0] as unknown as [{ data: Record<string, unknown> }])[0].data;
@@ -92,7 +92,7 @@ describe("SampleProjectService.seed", () => {
   it("does nothing when the workspace already has a sample", async () => {
     const { prisma } = makePrisma();
     prisma.project.findFirst.mockImplementation(() => Promise.resolve({ id: "existing" }) as never);
-    const svc = new SampleProjectService(prisma as never);
+    const svc = new SampleProjectService(prisma as never, { get: () => undefined } as never);
     await svc.seed("org-1", "user-1", NOW);
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });

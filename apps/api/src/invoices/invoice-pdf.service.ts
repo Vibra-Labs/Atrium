@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { formatMoney } from "@atrium/shared";
-import { getCurrency } from "../common/helpers/currency";
+import { invoiceCurrency } from "../common/helpers/currency";
 import { PrismaService } from "../prisma/prisma.service";
 import PDFDocument from "pdfkit";
 import { PassThrough } from "stream";
@@ -36,7 +36,7 @@ export class InvoicePdfService {
     const primaryColor = branding?.primaryColor || "#2563eb";
     const orgName = org?.name || "Organization";
 
-    const currency: string = getCurrency(this.config);
+    const currency: string = invoiceCurrency(invoice, this.config);
     const money = (cents: number): string => formatMoney(cents, currency);
     const doc = new PDFDocument({ size: "A4", margin: 50 });
     const stream = new PassThrough();

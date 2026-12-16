@@ -4,6 +4,7 @@ import { assertDisposableDatabase } from "./guard";
 import { PrismaService } from "../../src/prisma/prisma.service";
 import { ContactSyncService } from "../../src/contact-sync/contact-sync.service";
 import { CONTACTS_BACKFILL_VERSION, ContactBackfillService } from "../../src/contact-sync/contact-backfill.service";
+import { ConfigModule } from "@nestjs/config";
 
 let prisma: PrismaService;
 let backfill: ContactBackfillService;
@@ -14,6 +15,7 @@ const userIds: string[] = [];
 beforeAll(async () => {
   assertDisposableDatabase();
   const mod = await Test.createTestingModule({
+    imports: [ConfigModule.forRoot()],
     providers: [ContactBackfillService, ContactSyncService, PrismaService],
   }).compile();
   prisma = mod.get(PrismaService);
@@ -109,7 +111,7 @@ describe("ContactBackfillService.run", () => {
     await prisma.invoice.create({
       data: { organizationId: orgId, projectId: project.id, invoiceNumber: `INV9-${s}`, type: "uploaded", status: "paid", amount: 100 },
     });
-    const other = new ContactBackfillService(prisma, new ContactSyncService(prisma));
+    const other = new ContactBackfillService(prisma, new ContactSyncService(prisma, { get: () => undefined } as never));
 
     await Promise.all([backfill.run(), other.run()]);
 
@@ -229,7 +231,7 @@ describe("ContactBackfillService.run", () => {
     orgId = (await prisma.organization.create({ data: { id: `cb7-org-${s}`, name: `cb7-${s}`, slug: `cb7-${s}` } })).id;
     orgIds.push(orgId);
     userIds.push(`cb7-admin-${s}`);
-    const sync = new ContactSyncService(prisma);
+    const sync = new ContactSyncService(prisma, { get: () => undefined } as never);
     const user = await prisma.user.create({ data: { id: `cb7-admin-${s}`, name: "Dee", email: `dee-${s}@x.com`, emailVerified: true } });
     const member = await prisma.member.create({ data: { id: `cb7-m-${s}`, organizationId: orgId, userId: user.id, role: "admin" } });
     const label = await prisma.label.create({ data: { name: "Design", organizationId: orgId } });

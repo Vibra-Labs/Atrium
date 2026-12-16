@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
-import { getOrCreateProject, openProjectTab } from "./helpers";
+import { getCsrfToken, getOrCreateProject, openProjectTab } from "./helpers";
 
 const API = "http://localhost:3001/api";
 
@@ -55,5 +55,23 @@ test.describe("configurable currency", () => {
     const unitPrice: Locator = page.getByPlaceholder("0", { exact: true });
     await expect(unitPrice).toHaveAttribute("step", "1");
     await expect(unitPrice.locator("xpath=..")).toContainText("¥");
+  });
+
+  test("an invoice keeps the currency it was created in after the setting changes", async ({ page, request }) => {
+    const projectId: string = await getOrCreateProject(request, "Currency E2E");
+    const res = await request.post(`${API}/invoices`, {
+      data: { projectId, lineItems: [{ description: "Stamped work", quantity: 1, unitPrice: 4321 }] },
+      headers: { "x-csrf-token": getCsrfToken() },
+    });
+    expect(res.ok()).toBeTruthy();
+    const invoice: { invoiceNumber: string; currency: string | null } = await res.json();
+    expect(invoice.currency).toBe("usd");
+
+    // The instance now says EUR, but this invoice was issued in USD.
+    await useCurrency(page, "eur");
+    await openProjectTab(page, projectId, "invoices");
+    const row: Locator = page.getByRole("button", { name: new RegExp(invoice.invoiceNumber) });
+    await expect(row).toContainText("$43.21");
+    await expect(row).not.toContainText("€");
   });
 });

@@ -7,6 +7,7 @@ import { ContactSyncService } from "../../src/contact-sync/contact-sync.service"
 import { PursuitStagesService } from "../../src/projects/pursuit-stages.service";
 import { ProjectsService } from "../../src/projects/projects.service";
 import { assertProjectAccess } from "../../src/common/helpers/assert-project-access";
+import { ConfigModule } from "@nestjs/config";
 
 let prisma: PrismaService;
 let projects: ProjectsService;
@@ -16,6 +17,7 @@ const userIds: string[] = [];
 beforeAll(async () => {
   assertDisposableDatabase();
   const mod = await Test.createTestingModule({
+    imports: [ConfigModule.forRoot()],
     providers: [ContactSyncService, ProjectsService, PursuitStagesService, PrismaService],
   }).compile();
   prisma = mod.get(PrismaService);

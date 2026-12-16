@@ -20,7 +20,7 @@ import { calculateInvoiceTotal } from "./invoice-total";
 import { CLIENT_HIDDEN_STATUSES } from "../invoices/invoices.service";
 import { publicApiUrl } from "../common/helpers/public-api-url";
 import { fromStripeAmount, toStripeAmount } from "@atrium/shared";
-import { getCurrency } from "../common/helpers/currency";
+import { getCurrency, invoiceCurrency } from "../common/helpers/currency";
 
 interface StripeConfig {
   stripe: Stripe;
@@ -486,6 +486,8 @@ export class PaymentsService {
     }
 
     const totalCents = calculateInvoiceTotal(invoice);
+    // The invoice is charged in the currency it was issued in, not the current setting.
+    const currency: string = invoiceCurrency(invoice, this.config);
     if (totalCents <= 0) {
       throw new BadRequestException("Invoice total must be greater than zero");
     }
@@ -497,22 +499,22 @@ export class PaymentsService {
       invoice.type !== "uploaded" &&
       invoice.lineItems.length > 0 &&
       invoice.lineItems.every(
-        (li) => fromStripeAmount(toStripeAmount(li.unitPrice, this.currency), this.currency) === li.unitPrice,
+        (li) => fromStripeAmount(toStripeAmount(li.unitPrice, currency), currency) === li.unitPrice,
       );
     const lineItems = itemize
       ? invoice.lineItems.map((li) => ({
           price_data: {
-            currency: this.currency,
+            currency: currency,
             product_data: { name: li.description },
-            unit_amount: toStripeAmount(li.unitPrice, this.currency),
+            unit_amount: toStripeAmount(li.unitPrice, currency),
           },
           quantity: li.quantity,
         }))
       : [{
           price_data: {
-            currency: this.currency,
+            currency: currency,
             product_data: { name: `Invoice ${invoice.invoiceNumber}` },
-            unit_amount: toStripeAmount(totalCents, this.currency),
+            unit_amount: toStripeAmount(totalCents, currency),
           },
           quantity: 1,
         }];
@@ -537,7 +539,7 @@ export class PaymentsService {
         this.logger.warn(`Checkout session for invoice ${invoice.id} no longer exists; creating a new one`);
       }
       if (existingSession?.status === "open" && existingSession.url) {
-        if (existingSession.amount_total === stripeTotal && existingSession.currency === this.currency) {
+        if (existingSession.amount_total === stripeTotal && existingSession.currency === currency) {
           return { url: existingSession.url };
         }
         // Priced differently (the invoice changed, or the session predates a
@@ -560,7 +562,9 @@ export class PaymentsService {
     }
 
     const rawMethods = settings?.stripePaymentMethods ?? [];
-    const paymentMethodTypes = (rawMethods.length > 0 ? rawMethods : ["card"]) as Stripe.Checkout.SessionCreateParams.PaymentMethodType[];
+    // ACH debits only USD, whatever was saved while the workspace was in USD.
+    const usableMethods: string[] = currency === "usd" ? rawMethods : rawMethods.filter((m) => m !== "us_bank_account");
+    const paymentMethodTypes = (usableMethods.length > 0 ? usableMethods : ["card"]) as Stripe.Checkout.SessionCreateParams.PaymentMethodType[];
 
     const sessionParams: Stripe.Checkout.SessionCreateParams = {
       mode: "payment",
@@ -742,7 +746,7 @@ export class PaymentsService {
         paidAt: new Date(),
         paidAmount:
           session.amount_total != null
-            ? fromStripeAmount(session.amount_total, session.currency ?? this.currency)
+            ? fromStripeAmount(session.amount_total, session.currency ?? invoiceCurrency(invoice, this.config))
             : totalCents,
         stripePaymentIntentId: paymentIntentId(session),
       },

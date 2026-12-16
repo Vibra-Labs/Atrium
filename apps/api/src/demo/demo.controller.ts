@@ -9,7 +9,7 @@ import {
   Res,
   UseFilters,
 } from "@nestjs/common";
-import { Throttle } from "@nestjs/throttler";
+import { SkipThrottle, Throttle } from "@nestjs/throttler";
 import type { Response } from "express";
 import { Public } from "../common";
 import { AuthService } from "../auth/auth.service";
@@ -49,12 +49,18 @@ export class DemoController {
   /**
    * When the next reset lands, if one has been announced. The demo banner
    * polls this to warn visitors. It does not count as activity: an idle open
-   * tab must not hold off resets.
+   * tab must not hold off resets. `lastResetAt` lets the banner tell a reset
+   * that happened from one that was withdrawn. Not rate limited: visitors
+   * behind one NAT would otherwise spend their shared budget on polling.
    */
   @Get("status")
-  status(): { resetAt: string | null } {
+  @SkipThrottle()
+  status(): { resetAt: string | null; lastResetAt: string } {
     this.assertEnabled();
-    return { resetAt: this.demo.pendingResetAt?.toISOString() ?? null };
+    return {
+      resetAt: this.demo.pendingResetAt?.toISOString() ?? null,
+      lastResetAt: this.demo.lastResetAt.toISOString(),
+    };
   }
 
   @Post("enter")

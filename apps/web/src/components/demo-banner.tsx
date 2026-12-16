@@ -48,25 +48,34 @@ export function DemoBanner({
 
   useEffect(() => {
     if (!isDemo) return;
-    let announced: boolean = false;
+    // The lastResetAt seen when the reset was announced; null when none is.
+    let announcedFrom: string | null = null;
     let cancelled: boolean = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     const poll = async (): Promise<void> => {
       try {
-        const status: { resetAt: string | null } = await apiFetch("/demo/status");
+        const status: { resetAt: string | null; lastResetAt: string } =
+          await apiFetch("/demo/status");
         if (cancelled) return;
         if (status.resetAt) {
-          announced = true;
+          announcedFrom ??= status.lastResetAt;
           setResetAt(new Date(status.resetAt));
-        } else if (announced) {
-          window.location.reload();
-          return;
+        } else if (announcedFrom !== null) {
+          // Reload only if the reset actually ran; a withdrawn one (the reseed
+          // failed) leaves lastResetAt unchanged and the page as it was.
+          if (status.lastResetAt !== announcedFrom) {
+            window.location.reload();
+            return;
+          }
+          announcedFrom = null;
+          setResetAt(null);
+          setWarning(null);
         }
       } catch (error) {
         console.error("Demo reset status check failed", error);
       }
-      if (!cancelled) timer = setTimeout(() => void poll(), announced ? 2_000 : 10_000);
+      if (!cancelled) timer = setTimeout(() => void poll(), announcedFrom !== null ? 2_000 : 10_000);
     };
 
     void poll();

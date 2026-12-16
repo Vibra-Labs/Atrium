@@ -29,16 +29,21 @@ test.describe("public demo", () => {
   test("reports no reset until one is announced", async ({ request }) => {
     const response = await request.get(`${API}/api/demo/status`);
     expect(response.ok()).toBe(true);
-    expect(await response.json()).toEqual({ resetAt: null });
+    const body: { resetAt: string | null; lastResetAt: string } = await response.json();
+    expect(body.resetAt).toBeNull();
+    expect(Date.parse(body.lastResetAt)).not.toBeNaN();
   });
 
   test("warns before a reset, then reloads onto the fresh workspace", async ({ page }) => {
     // The reset itself runs on a cron; the banner only needs the API to say one
     // is coming. Stubbed so the test controls when it is announced and done.
     let announced: boolean = true;
+    const before: string = new Date(Date.now() - 60_000).toISOString();
     await page.route("**/api/demo/status", (route) =>
       route.fulfill({
-        json: { resetAt: announced ? new Date(Date.now() + 20_000).toISOString() : null },
+        json: announced
+          ? { resetAt: new Date(Date.now() + 20_000).toISOString(), lastResetAt: before }
+          : { resetAt: null, lastResetAt: new Date().toISOString() },
       }),
     );
 
@@ -51,6 +56,34 @@ test.describe("public demo", () => {
     const reloaded = page.waitForEvent("load");
     announced = false;
     await reloaded;
+  });
+
+  test("drops the warning without reloading when the reset did not happen", async ({ page }) => {
+    // A failed reseed withdraws the announcement but leaves lastResetAt where it
+    // was. Reloading then would throw away every tab's unsaved input for nothing.
+    let announced: boolean = true;
+    const lastResetAt: string = new Date(Date.now() - 60_000).toISOString();
+    await page.route("**/api/demo/status", (route) =>
+      route.fulfill({
+        json: {
+          resetAt: announced ? new Date(Date.now() + 20_000).toISOString() : null,
+          lastResetAt,
+        },
+      }),
+    );
+
+    await page.goto("/demo");
+    await page.waitForURL("**/dashboard", { timeout: 20000 });
+    await expect(page.getByTestId("demo-reset-warning")).toBeVisible();
+    await page.evaluate(() => {
+      (window as unknown as { stillHere: boolean }).stillHere = true;
+    });
+
+    announced = false;
+    await expect(page.getByTestId("demo-reset-warning")).toBeHidden({ timeout: 10_000 });
+    expect(
+      await page.evaluate(() => (window as unknown as { stillHere?: boolean }).stillHere),
+    ).toBe(true);
   });
 
   test("creates a project inside the demo, because a read-only demo is worse than none", async ({

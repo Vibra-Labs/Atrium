@@ -31,6 +31,7 @@ interface InvoiceListItem {
   uploadedFile?: { id: string; filename: string; sizeBytes: number } | null;
   lineItems: LineItem[];
   createdAt: string;
+  currency?: string | null; // stamped at creation; null = the instance currency
 }
 
 interface PaginatedResponse<T> {
@@ -209,6 +210,8 @@ export function PortalInvoicesSection({
           {invoices.map((inv) => {
             const colors = statusColors[inv.status] || { bg: "#e5e7eb", text: "#374151" };
             const total = invoiceTotal(inv);
+            // Each invoice shows the currency it was issued in.
+            const invCurrency: string = inv.currency || currency;
             const isExpanded = expandedId === inv.id;
             const expandedPanelId = `invoice-details-${inv.id}`;
 
@@ -224,7 +227,7 @@ export function PortalInvoicesSection({
                     <span className="text-sm font-medium">{inv.invoiceNumber}</span>
                     <div className="flex items-center gap-4">
                       <span className="text-sm font-medium">
-                        {formatCurrency(total, currency)}
+                        {formatCurrency(total, invCurrency)}
                       </span>
                       {inv.dueDate && (
                         <span className="text-xs text-[var(--muted-foreground)]">
@@ -312,7 +315,7 @@ export function PortalInvoicesSection({
                       <div className="border border-[var(--border)] rounded-lg p-4 bg-[var(--muted)]">
                         <div className="flex items-center justify-between">
                           <span className="text-sm text-[var(--muted-foreground)]">Total Amount</span>
-                          <span className="text-lg font-bold">{formatCurrency(total, currency)}</span>
+                          <span className="text-lg font-bold">{formatCurrency(total, invCurrency)}</span>
                         </div>
                       </div>
                     ) : (
@@ -332,10 +335,10 @@ export function PortalInvoicesSection({
                                 <td className="px-4 py-2">{li.description}</td>
                                 <td className="px-4 py-2 text-right">{li.quantity}</td>
                                 <td className="px-4 py-2 text-right">
-                                  {formatCurrency(li.unitPrice, currency)}
+                                  {formatCurrency(li.unitPrice, invCurrency)}
                                 </td>
                                 <td className="px-4 py-2 text-right font-medium">
-                                  {formatCurrency(li.quantity * li.unitPrice, currency)}
+                                  {formatCurrency(li.quantity * li.unitPrice, invCurrency)}
                                 </td>
                               </tr>
                             ))}
@@ -346,7 +349,7 @@ export function PortalInvoicesSection({
                                 Total
                               </td>
                               <td className="px-4 py-2 text-right font-bold">
-                                {formatCurrency(total, currency)}
+                                {formatCurrency(total, invCurrency)}
                               </td>
                             </tr>
                           </tfoot>

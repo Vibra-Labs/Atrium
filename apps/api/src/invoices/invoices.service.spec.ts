@@ -1,3 +1,4 @@
+import type { ConfigService } from "@nestjs/config";
 import { describe, test, expect, beforeEach, mock, setSystemTime } from "bun:test";
 import { InvoicesService } from "./invoices.service";
 import { ForbiddenException, NotFoundException } from "@nestjs/common";
@@ -55,6 +56,7 @@ function makeBasePrisma() {
     $transaction: mock((fn: (tx: Record<string, unknown>) => unknown) => {
       // Provide a minimal tx that proxies to the outer mock
       return fn({
+        systemSettings: { findUnique: () => Promise.resolve(null) },
         invoice: {
           findFirst: mock((): Promise<unknown> => Promise.resolve(null)),
           create: mock((args: PrismaArgs) =>
@@ -93,7 +95,12 @@ describe("InvoicesService", () => {
 
   beforeEach(() => {
     prisma = makeBasePrisma();
-    service = new InvoicesService(prisma as unknown as PrismaService, mockNotifications as unknown as NotificationsService, mockContactSync as never);
+    service = new InvoicesService(
+      prisma as unknown as PrismaService,
+      mockNotifications as unknown as NotificationsService,
+      mockContactSync as never,
+      { get: (key: string) => (key === "STRIPE_CURRENCY" ? "eur" : undefined) } as unknown as ConfigService,
+    );
     mockContactSync.recordInvoicePaid.mockClear();
   });
 
@@ -115,10 +122,11 @@ describe("InvoicesService", () => {
 
   // --- Repeating invoices ---
 
-  function captureCreate(): { data: Record<string, unknown> } {
+  function captureCreate(workspace: string | null = null): { data: Record<string, unknown> } {
     const captured: { data: Record<string, unknown> } = { data: {} };
     prisma.$transaction.mockImplementation(async (fn: (tx: Record<string, unknown>) => unknown) =>
       fn({
+        systemSettings: { findUnique: () => Promise.resolve({ currency: workspace }) },
         invoice: {
           findFirst: mock((): Promise<unknown> => Promise.resolve(null)),
           create: mock((args: PrismaArgs) => {
@@ -147,6 +155,43 @@ describe("InvoicesService", () => {
     await service.create(createDto, orgId);
     expect(captured.data.recurrence).toBeNull();
     expect(captured.data.nextIssueAt).toBeNull();
+  });
+
+  test("on startup, invoices without a currency get the instance currency", async () => {
+    const updateMany = mock((_args: unknown) => Promise.resolve({ count: 3 }));
+    (prisma.invoice as unknown as { updateMany: typeof updateMany }).updateMany = updateMany;
+    expect(await service.stampMissingCurrencies()).toBe(3);
+    expect(updateMany).toHaveBeenCalledWith({ where: { currency: null }, data: { currency: "eur" } });
+  });
+
+  test("create stamps the instance currency on the invoice", async () => {
+    const captured = captureCreate();
+    await service.create(createDto, orgId);
+    expect(captured.data.currency).toBe("eur");
+  });
+
+  test("create stamps the workspace's own currency when it has one", async () => {
+    const captured = captureCreate("gbp");
+    await service.create(createDto, orgId);
+    expect(captured.data.currency).toBe("gbp");
+  });
+
+  test("createUploaded stamps the workspace's own currency when it has one", async () => {
+    const captured = captureCreate("jpy");
+    await service.createUploaded({ projectId: "proj-1", amount: 100 } as never, "file-1", orgId);
+    expect(captured.data.currency).toBe("jpy");
+  });
+
+  test("a repeating invoice's copy keeps the currency it was issued in", async () => {
+    const captured = captureCreate();
+    await service.create(createDto, orgId, { recurringFromId: "inv-0", currency: "gbp" });
+    expect(captured.data.currency).toBe("gbp");
+  });
+
+  test("createUploaded stamps the instance currency on the invoice", async () => {
+    const captured = captureCreate();
+    await service.createUploaded({ projectId: "proj-1", amount: 100 } as never, "file-1", orgId);
+    expect(captured.data.currency).toBe("eur");
   });
 
   test("create records which repeating invoice a copy came from", async () => {
@@ -361,6 +406,7 @@ describe("InvoicesService", () => {
 
     prisma.$transaction.mockImplementation(async (fn: (tx: Record<string, unknown>) => unknown) => {
       const tx = {
+        systemSettings: { findUnique: () => Promise.resolve(null) },
         invoice: {
           findFirst: mock((): Promise<unknown> => Promise.resolve(null)),
           create: mock((args: PrismaArgs) => {
@@ -382,6 +428,7 @@ describe("InvoicesService", () => {
 
     prisma.$transaction.mockImplementation(async (fn: (tx: Record<string, unknown>) => unknown) => {
       const tx = {
+        systemSettings: { findUnique: () => Promise.resolve(null) },
         invoice: {
           findFirst: mock(() =>
             Promise.resolve({ invoiceNumber: "INV-0041" }),
@@ -405,6 +452,7 @@ describe("InvoicesService", () => {
 
     prisma.$transaction.mockImplementation(async (fn: (tx: Record<string, unknown>) => unknown) => {
       const tx = {
+        systemSettings: { findUnique: () => Promise.resolve(null) },
         invoice: {
           findFirst: mock(() =>
             Promise.resolve({ invoiceNumber: "INV-9999" }),
@@ -436,6 +484,7 @@ describe("InvoicesService", () => {
       }
       // Second attempt succeeds
       const tx = {
+        systemSettings: { findUnique: () => Promise.resolve(null) },
         invoice: {
           findFirst: mock((): Promise<unknown> => Promise.resolve(null)),
           create: mock((args: PrismaArgs) =>
@@ -557,6 +606,24 @@ describe("InvoicesService", () => {
     expect(stats.totalAmount).toBe(0);
     expect(stats.paidAmount).toBe(0);
     expect(stats.outstandingAmount).toBe(0);
+  });
+
+  test("getStats reports its currency and how many invoices in other currencies it left out", async () => {
+    prisma.systemSettings.findUnique.mockImplementation(() => Promise.resolve({ currency: "gbp" }));
+    prisma.invoice.count.mockImplementation(() => Promise.resolve(3));
+
+    const stats = await service.getStats(orgId, "proj-1");
+
+    expect(stats.currency).toBe("gbp");
+    expect(stats.otherCurrencyCount).toBe(3);
+    expect(prisma.invoice.count).toHaveBeenCalledWith({
+      where: {
+        organizationId: orgId,
+        projectId: "proj-1",
+        status: { in: ["sent", "overdue", "paid"] },
+        currency: { not: "gbp" },
+      },
+    });
   });
 
   // --- findOne ---

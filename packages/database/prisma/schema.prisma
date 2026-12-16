@@ -698,6 +698,7 @@ model Invoice {
   dueDate        DateTime?
   notes          String?
   amount         Int? // Total in cents, used for uploaded invoices
+  currency       String? // ISO 4217, lowercase, stamped at creation; null = the instance currency (STRIPE_CURRENCY)
   uploadedFileId String?
   projectId      String?
   organizationId String
@@ -821,6 +822,7 @@ model SystemSettings {
   stripeConnectEnabled   Boolean  @default(false) // true when payments are configured (either mode)
   stripeConnectLivemode  Boolean  @default(false)
   stripePaymentMethods   String[] @default([])
+  currency               String? // ISO 4217, lowercase, for new invoices; null = the instance currency (STRIPE_CURRENCY)
 
   // File settings
   maxFileSizeMb Int @default(50)

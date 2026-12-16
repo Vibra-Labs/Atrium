@@ -94,6 +94,7 @@ interface InvoiceSummary {
   status: string;
   type: string;
   amount?: number | null;
+  currency?: string | null;
   dueDate?: string | null;
   notes?: string | null;
   lineItems: { id: string; description: string; quantity: number; unitPrice: number }[];
@@ -1765,7 +1766,7 @@ export default function PortalProjectDetailPage() {
             <p className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--foreground)]">
               {formatCurrency(
                 invoiceTotal(latestInvoice),
-                currency,
+                latestInvoice.currency || currency,
               )}
             </p>
             <p className="text-xs text-[var(--muted-foreground)] line-clamp-2">

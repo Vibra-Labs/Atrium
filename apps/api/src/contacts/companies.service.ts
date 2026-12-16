@@ -17,7 +17,7 @@ const LIST_INCLUDE = { _count: { select: { contacts: true } } } satisfies Prisma
 
 type CompanyWithCount = Prisma.CompanyGetPayload<{ include: typeof LIST_INCLUDE }>;
 
-export type CompanyListItem = CompanyWithCount & { paidCents: number };
+export type CompanyListItem = CompanyWithCount & { paidCents: number; currency: string };
 
 export type CompanyDetail = Company & {
   people: { id: string; name: string; email: string | null; status: string }[];
@@ -73,7 +73,8 @@ export class CompaniesService {
         orgId,
       );
     }
-    const data = companies.map((c) => ({ ...c, paidCents: paid.get(c.id) ?? 0 }));
+    const currency: string = await this.revenue.currencyFor(orgId);
+    const data = companies.map((c) => ({ ...c, paidCents: paid.get(c.id) ?? 0, currency }));
     return paginatedResponse(data, total, page, limit);
   }
 

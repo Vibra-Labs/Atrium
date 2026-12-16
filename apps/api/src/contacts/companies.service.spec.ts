@@ -24,6 +24,7 @@ const revenue = {
   forCompany: mock(() => Promise.resolve({ paidCents: 0, outstandingCents: 0, monthly: [] })),
   paidTotalsForCompanies: mock(() => Promise.resolve(new Map<string, number>([["co-1", 1234]]))),
   paidPerCompanySql: mock(() => Prisma.sql`SELECT 1`),
+  currencyFor: mock(() => Promise.resolve("usd")),
 };
 const queryRaw = mock((..._args: unknown[]) => Promise.resolve([] as Array<{ id: string }>));
 

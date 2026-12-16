@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useCallback, useRef } from "react";
 import { apiFetch } from "@/lib/api";
-import { currencySymbol, formatCurrency, invoiceTotal } from "@/lib/format";
+import { currencyStep, currencySymbol, formatCurrency, invoiceTotal, parseAmountInput } from "@/lib/format";
 import { useCurrency } from "@/lib/app-config";
 import { useConfirm } from "@/components/confirm-modal";
 import { useToast } from "@/components/toast";
@@ -41,6 +41,7 @@ interface InvoiceListItem {
   recurrence?: Recurrence | null;
   nextIssueAt?: string | null;
   autoSend?: boolean;
+  currency?: string | null; // stamped at creation; null = the instance currency
 }
 
 interface InvoiceStats {
@@ -78,6 +79,7 @@ export function InvoicesSection({
   const confirm = useConfirm();
   const { success, error: showError } = useToast();
   const currency = useCurrency();
+  const amountStep: string = currencyStep(currency);
   const [invoices, setInvoices] = useState<InvoiceListItem[]>([]);
   const [payingId, setPayingId] = useState<string | null>(null);
   const [paidDate, setPaidDate] = useState("");
@@ -90,6 +92,7 @@ export function InvoicesSection({
   const [showGenerate, setShowGenerate] = useState<boolean>(false);
   const [viewing, setViewing] = useState<{ url: string; invoiceNumber: string } | null>(null);
   const [outstandingAmount, setOutstandingAmount] = useState(0);
+  const [statsCurrency, setStatsCurrency] = useState<string | null>(null);
   const [newMenuOpen, setNewMenuOpen] = useState<boolean>(false);
   const newMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -147,11 +150,12 @@ export function InvoicesSection({
       if (statusFilter) params.set("status", statusFilter);
       const [res, stats] = await Promise.all([
         apiFetch<PaginatedResponse<InvoiceListItem>>(`/invoices?${params.toString()}`),
-        apiFetch<{ outstandingAmount: number }>(`/invoices/stats?projectId=${encodeURIComponent(projectId)}`),
+        apiFetch<{ outstandingAmount: number; currency?: string }>(`/invoices/stats?projectId=${encodeURIComponent(projectId)}`),
       ]);
       setInvoices(res.data);
       setTotalPages(res.meta.totalPages);
       setOutstandingAmount(stats.outstandingAmount);
+      setStatsCurrency(stats.currency ?? null);
     } catch (err) {
       console.error(err);
     } finally {
@@ -269,7 +273,7 @@ export function InvoicesSection({
       const formData = new FormData();
       formData.append("file", uploadFile);
       formData.append("projectId", projectId);
-      formData.append("amount", String(Math.round(parseFloat(uploadAmount || "0") * 100)));
+      formData.append("amount", String(parseAmountInput(uploadAmount, currency)));
       if (uploadDueDate) formData.append("dueDate", uploadDueDate);
       if (uploadNotes) formData.append("notes", uploadNotes);
 
@@ -542,7 +546,7 @@ export function InvoicesSection({
       {invoices.length > 0 && (
         <p className="text-xs text-[var(--muted-foreground)] mb-3">
           {invoices.length} invoice{invoices.length !== 1 ? "s" : ""}
-          {outstandingAmount > 0 && ` \u2014 ${formatCurrency(outstandingAmount, currency)} outstanding`}
+          {outstandingAmount > 0 && ` \u2014 ${formatCurrency(outstandingAmount, statsCurrency ?? currency)} outstanding`}
         </p>
       )}
 
@@ -641,11 +645,11 @@ export function InvoicesSection({
                           type="number"
                           value={item.unitPrice / 100 || ""}
                           onChange={(e) =>
-                            updateNewLineItem(index, "unitPrice", Math.round(parseFloat(e.target.value || "0") * 100))
+                            updateNewLineItem(index, "unitPrice", parseAmountInput(e.target.value, currency))
                           }
-                          step="0.01"
+                          step={amountStep}
                           min={0}
-                          placeholder="0.00"
+                          placeholder={amountStep === "1" ? "0" : "0.00"}
                           className="w-full pl-7 pr-3 py-1.5 border border-[var(--border)] rounded-lg bg-[var(--background)] text-sm"
                         />
                       </div>
@@ -741,9 +745,9 @@ export function InvoicesSection({
                   type="number"
                   value={uploadAmount}
                   onChange={(e) => setUploadAmount(e.target.value)}
-                  step="0.01"
+                  step={amountStep}
                   min={0}
-                  placeholder="0.00"
+                  placeholder={amountStep === "1" ? "0" : "0.00"}
                   className="w-full pl-7 pr-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)] text-sm"
                 />
               </div>
@@ -815,6 +819,9 @@ export function InvoicesSection({
             const colors = statusColors[inv.status] || statusColors.draft;
             const isUploaded = inv.type === "uploaded";
             const total = invoiceTotal(inv);
+            // Each invoice shows the currency it was issued in.
+            const invCurrency: string = inv.currency || currency;
+            const invAmountStep: string = currencyStep(invCurrency);
             const isExpanded = expandedId === inv.id;
             const isDraft = inv.status === "draft";
             const isEditing = editingId === inv.id;
@@ -842,7 +849,7 @@ export function InvoicesSection({
                     )}
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    <span className="text-sm font-medium">{formatCurrency(total, currency)}</span>
+                    <span className="text-sm font-medium">{formatCurrency(total, invCurrency)}</span>
                     <span
                       className="text-xs px-2 py-1 rounded-full font-medium capitalize"
                       style={{ backgroundColor: colors.bg, color: colors.text }}
@@ -994,21 +1001,21 @@ export function InvoicesSection({
                                   className="w-16 px-2 py-1.5 border border-[var(--border)] rounded-lg bg-[var(--background)] text-sm"
                                 />
                                 <div className="relative flex-1 min-w-0">
-                                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-[var(--muted-foreground)]">{currencySymbol(currency)}</span>
+                                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-[var(--muted-foreground)]">{currencySymbol(invCurrency)}</span>
                                   <input
                                     type="number"
                                     value={item.unitPrice / 100 || ""}
                                     onChange={(e) =>
-                                      updateEditItem(index, "unitPrice", Math.round(parseFloat(e.target.value || "0") * 100))
+                                      updateEditItem(index, "unitPrice", parseAmountInput(e.target.value, invCurrency))
                                     }
-                                    step="0.01"
+                                    step={invAmountStep}
                                     min={0}
-                                    placeholder="0.00"
+                                    placeholder={invAmountStep === "1" ? "0" : "0.00"}
                                     className="w-full pl-7 pr-3 py-1.5 border border-[var(--border)] rounded-lg bg-[var(--background)] text-sm"
                                   />
                                 </div>
                                 <span className="text-sm font-medium shrink-0">
-                                  {formatCurrency(item.quantity * item.unitPrice, currency)}
+                                  {formatCurrency(item.quantity * item.unitPrice, invCurrency)}
                                 </span>
                               </div>
                             </div>
@@ -1069,7 +1076,7 @@ export function InvoicesSection({
                             </div>
                             <div className="pt-2 border-t border-[var(--border)]">
                               <span className="text-sm text-[var(--muted-foreground)]">Amount</span>
-                              <p className="text-xl font-bold">{formatCurrency(total, currency)}</p>
+                              <p className="text-xl font-bold">{formatCurrency(total, invCurrency)}</p>
                             </div>
                           </div>
                         ) : (
@@ -1088,9 +1095,9 @@ export function InvoicesSection({
                                   <tr key={li.id || idx} className="border-t border-[var(--border)]">
                                     <td className="px-3 py-2">{li.description}</td>
                                     <td className="px-3 py-2 text-right">{li.quantity}</td>
-                                    <td className="px-3 py-2 text-right">{formatCurrency(li.unitPrice, currency)}</td>
+                                    <td className="px-3 py-2 text-right">{formatCurrency(li.unitPrice, invCurrency)}</td>
                                     <td className="px-3 py-2 text-right font-medium">
-                                      {formatCurrency(li.quantity * li.unitPrice, currency)}
+                                      {formatCurrency(li.quantity * li.unitPrice, invCurrency)}
                                     </td>
                                   </tr>
                                 ))}
@@ -1098,7 +1105,7 @@ export function InvoicesSection({
                               <tfoot>
                                 <tr className="border-t border-[var(--border)] bg-[var(--muted)]">
                                   <td colSpan={3} className="px-3 py-2 text-right font-medium">Total</td>
-                                  <td className="px-3 py-2 text-right font-bold">{formatCurrency(total, currency)}</td>
+                                  <td className="px-3 py-2 text-right font-bold">{formatCurrency(total, invCurrency)}</td>
                                 </tr>
                               </tfoot>
                             </table>
@@ -1125,7 +1132,7 @@ export function InvoicesSection({
                             </span>
                             {inv.paidAmount != null && inv.paidAmount !== total && (
                               <span className="text-green-600">
-                                Received: {formatCurrency(inv.paidAmount, currency)}
+                                Received: {formatCurrency(inv.paidAmount, invCurrency)}
                               </span>
                             )}
                           </div>

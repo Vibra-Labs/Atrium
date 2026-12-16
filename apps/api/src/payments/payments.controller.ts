@@ -4,13 +4,14 @@ import {
   Post,
   Body,
   Param,
+  Put,
   Query,
   Res,
   UseGuards,
 } from "@nestjs/common";
 import type { Response } from "express";
 import { PaymentsService } from "./payments.service";
-import { CreateCheckoutDto, ConnectAuthorizeDto, SaveDirectKeysDto, SavePaymentMethodsDto } from "./payments.dto";
+import { CreateCheckoutDto, ConnectAuthorizeDto, SaveCurrencyDto, SaveDirectKeysDto, SavePaymentMethodsDto } from "./payments.dto";
 import { AuthGuard, RolesGuard, Roles, CurrentUser, CurrentOrg, Public, RequiresFeature } from "../common";
 import { BillingService } from "../billing/billing.service";
 
@@ -43,6 +44,23 @@ export class PaymentsController {
       this.billingService.hasFeature(orgId, "online_payments"),
     ]);
     return { enabled: status.enabled && entitled };
+  }
+
+  // ── Workspace currency ──
+
+  /** Any member, portal clients included: amounts are shown in it. */
+  @Get("currency")
+  getCurrency(@CurrentOrg("id") orgId: string): Promise<{ currency: string; defaultCurrency: string }> {
+    return this.paymentsService.getWorkspaceCurrency(orgId);
+  }
+
+  @Put("currency")
+  @Roles("owner", "admin")
+  saveCurrency(
+    @CurrentOrg("id") orgId: string,
+    @Body() dto: SaveCurrencyDto,
+  ): Promise<{ currency: string; defaultCurrency: string }> {
+    return this.paymentsService.saveWorkspaceCurrency(orgId, dto.currency);
   }
 
   // ── Direct keys mode ──

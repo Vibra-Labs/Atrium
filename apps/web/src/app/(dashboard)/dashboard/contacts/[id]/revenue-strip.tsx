@@ -7,7 +7,8 @@ import type { Revenue } from "./types";
 const MIN_BAR_PERCENT = 6;
 
 export function RevenueStrip({ revenue }: { revenue: Revenue }) {
-  const currency = useCurrency();
+  const workspaceCurrency: string = useCurrency();
+  const currency: string = revenue.currency ?? workspaceCurrency;
   if (revenue.paidCents === 0) return null;
 
   const max = Math.max(...revenue.monthly.map((m) => m.paidCents));

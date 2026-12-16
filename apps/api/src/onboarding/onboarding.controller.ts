@@ -2,30 +2,60 @@ import {
   Body,
   Controller,
   Headers,
+  Get,
   Post,
+  Req,
   Res,
+  UseGuards,
   BadRequestException,
+  ConflictException,
   ForbiddenException,
+  InternalServerErrorException,
+  UnauthorizedException,
 } from "@nestjs/common";
 import { Throttle } from "@nestjs/throttler";
 import { ConfigService } from "@nestjs/config";
 import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
-import type { Response } from "express";
+import type { Request, Response } from "express";
 import { render } from "@react-email/render";
 import { WelcomeEmail } from "@atrium/email";
 import { Public } from "../common";
+import type { AuthenticatedRequest, AuthUser } from "../common";
 import { AuthService } from "../auth/auth.service";
 import { BillingService } from "../billing/billing.service";
 import { MailService } from "../mail/mail.service";
-import { SignupDto } from "./signup.dto";
+import { CreateWorkspaceDto, SignupDto } from "./signup.dto";
+import type { SignupAttributionDto } from "./signup.dto";
+
+/** What a new workspace is set up from: the signup form, or a Google user plus a name. */
+interface WorkspaceDetails {
+  name: string;
+  email: string;
+  orgName: string;
+  planSlug?: string;
+  attribution?: SignupAttributionDto;
+}
+
+export interface WorkspaceStatus {
+  hasWorkspace: boolean;
+  canCreate: boolean;
+  invitations: { id: string; organizationName: string }[];
+}
+
+export interface WorkspaceSetupResult {
+  success: boolean;
+  message?: string;
+  checkoutUrl?: string | null;
+}
 import { PlanOffersService } from "../plan-offers/plan-offers.service";
 import { publicApiUrl } from "../common/helpers/public-api-url";
 import { PrismaService } from "../prisma/prisma.service";
 import { RedditConversionsService } from "./reddit-conversions";
 import { SampleProjectService } from "./sample-project";
+import { SessionCache } from "../auth/session-cache";
+import { UserOnlyAuthGuard } from "../account/user-only-auth.guard";
 
 @Controller("onboarding")
-@Public()
 export class OnboardingController {
   constructor(
     private authService: AuthService,
@@ -38,9 +68,12 @@ export class OnboardingController {
     private prisma: PrismaService,
     private reddit: RedditConversionsService,
     private sampleProject: SampleProjectService,
+    /** Dropped after the new workspace is made active, which bypasses the session middleware. */
+    private sessionCache: SessionCache = new SessionCache(),
   ) {}
 
   @Post("signup")
+  @Public()
   @Throttle({ default: { ttl: 60000, limit: parseInt(process.env.SIGNUP_THROTTLE_LIMIT || "5", 10) } })
   async signup(
     @Body() body: SignupDto,
@@ -90,8 +123,101 @@ export class OnboardingController {
     const setCookies = signupRes.headers.getSetCookie?.() ?? [];
     const cookieStr = setCookies.map((c) => c.split(";")[0]).join("; ");
 
+    return this.setUpWorkspace({ baseUrl, cookieStr, setCookies, userId, details: body, res, userAgent });
+  }
+
+  /**
+   * A first workspace for a user who signed in with Google and so skipped the signup form.
+   * Same setup as email signup. Only for someone with no workspace yet, and only while
+   * signups are open: an invited user joins the inviting workspace instead.
+   */
+  @Post("workspace")
+  @UseGuards(UserOnlyAuthGuard)
+  @Throttle({ default: { ttl: 60000, limit: 5 } })
+  async createWorkspace(
+    @Req() req: Request,
+    @Body() body: CreateWorkspaceDto,
+    @Res({ passthrough: true }) res: Response,
+    @Headers("user-agent") userAgent?: string,
+  ): Promise<WorkspaceSetupResult> {
+    // UserOnlyAuthGuard, not AuthGuard: that one requires a workspace, which is what this creates.
+    const user: AuthUser | undefined = (req as Partial<AuthenticatedRequest>).user;
+    if (!user) throw new UnauthorizedException("Sign in first");
+    if (this.config.get("ALLOW_SIGNUPS") === "false") {
+      throw new ForbiddenException("Signups are disabled");
+    }
+    // One at a time per user, or two tabs (or a double submit) would both find no
+    // membership and each create a workspace. The lock is held until the workspace
+    // exists, so the second request then sees it and gets the 409.
+    const result: WorkspaceSetupResult = await this.prisma.$transaction(
+      async (tx): Promise<WorkspaceSetupResult> => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`create-workspace:${user.id}`}))`;
+        if ((await tx.member.count({ where: { userId: user.id } })) > 0) {
+          throw new ConflictException("You already belong to a workspace");
+        }
+        if (!(await this.authService.mayCreateOrganization(user.id))) {
+          throw new ForbiddenException("This account can't create a workspace. Ask the workspace owner for an invitation.");
+        }
+        return this.setUpWorkspace({
+          baseUrl: publicApiUrl(this.config),
+          cookieStr: req.headers.cookie ?? "",
+          setCookies: [],
+          userId: user.id,
+          details: { ...body, name: user.name, email: user.email },
+          res,
+          userAgent,
+        });
+      },
+      // Covers seeding the sample project and sending the welcome email.
+      { timeout: 60_000 },
+    );
+    // The cached session still has no workspace; drop it so the next request sees the new one.
+    this.sessionCache.deleteUser(user.id);
+    // Signup answers 207 here, because its account exists; this request made nothing, so it failed.
+    if (!result.success) {
+      throw new InternalServerErrorException("We couldn't create your workspace. Please try again.");
+    }
+    return result;
+  }
+
+  /**
+   * For the "Name your workspace" page: whether this user may create one, and the
+   * invitations waiting for their email, so an invited user is sent to join instead.
+   */
+  @Get("workspace")
+  @UseGuards(UserOnlyAuthGuard)
+  async workspaceStatus(@Req() req: Request): Promise<WorkspaceStatus> {
+    const user: AuthUser | undefined = (req as Partial<AuthenticatedRequest>).user;
+    if (!user) throw new UnauthorizedException("Sign in first");
+    const [memberships, invitations] = await Promise.all([
+      this.prisma.member.count({ where: { userId: user.id } }),
+      this.prisma.invitation.findMany({
+        where: { email: { equals: user.email, mode: "insensitive" }, status: "pending", expiresAt: { gt: new Date() } },
+        select: { id: true, organization: { select: { name: true } } },
+        orderBy: { createdAt: "desc" },
+      }),
+    ]);
+    return {
+      hasWorkspace: memberships > 0,
+      canCreate: memberships === 0 && (await this.authService.mayCreateOrganization(user.id)),
+      invitations: invitations.map((i) => ({ id: i.id, organizationName: i.organization.name })),
+    };
+  }
+
+  /** Creates the organization with the user's session, makes it active, seeds it, and welcomes them. */
+  private async setUpWorkspace(opts: {
+    baseUrl: string;
+    cookieStr: string;
+    setCookies: string[];
+    userId: string | undefined;
+    details: WorkspaceDetails;
+    res: Response;
+    userAgent: string | undefined;
+  }): Promise<WorkspaceSetupResult> {
+    const { baseUrl, cookieStr, setCookies, userId, details, res, userAgent } = opts;
+
     // 3. Create organization using the new session
-    const baseSlug = body.orgName
+    const baseSlug = details.orgName
       .toLowerCase()
       .replace(/[^a-z0-9\s-]/g, "")
       .replace(/\s+/g, "-")
@@ -111,7 +237,7 @@ export class OnboardingController {
           Origin: baseUrl,
           Cookie: cookieStr,
         },
-        body: JSON.stringify({ name: body.orgName, slug }),
+        body: JSON.stringify({ name: details.orgName, slug }),
       },
     );
 
@@ -170,20 +296,20 @@ export class OnboardingController {
 
     // 4b. Record where the signup came from, and tell Reddit about its own.
     // Neither may fail the signup.
-    if (orgId && body.attribution && Object.keys(body.attribution).length > 0) {
+    if (orgId && details.attribution && Object.keys(details.attribution).length > 0) {
       try {
         await this.prisma.organization.update({
           where: { id: orgId },
-          data: { signupAttribution: { ...body.attribution } },
+          data: { signupAttribution: { ...details.attribution } },
         });
       } catch (err) {
         this.logger.error({ err, orgId }, "Failed to save the signup attribution");
       }
       void this.reddit.sendSignup({
         conversionId: orgId,
-        email: body.email,
+        email: details.email,
         userAgent,
-        attribution: body.attribution,
+        attribution: details.attribution,
       });
     }
 
@@ -205,15 +331,15 @@ export class OnboardingController {
     const webUrl = this.config.get("WEB_URL", "http://localhost:3000");
     render(
       WelcomeEmail({
-        name: body.name,
-        organizationName: body.orgName,
+        name: details.name,
+        organizationName: details.orgName,
         portalUrl: `${webUrl}/dashboard`,
       }),
     )
       .then((html) =>
         this.mail.send(
-          body.email,
-          `Welcome to ${body.orgName}`,
+          details.email,
+          `Welcome to ${details.orgName}`,
           html,
         ),
       )
@@ -226,13 +352,13 @@ export class OnboardingController {
 
     // 7. Create checkout session for paid plans
     const billingEnabled = this.config.get("BILLING_ENABLED", "false");
-    if (billingEnabled === "true" && body.planSlug && body.planSlug !== "free" && orgId) {
+    if (billingEnabled === "true" && details.planSlug && details.planSlug !== "free" && orgId) {
       try {
         const successUrl = `${webUrl}/setup?checkout=success`;
         const cancelUrl = `${webUrl}/setup?checkout=cancelled`;
         const result = await this.billingService.createCheckoutSession(
           orgId,
-          body.planSlug,
+          details.planSlug,
           successUrl,
           cancelUrl,
         );
@@ -244,7 +370,7 @@ export class OnboardingController {
         return { success: true, checkoutUrl: result.url };
       } catch (err) {
         this.logger.warn(
-          { err, planSlug: body.planSlug, orgId },
+          { err, planSlug: details.planSlug, orgId },
           "Failed to create checkout session during signup, falling back to free plan",
         );
       }

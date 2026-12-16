@@ -17,6 +17,8 @@ export type UnprovenAccessClient = Pick<
 
 export interface RevokedAccess {
   passwords: number;
+  /** Google (and any other provider) sign-ins linked before the address was proven. */
+  socialLinks: number;
   sessions: number;
   passkeys: number;
   twoFactor: number;
@@ -36,7 +38,7 @@ export interface KeptAccess {
 /**
  * Removes every way into an account whose email address has just been proven
  * for the first time, keeping only what the proof itself set up (see
- * KeptAccess): passwords, other sessions, passkeys, the authenticator app,
+ * KeptAccess): passwords, Google sign-ins, other sessions, passkeys, the authenticator app,
  * API keys and connected MCP apps.
  *
  * Whoever holds an invite link (or simply knows the address) can create the
@@ -56,10 +58,13 @@ export async function revokeUnprovenAccess(
   userId: string,
   keep: KeptAccess,
 ): Promise<RevokedAccess> {
-  const [passwords, sessions, passkeys, twoFactor, , apiKeys, mcpGrants, , accessTokens, refreshTokens] =
+  const [passwords, socialLinks, sessions, passkeys, twoFactor, , apiKeys, mcpGrants, , accessTokens, refreshTokens] =
     await prisma.$transaction([
       // An empty id list matches no row, so a kept password stays.
       prisma.account.deleteMany({ where: keep.password ? { id: { in: [] } } : { userId, providerId: "credential" } }),
+      // A Google account only signs in to an unproven account when Google couldn't
+      // vouch for the address (googleVouchesForEmail), so it may be a previous owner's.
+      prisma.account.deleteMany({ where: { userId, providerId: { not: "credential" } } }),
       prisma.session.deleteMany({
         where: keep.sessionToken ? { userId, token: { not: keep.sessionToken } } : { userId },
       }),
@@ -74,6 +79,7 @@ export async function revokeUnprovenAccess(
     ]);
   return {
     passwords: passwords.count,
+    socialLinks: socialLinks.count,
     sessions: sessions.count,
     passkeys: passkeys.count,
     twoFactor: twoFactor.count,

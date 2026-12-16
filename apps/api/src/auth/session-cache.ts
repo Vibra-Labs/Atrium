@@ -53,6 +53,13 @@ export class SessionCache {
     writeCapped(this.bearer, key, entry);
   }
 
+  /** Drops a cookie session by its id: the cache is keyed by the signed cookie value, not the DB token. */
+  deleteSession(sessionId: string): void {
+    for (const [key, entry] of this.entries) {
+      if (entry.session.id === sessionId) this.entries.delete(key);
+    }
+  }
+
   /** Drops every cached session of this user: cookie, API key and OAuth. */
   deleteUser(userId: string): void {
     for (const map of [this.entries, this.bearer]) {

@@ -84,6 +84,18 @@ challenge cookie.
 - Owner/admin resets and `script:disable-2fa --passkeys` remove passkeys too. A user with
   only passkeys has no recovery codes; the app nudges them to add a backup.
 
+## Sessions
+
+Browser sessions last 30 days. Under **Settings → Security** (staff) and **Settings**
+(portal clients), a user sees each browser signed in to their account: the device
+from its User-Agent, the IP address it signed in from (no geolocation lookup), when
+it signed in and when it was last extended. They can sign out one browser or every
+browser but the current one. The session row is deleted and dropped from the API's
+30-second session cache, so that browser is signed out on its next request. Other
+API instances drop it when their cache entry expires. Session tokens are never sent
+to the page. API keys and MCP OAuth tokens can't list or revoke sessions, and neither
+can staff previewing as a client or the shared demo accounts.
+
 ## API keys
 
 API keys (`atr_…`) are generated from 32 random bytes and stored only as SHA-256 hashes.

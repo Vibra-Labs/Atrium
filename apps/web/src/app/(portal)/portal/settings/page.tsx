@@ -6,6 +6,7 @@ import { apiFetch } from "@/lib/api";
 import { useSession } from "@/lib/session-context";
 import { useToast } from "@/components/toast";
 import { SecuritySection } from "@/components/two-factor/security-section";
+import { SessionsSection } from "@/components/sessions-section";
 
 /** Stored on the client's contact in the workspace; null when not set. */
 interface ClientProfile {
@@ -318,6 +319,8 @@ export default function PortalSettingsPage() {
 
       {/* Optional for clients; staff can be required to use it by their workspace. */}
       <SecuritySection />
+
+      <SessionsSection />
 
       {/* Delete Account Section */}
       <div className="max-w-md border-t border-red-200 dark:border-red-900 pt-8">

@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Controller,
+  Get,
   HttpCode,
   NotFoundException,
   Post,
@@ -35,7 +36,6 @@ import type { DemoKind } from "./demo-config";
  */
 @Controller("demo")
 @Public()
-@UseFilters(DemoEntryFilter)
 export class DemoController {
   constructor(
     private authService: AuthService,
@@ -46,7 +46,19 @@ export class DemoController {
     if (!this.demo.enabled) throw new NotFoundException("Not found");
   }
 
+  /**
+   * When the next reset lands, if one has been announced. The demo banner
+   * polls this to warn visitors. It does not count as activity: an idle open
+   * tab must not hold off resets.
+   */
+  @Get("status")
+  status(): { resetAt: string | null } {
+    this.assertEnabled();
+    return { resetAt: this.demo.pendingResetAt?.toISOString() ?? null };
+  }
+
   @Post("enter")
+  @UseFilters(DemoEntryFilter)
   @HttpCode(303)
   // Rate limited, but not tightly: a public demo's visitors arrive in bursts
   // and share egress IPs — one office, one conference, one school behind a

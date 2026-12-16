@@ -26,6 +26,33 @@ test.describe("public demo", () => {
     ).toBeVisible();
   });
 
+  test("reports no reset until one is announced", async ({ request }) => {
+    const response = await request.get(`${API}/api/demo/status`);
+    expect(response.ok()).toBe(true);
+    expect(await response.json()).toEqual({ resetAt: null });
+  });
+
+  test("warns before a reset, then reloads onto the fresh workspace", async ({ page }) => {
+    // The reset itself runs on a cron; the banner only needs the API to say one
+    // is coming. Stubbed so the test controls when it is announced and done.
+    let announced: boolean = true;
+    await page.route("**/api/demo/status", (route) =>
+      route.fulfill({
+        json: { resetAt: announced ? new Date(Date.now() + 20_000).toISOString() : null },
+      }),
+    );
+
+    await page.goto("/demo");
+    await page.waitForURL("**/dashboard", { timeout: 20000 });
+    await expect(page.getByTestId("demo-reset-warning")).toHaveText(
+      /The demo resets in \d+ seconds?\./,
+    );
+
+    const reloaded = page.waitForEvent("load");
+    announced = false;
+    await reloaded;
+  });
+
   test("creates a project inside the demo, because a read-only demo is worse than none", async ({
     page,
   }) => {

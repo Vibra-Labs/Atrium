@@ -12,6 +12,7 @@ All notable changes to Atrium will be documented in this file.
 
 ### Changed
 
+- **Demo reset warning** — The public demo now announces a reset 30 seconds before it runs. The demo banner counts down the seconds, then reloads onto the fresh workspace, so visitors no longer watch their work disappear without notice.
 - **Versioned database migrations** — The schema is now applied with Prisma Migrate (`prisma migrate deploy`) instead of `prisma db push`, so an upgrade only runs the SQL committed with it and can no longer drop data by inference. See [docs/docker.md](docs/docker.md#database-migrations).
 - **Supabase row-level security is automatic** — Every start now enables row-level security and revokes `anon`/`authenticated` access on every table in the `public` schema whenever the database has Supabase's roles, including tables a release adds. `SUPABASE=true` is no longer needed (setting it still makes a missing role an error).
 - **Sign-in emails use one trusted channel** — Sign-in links, email confirmations and password resets go only through the server's `RESEND_API_KEY`. On a self-hosted install without one, they go through the first workspace's own email settings. They never go through another workspace's mail settings. Links in these emails always point at `WEB_URL`. Hosted installs must set `RESEND_API_KEY`.

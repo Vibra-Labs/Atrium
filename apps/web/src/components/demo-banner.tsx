@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { Building2, FlaskConical, Users } from "lucide-react";
-import { RESET_CADENCE, resetCountdown } from "@/lib/demo";
+import { apiFetch } from "@/lib/api";
+import { RESET_CADENCE, resetCountdown, resetWarning } from "@/lib/demo";
 import { trackDemoCta } from "@/lib/demo-tracking";
 
 /**
@@ -39,6 +40,49 @@ export function DemoBanner({
     return () => clearInterval(timer);
   }, []);
 
+  // The API announces a reset shortly before it runs. Poll for that, warn with
+  // a seconds countdown, and reload once it is done so the visitor lands on the
+  // fresh workspace instead of a page full of deleted records.
+  const [resetAt, setResetAt] = useState<Date | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isDemo) return;
+    let announced: boolean = false;
+    let cancelled: boolean = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const poll = async (): Promise<void> => {
+      try {
+        const status: { resetAt: string | null } = await apiFetch("/demo/status");
+        if (cancelled) return;
+        if (status.resetAt) {
+          announced = true;
+          setResetAt(new Date(status.resetAt));
+        } else if (announced) {
+          window.location.reload();
+          return;
+        }
+      } catch (error) {
+        console.error("Demo reset status check failed", error);
+      }
+      if (!cancelled) timer = setTimeout(() => void poll(), announced ? 2_000 : 10_000);
+    };
+
+    void poll();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [isDemo]);
+
+  useEffect(() => {
+    if (!resetAt) return;
+    setWarning(resetWarning(resetAt));
+    const timer = setInterval(() => setWarning(resetWarning(resetAt)), 1_000);
+    return () => clearInterval(timer);
+  }, [resetAt]);
+
   if (!isDemo) return null;
 
   // "Start free" links back to the real app, tagged so the demo's own
@@ -58,10 +102,16 @@ export function DemoBanner({
     >
       <div className="flex items-center gap-2 flex-1">
         <FlaskConical size={14} className="shrink-0 text-[var(--primary)]" />
-        <span>
-          You&apos;re exploring a shared demo. Everything here is made up, and it{" "}
-          <span className="whitespace-nowrap">resets {countdown}</span>.
-        </span>
+        {warning ? (
+          <span data-testid="demo-reset-warning" role="status" className="font-medium">
+            {warning}
+          </span>
+        ) : (
+          <span>
+            You&apos;re exploring a shared demo. Everything here is made up, and it{" "}
+            <span className="whitespace-nowrap">resets {countdown}</span>.
+          </span>
+        )}
       </div>
       <div className="flex items-center gap-4 shrink-0">
         {/* The flip works both ways. Landing in the portal with no way back to

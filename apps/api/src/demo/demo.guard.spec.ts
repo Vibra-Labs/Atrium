@@ -61,6 +61,12 @@ describe("DemoGuard", () => {
     expect(touch).toHaveBeenCalled();
   });
 
+  it("does not count the banner's reset poll as activity", async () => {
+    const { guard: g, touch } = guard();
+    expect(await g.canActivate(context("GET", "/api/demo/status", DEMO_ORG))).toBe(true);
+    expect(touch).not.toHaveBeenCalled();
+  });
+
   it("refuses a file upload with a message the UI can show", async () => {
     const { guard: g } = guard();
     await expect(g.canActivate(context("POST", "/api/files/upload", DEMO_ORG))).rejects.toThrow(

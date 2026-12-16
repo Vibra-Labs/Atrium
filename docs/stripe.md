@@ -141,7 +141,9 @@ STRIPE_CURRENCY="eur"
 
 This applies to all invoices across the platform: amounts shown in the dashboard and client portal, invoice PDFs, and payment notifications and emails use the same currency, not just the Stripe charge. Atrium's own subscription plan prices are always in USD.
 
-Bank transfer (ACH) is only offered when the currency is `usd`.
+Each invoice records the currency it was created in. Changing `STRIPE_CURRENCY` later only affects new invoices: existing ones keep showing and charging their own currency (repeating invoices keep the currency of the invoice they repeat). Invoices created before Atrium recorded currencies use the current `STRIPE_CURRENCY`. Totals across invoices, such as the dashboard's Outstanding figure, are still shown in the current `STRIPE_CURRENCY`.
+
+Bank transfer (ACH) is only offered for invoices in `usd`.
 
 Zero-decimal currencies (such as `jpy` and `krw`) and three-decimal currencies (`bhd`, `jod`, `kwd`, `omr`, `tnd`) are supported: Atrium converts amounts to [the unit Stripe expects](https://docs.stripe.com/currencies) for each currency. Amounts are entered in whole units for zero-decimal currencies and for `isk` and `ugx`. Three-decimal currencies are entered and charged to two decimal places: an invoice can't hold the third decimal (0.005 KWD).
 

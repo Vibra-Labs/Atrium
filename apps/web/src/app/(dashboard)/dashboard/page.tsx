@@ -85,6 +85,7 @@ interface OverdueInvoice {
   invoiceNumber: string;
   type: string;
   amount: number | null;
+  currency: string | null;
   lineItems: { quantity: number; unitPrice: number }[];
   dueDate: string;
   projectId: string | null;
@@ -474,7 +475,7 @@ export default function DashboardPage() {
                             {inv.invoiceNumber} is overdue
                           </p>
                           <p className="text-xs text-[var(--muted-foreground)] truncate mt-0.5">
-                            {inv.project?.name ?? "No project"} · {formatCurrency(invoiceTotal(inv), currency)}
+                            {inv.project?.name ?? "No project"} · {formatCurrency(invoiceTotal(inv), inv.currency || currency)}
                           </p>
                         </div>
                         <Link

@@ -28,3 +28,11 @@ export function getCurrency(config: ConfigService): string {
   }
   return DEFAULT_CURRENCY;
 }
+
+/**
+ * The currency an invoice is in: the one stamped on it at creation, or the
+ * instance currency for invoices created before currencies were stamped.
+ */
+export function invoiceCurrency(invoice: { currency: string | null }, config: ConfigService): string {
+  return invoice.currency || getCurrency(config);
+}

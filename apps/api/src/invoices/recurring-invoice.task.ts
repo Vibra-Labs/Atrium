@@ -18,6 +18,7 @@ interface RepeatingInvoice {
   dueDate: Date | null;
   recurrenceDay: number | null;
   autoSend: boolean;
+  currency: string | null;
   lineItems: { description: string; quantity: number; unitPrice: number }[];
 }
 
@@ -65,6 +66,7 @@ export class RecurringInvoiceTask {
         dueDate: true,
         recurrenceDay: true,
         autoSend: true,
+        currency: true,
         lineItems: { select: { description: true, quantity: true, unitPrice: true } },
       },
     });
@@ -95,7 +97,7 @@ export class RecurringInvoiceTask {
             lineItems: template.lineItems,
           },
           template.organizationId,
-          { recurringFromId: template.id },
+          { recurringFromId: template.id, currency: template.currency },
         );
         copyId = copy.id;
         issued++;

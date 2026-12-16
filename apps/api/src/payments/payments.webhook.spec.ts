@@ -22,7 +22,7 @@ interface Harness {
 
 const ENDPOINT_URL: string = "http://localhost:3001/api/payments/webhook/org-1";
 
-function makeHarness(updatedCount: number = 1, currency: string = "usd"): Harness {
+function makeHarness(updatedCount: number = 1, currency: string = "usd", invoiceCurrency: string | null = null): Harness {
   const invoice = {
     id: "inv-1",
     invoiceNumber: "INV-1",
@@ -32,6 +32,7 @@ function makeHarness(updatedCount: number = 1, currency: string = "usd"): Harnes
     type: "itemized",
     amount: null,
     stripeCheckoutSessionId: "cs_1",
+    currency: invoiceCurrency,
     lineItems: [{ quantity: 1, unitPrice: 5000 }],
   };
   const updateMany = mock((_args: UpdateArgs): Promise<{ count: number }> => Promise.resolve({ count: updatedCount }));
@@ -103,7 +104,7 @@ function checkoutEvent(
   paymentStatus: string,
   account?: string,
   amountTotal: number = 5000,
-  currency: string = "usd",
+  currency: string | null = "usd",
 ): Stripe.Event {
   return {
     type,
@@ -135,6 +136,12 @@ describe("PaymentsService checkout webhooks", () => {
     const kwd = makeHarness(1, "kwd");
     await kwd.service.handleWebhookEvent(checkoutEvent("checkout.session.completed", "paid", undefined, 12340, "kwd"), "org-1");
     expect(updates(kwd)[0].data).toMatchObject({ paidAmount: 1234 });
+  });
+
+  test("without a session currency, paidAmount uses the invoice's own currency", async () => {
+    const h = makeHarness(1, "usd", "jpy");
+    await h.service.handleWebhookEvent(checkoutEvent("checkout.session.completed", "paid", undefined, 1000, null), "org-1");
+    expect(updates(h)[0].data).toMatchObject({ paidAmount: 100000 });
   });
 
   test("paidAmount uses the session's currency, not the current setting", async () => {

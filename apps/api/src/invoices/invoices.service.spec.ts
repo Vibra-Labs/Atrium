@@ -1,3 +1,4 @@
+import type { ConfigService } from "@nestjs/config";
 import { describe, test, expect, beforeEach, mock, setSystemTime } from "bun:test";
 import { InvoicesService } from "./invoices.service";
 import { ForbiddenException, NotFoundException } from "@nestjs/common";
@@ -93,7 +94,12 @@ describe("InvoicesService", () => {
 
   beforeEach(() => {
     prisma = makeBasePrisma();
-    service = new InvoicesService(prisma as unknown as PrismaService, mockNotifications as unknown as NotificationsService, mockContactSync as never);
+    service = new InvoicesService(
+      prisma as unknown as PrismaService,
+      mockNotifications as unknown as NotificationsService,
+      mockContactSync as never,
+      { get: (key: string) => (key === "STRIPE_CURRENCY" ? "eur" : undefined) } as unknown as ConfigService,
+    );
     mockContactSync.recordInvoicePaid.mockClear();
   });
 
@@ -147,6 +153,31 @@ describe("InvoicesService", () => {
     await service.create(createDto, orgId);
     expect(captured.data.recurrence).toBeNull();
     expect(captured.data.nextIssueAt).toBeNull();
+  });
+
+  test("on startup, invoices without a currency get the instance currency", async () => {
+    const updateMany = mock((_args: unknown) => Promise.resolve({ count: 3 }));
+    (prisma.invoice as unknown as { updateMany: typeof updateMany }).updateMany = updateMany;
+    expect(await service.stampMissingCurrencies()).toBe(3);
+    expect(updateMany).toHaveBeenCalledWith({ where: { currency: null }, data: { currency: "eur" } });
+  });
+
+  test("create stamps the instance currency on the invoice", async () => {
+    const captured = captureCreate();
+    await service.create(createDto, orgId);
+    expect(captured.data.currency).toBe("eur");
+  });
+
+  test("a repeating invoice's copy keeps the currency it was issued in", async () => {
+    const captured = captureCreate();
+    await service.create(createDto, orgId, { recurringFromId: "inv-0", currency: "gbp" });
+    expect(captured.data.currency).toBe("gbp");
+  });
+
+  test("createUploaded stamps the instance currency on the invoice", async () => {
+    const captured = captureCreate();
+    await service.createUploaded({ projectId: "proj-1", amount: 100 } as never, "file-1", orgId);
+    expect(captured.data.currency).toBe("eur");
   });
 
   test("create records which repeating invoice a copy came from", async () => {

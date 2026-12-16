@@ -141,7 +141,7 @@ STRIPE_CURRENCY="eur"
 
 This applies to all invoices across the platform: amounts shown in the dashboard and client portal, invoice PDFs, and payment notifications and emails use the same currency, not just the Stripe charge. Atrium's own subscription plan prices are always in USD.
 
-Each invoice records the currency it was created in. Changing `STRIPE_CURRENCY` later only affects new invoices: existing ones keep showing and charging their own currency (repeating invoices keep the currency of the invoice they repeat). Invoices created before Atrium recorded currencies use the current `STRIPE_CURRENCY`. Totals across invoices, such as the dashboard's Outstanding figure, are still shown in the current `STRIPE_CURRENCY`.
+Each invoice records the currency it was created in. Changing `STRIPE_CURRENCY` later only affects new invoices: existing ones keep showing and charging their own currency (repeating invoices keep the currency of the invoice they repeat). Invoices created before Atrium recorded currencies are given the `STRIPE_CURRENCY` in use when the upgraded version first starts. Totals across invoices, such as the dashboard's Outstanding figure, are still shown in the current `STRIPE_CURRENCY`.
 
 Bank transfer (ACH) is only offered for invoices in `usd`.
 

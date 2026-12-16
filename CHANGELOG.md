@@ -23,7 +23,7 @@ All notable changes to Atrium will be documented in this file.
 
 ### Fixed
 
-- **Invoices keep their currency** — Each invoice now records the currency it was created in. Changing `STRIPE_CURRENCY` no longer relabels or recharges existing invoices: the dashboard, client portal, PDF, emails, contact timeline and Stripe checkout all use the invoice's own currency. Invoices created before this release use the current `STRIPE_CURRENCY`, as before.
+- **Invoices keep their currency** — Each invoice now records the currency it was created in. Changing `STRIPE_CURRENCY` no longer relabels or recharges existing invoices: the dashboard, client portal, PDF, emails, contact timeline and Stripe checkout all use the invoice's own currency. Invoices that already exist are given the current `STRIPE_CURRENCY` the first time the new version starts, so upgrade before changing the currency.
 - **Zero- and three-decimal currencies charge the right amount** — With `STRIPE_CURRENCY` set to a currency like `jpy` or `krw`, Stripe charged 100 times the invoice total; with `kwd`, `bhd`, `jod`, `omr` or `tnd`, it charged a tenth. Amounts are now converted to the unit Stripe expects, and payment links created before this fix are replaced the next time a client opens them. Invoice amounts in currencies without a minor unit are entered in whole units.
 
 ### Security

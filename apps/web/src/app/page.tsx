@@ -9,7 +9,7 @@ export default function Home() {
           Atrium
         </h1>
         <p className="text-xl text-[var(--muted-foreground)] max-w-md">
-          The open-source client portal for agencies and freelancers.
+          The self-hostable client portal for agencies and freelancers.
         </p>
       </div>
       <div className="flex gap-4">

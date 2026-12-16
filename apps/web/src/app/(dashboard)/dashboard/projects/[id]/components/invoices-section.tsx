@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useCallback, useRef } from "react";
 import { apiFetch } from "@/lib/api";
-import { currencySymbol, formatCurrency, invoiceTotal } from "@/lib/format";
+import { currencyStep, currencySymbol, formatCurrency, invoiceTotal, parseAmountInput } from "@/lib/format";
 import { useCurrency } from "@/lib/app-config";
 import { useConfirm } from "@/components/confirm-modal";
 import { useToast } from "@/components/toast";
@@ -78,6 +78,7 @@ export function InvoicesSection({
   const confirm = useConfirm();
   const { success, error: showError } = useToast();
   const currency = useCurrency();
+  const amountStep: string = currencyStep(currency);
   const [invoices, setInvoices] = useState<InvoiceListItem[]>([]);
   const [payingId, setPayingId] = useState<string | null>(null);
   const [paidDate, setPaidDate] = useState("");
@@ -269,7 +270,7 @@ export function InvoicesSection({
       const formData = new FormData();
       formData.append("file", uploadFile);
       formData.append("projectId", projectId);
-      formData.append("amount", String(Math.round(parseFloat(uploadAmount || "0") * 100)));
+      formData.append("amount", String(parseAmountInput(uploadAmount, currency)));
       if (uploadDueDate) formData.append("dueDate", uploadDueDate);
       if (uploadNotes) formData.append("notes", uploadNotes);
 
@@ -641,11 +642,11 @@ export function InvoicesSection({
                           type="number"
                           value={item.unitPrice / 100 || ""}
                           onChange={(e) =>
-                            updateNewLineItem(index, "unitPrice", Math.round(parseFloat(e.target.value || "0") * 100))
+                            updateNewLineItem(index, "unitPrice", parseAmountInput(e.target.value, currency))
                           }
-                          step="0.01"
+                          step={amountStep}
                           min={0}
-                          placeholder="0.00"
+                          placeholder={amountStep === "1" ? "0" : "0.00"}
                           className="w-full pl-7 pr-3 py-1.5 border border-[var(--border)] rounded-lg bg-[var(--background)] text-sm"
                         />
                       </div>
@@ -741,9 +742,9 @@ export function InvoicesSection({
                   type="number"
                   value={uploadAmount}
                   onChange={(e) => setUploadAmount(e.target.value)}
-                  step="0.01"
+                  step={amountStep}
                   min={0}
-                  placeholder="0.00"
+                  placeholder={amountStep === "1" ? "0" : "0.00"}
                   className="w-full pl-7 pr-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)] text-sm"
                 />
               </div>
@@ -999,11 +1000,11 @@ export function InvoicesSection({
                                     type="number"
                                     value={item.unitPrice / 100 || ""}
                                     onChange={(e) =>
-                                      updateEditItem(index, "unitPrice", Math.round(parseFloat(e.target.value || "0") * 100))
+                                      updateEditItem(index, "unitPrice", parseAmountInput(e.target.value, currency))
                                     }
-                                    step="0.01"
+                                    step={amountStep}
                                     min={0}
-                                    placeholder="0.00"
+                                    placeholder={amountStep === "1" ? "0" : "0.00"}
                                     className="w-full pl-7 pr-3 py-1.5 border border-[var(--border)] rounded-lg bg-[var(--background)] text-sm"
                                   />
                                 </div>

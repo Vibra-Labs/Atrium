@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { currencySymbol, formatCurrency, invoiceTotal } from "./format";
+import { currencyStep, currencySymbol, formatCurrency, invoiceTotal, parseAmountInput } from "./format";
 
 describe("formatCurrency", () => {
   it("defaults to USD", () => {
@@ -44,5 +44,33 @@ describe("invoiceTotal", () => {
   it("is 0 when there is nothing to add up", () => {
     expect(invoiceTotal({ type: "uploaded", amount: null })).toBe(0);
     expect(invoiceTotal({ type: "standard", amount: null })).toBe(0);
+  });
+});
+
+describe("currencyStep", () => {
+  it("is 1 for currencies without minor units", () => {
+    expect(currencyStep("jpy")).toBe("1");
+    expect(currencyStep("isk")).toBe("1");
+  });
+
+  it("is 0.01 for two- and three-decimal currencies, which store hundredths", () => {
+    expect(currencyStep("usd")).toBe("0.01");
+    expect(currencyStep("kwd")).toBe("0.01");
+  });
+});
+
+describe("parseAmountInput", () => {
+  it("stores hundredths", () => {
+    expect(parseAmountInput("12.34", "usd")).toBe(1234);
+    expect(parseAmountInput("1000", "jpy")).toBe(100000);
+  });
+
+  it("rounds whole-unit currencies to whole units", () => {
+    expect(parseAmountInput("10.5", "jpy")).toBe(1100);
+    expect(parseAmountInput("10.4", "isk")).toBe(1000);
+  });
+
+  it("treats an empty field as zero", () => {
+    expect(parseAmountInput("", "usd")).toBe(0);
   });
 });

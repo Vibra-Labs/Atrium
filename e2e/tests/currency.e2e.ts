@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
+import { getOrCreateProject, openProjectTab } from "./helpers";
 
 const API = "http://localhost:3001/api";
 
@@ -10,6 +11,16 @@ const API = "http://localhost:3001/api";
 // the Outstanding card rather than an exact amount.
 function outstandingCard(page: Page): Locator {
   return page.getByTestId("outstanding-card");
+}
+
+async function useCurrency(page: Page, currency: string): Promise<void> {
+  await page.route("**/api/health/config", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ billingEnabled: false, signupEnabled: true, currency }),
+    }),
+  );
 }
 
 test.describe("configurable currency", () => {
@@ -26,16 +37,23 @@ test.describe("configurable currency", () => {
   });
 
   test("dashboard formats amounts in the configured currency", async ({ page }) => {
-    await page.route("**/api/health/config", (route) =>
-      route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({ billingEnabled: false, signupEnabled: true, currency: "eur" }),
-      }),
-    );
+    await useCurrency(page, "eur");
 
     await page.goto("/dashboard");
     await expect(outstandingCard(page)).toContainText("€");
     await expect(outstandingCard(page)).not.toContainText("$");
+  });
+
+  test("invoice amounts are entered in whole yen", async ({ page, request }) => {
+    const projectId: string = await getOrCreateProject(request, "Currency E2E");
+    await useCurrency(page, "jpy");
+
+    await openProjectTab(page, projectId, "invoices");
+    await page.getByRole("button", { name: /new invoice/i }).click({ timeout: 10000 });
+    await page.getByRole("menuitem", { name: /create new/i }).click();
+
+    const unitPrice: Locator = page.getByPlaceholder("0", { exact: true });
+    await expect(unitPrice).toHaveAttribute("step", "1");
+    await expect(unitPrice.locator("xpath=..")).toContainText("¥");
   });
 });

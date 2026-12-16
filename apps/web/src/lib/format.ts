@@ -1,4 +1,4 @@
-import { DEFAULT_CURRENCY, formatMoney } from "@atrium/shared";
+import { DEFAULT_CURRENCY, formatMoney, isWholeUnitCurrency } from "@atrium/shared";
 
 export function formatCurrency(cents: number, currency?: string): string {
   return formatMoney(cents, currency);
@@ -25,4 +25,15 @@ export function currencySymbol(currency: string = DEFAULT_CURRENCY): string {
     console.error(`Invalid currency code "${currency}"`, err);
     return "$";
   }
+}
+
+/** The `step` for an amount input: whole units for JPY and the like, hundredths otherwise (amounts are stored in hundredths). */
+export function currencyStep(currency: string = DEFAULT_CURRENCY): string {
+  return isWholeUnitCurrency(currency) ? "1" : "0.01";
+}
+
+/** Parses an amount input into hundredths, rounding to whole units where the currency has no minor unit. */
+export function parseAmountInput(value: string, currency: string = DEFAULT_CURRENCY): number {
+  const amount: number = parseFloat(value || "0");
+  return isWholeUnitCurrency(currency) ? Math.round(amount) * 100 : Math.round(amount * 100);
 }

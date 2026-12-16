@@ -20,7 +20,7 @@ import { calculateInvoiceTotal } from "./invoice-total";
 import { CLIENT_HIDDEN_STATUSES } from "../invoices/invoices.service";
 import { publicApiUrl } from "../common/helpers/public-api-url";
 import { fromStripeAmount, toStripeAmount } from "@atrium/shared";
-import { getCurrency, invoiceCurrency } from "../common/helpers/currency";
+import { getCurrency, invoiceCurrency, isSupportedCurrency, workspaceCurrency } from "../common/helpers/currency";
 
 interface StripeConfig {
   stripe: Stripe;
@@ -53,7 +53,6 @@ export class PaymentsService {
   private readonly webUrl: string;
   private readonly apiUrl: string;
   private readonly appOrigin: string;
-  private readonly currency: string;
   private readonly hmacSecret: string;
 
   /** Events the per-org (direct keys) webhook endpoint is registered for. */
@@ -83,7 +82,6 @@ export class PaymentsService {
     this.webUrl = this.config.get("WEB_URL", "http://localhost:3000");
     this.apiUrl = publicApiUrl(this.config);
     this.appOrigin = new URL(this.webUrl).origin;
-    this.currency = getCurrency(this.config);
     this.hmacSecret = this.config.getOrThrow<string>("BETTER_AUTH_SECRET");
   }
 
@@ -328,14 +326,38 @@ export class PaymentsService {
     }
   }
 
+  /** The currency new invoices are issued in, and the instance default it overrides. */
+  async getWorkspaceCurrency(orgId: string): Promise<{ currency: string; defaultCurrency: string }> {
+    return {
+      currency: await workspaceCurrency(this.prisma, orgId, this.config),
+      defaultCurrency: getCurrency(this.config),
+    };
+  }
+
+  /**
+   * Sets the currency for new invoices. Existing invoices keep theirs. Saved payment methods
+   * are left alone: checkout offers ACH only on USD invoices, which may still be open.
+   */
+  async saveWorkspaceCurrency(orgId: string, code: string): Promise<{ currency: string; defaultCurrency: string }> {
+    if (!isSupportedCurrency(code)) {
+      throw new BadRequestException(`"${code}" is not an ISO 4217 currency code`);
+    }
+    const currency: string = code.trim().toLowerCase();
+    await this.prisma.systemSettings.upsert({
+      where: { organizationId: orgId },
+      create: { organizationId: orgId, currency },
+      update: { currency },
+    });
+    return { currency, defaultCurrency: getCurrency(this.config) };
+  }
+
   async savePaymentMethods(orgId: string, methods: string[]) {
     const deduped = [...new Set(methods)];
     if (deduped.includes("link") && !deduped.includes("card")) {
       deduped.push("card");
     }
-    const filtered = this.currency !== "usd"
-      ? deduped.filter((m) => m !== "us_bank_account")
-      : deduped;
+    // Kept even for a non-USD workspace: checkout offers ACH only on USD invoices.
+    const filtered = deduped;
 
     await this.prisma.systemSettings.upsert({
       where: { organizationId: orgId },

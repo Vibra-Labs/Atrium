@@ -12,7 +12,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
-import { formatCurrency, invoiceTotal } from "@/lib/format";
+import { formatCurrency, invoiceTotal, otherCurrencyNote } from "@/lib/format";
 import { useCurrency } from "@/lib/app-config";
 import { useSession } from "@/lib/session-context";
 import { formatRelativeTime } from "@/lib/utils";
@@ -66,6 +66,8 @@ interface InvoiceStats {
   outstandingAmount: number;
   openCount?: number;
   overdueCount?: number;
+  currency?: string;
+  otherCurrencyCount?: number;
 }
 
 interface PendingApproval {
@@ -386,7 +388,7 @@ export default function DashboardPage() {
                   hasOutstanding ? "text-amber-950 dark:text-amber-100" : "text-[var(--foreground)]"
                 }`}
               >
-                {formatCurrency(invoiceStats?.outstandingAmount ?? 0, currency)}
+                {formatCurrency(invoiceStats?.outstandingAmount ?? 0, invoiceStats?.currency ?? currency)}
               </p>
               <p
                 className={`text-xs pt-0.5 ${
@@ -395,6 +397,11 @@ export default function DashboardPage() {
               >
                 {invoiceStats?.openCount ?? 0} open invoices · {invoiceStats?.overdueCount ?? 0} overdue
               </p>
+              {otherCurrencyNote(invoiceStats?.otherCurrencyCount) && (
+                <p className="text-xs text-[var(--muted-foreground)]" data-testid="other-currency-note">
+                  {otherCurrencyNote(invoiceStats?.otherCurrencyCount)}
+                </p>
+              )}
             </a>
           </>
         )}

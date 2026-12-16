@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import { Test } from "@nestjs/testing";
+import { ConfigModule } from "@nestjs/config";
 import { assertDisposableDatabase } from "./guard";
 import { PrismaClient } from "@atrium/database";
 import { PrismaService } from "../../src/prisma/prisma.service";
@@ -13,6 +14,7 @@ let orgId: string;
 beforeAll(async () => {
   assertDisposableDatabase();
   const mod = await Test.createTestingModule({
+    imports: [ConfigModule.forRoot()],
     providers: [ContactsService, ContactRevenueService, PrismaService],
   }).compile();
   prisma = mod.get(PrismaService);
@@ -164,7 +166,7 @@ describe("ContactsService contact fields (Postgres)", () => {
     });
     const service = new ContactsService(
       counted as unknown as PrismaService,
-      new ContactRevenueService(counted as unknown as PrismaService),
+      new ContactRevenueService(counted as unknown as PrismaService, { get: () => undefined } as never),
     );
     const s = Date.now();
     const user = await prisma.user.create({ data: { id: `bulk-u-${s}`, name: "Owner", email: `bulk-${s}@x.com` } });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { currencyStep, currencySymbol, formatCurrency, invoiceTotal, parseAmountInput } from "./format";
+import { currencyStep, currencySymbol, formatCurrency, invoiceTotal, otherCurrencyNote, parseAmountInput } from "./format";
 
 describe("formatCurrency", () => {
   it("defaults to USD", () => {
@@ -72,5 +72,17 @@ describe("parseAmountInput", () => {
 
   it("treats an empty field as zero", () => {
     expect(parseAmountInput("", "usd")).toBe(0);
+  });
+});
+
+describe("otherCurrencyNote", () => {
+  it("is empty when every invoice is in the workspace currency", () => {
+    expect(otherCurrencyNote(0)).toBe("");
+    expect(otherCurrencyNote(undefined)).toBe("");
+  });
+
+  it("says how many invoices in other currencies the total leaves out", () => {
+    expect(otherCurrencyNote(1)).toBe("Excludes 1 invoice in another currency");
+    expect(otherCurrencyNote(3)).toBe("Excludes 3 invoices in other currencies");
   });
 });

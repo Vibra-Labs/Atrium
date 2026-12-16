@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import { Test } from "@nestjs/testing";
+import { ConfigModule } from "@nestjs/config";
 import { assertDisposableDatabase } from "./guard";
 import { PrismaService } from "../../src/prisma/prisma.service";
 import { ContactRevenueService } from "../../src/contacts/contact-revenue.service";
@@ -11,6 +12,7 @@ const orgIds: string[] = [];
 beforeAll(async () => {
   assertDisposableDatabase();
   const mod = await Test.createTestingModule({
+    imports: [ConfigModule.forRoot()],
     providers: [ContactRevenueService, PrismaService],
   }).compile();
   prisma = mod.get(PrismaService);
@@ -44,7 +46,7 @@ function uploaded(
   d: Seed,
   status: string,
   amount: number,
-  extra: { paidAt?: Date; paidAmount?: number; projectId?: string | null } = {},
+  extra: { paidAt?: Date; paidAmount?: number; projectId?: string | null; currency?: string } = {},
 ) {
   return prisma.invoice.create({
     data: {
@@ -56,6 +58,7 @@ function uploaded(
       amount,
       paidAt: extra.paidAt,
       paidAmount: extra.paidAmount,
+      currency: extra.currency,
     },
   });
 }
@@ -253,6 +256,21 @@ describe("ContactRevenueService", () => {
     const r = await revenue.forContact(d.contactId, d.orgId, new Date());
     expect(r.paidCents).toBe(0);
     expect(r.outstandingCents).toBe(0);
+  });
+
+  it("adds only invoices in the workspace's currency", async () => {
+    const d = await seed();
+    const now = new Date();
+    await prisma.systemSettings.create({ data: { organizationId: d.orgId, currency: "eur" } });
+    await uploaded(d, "paid", 10000, { paidAt: now, currency: "eur" });
+    await uploaded(d, "paid", 99999, { paidAt: now, currency: "usd" });
+    await uploaded(d, "sent", 2500, { currency: "eur" });
+    await uploaded(d, "sent", 77777, { currency: "usd" });
+
+    const r = await revenue.forContact(d.contactId, d.orgId, now);
+    expect(r.paidCents).toBe(10000);
+    expect(r.outstandingCents).toBe(2500);
+    expect((await revenue.paidTotals([d.contactId], d.orgId)).get(d.contactId)).toBe(10000);
   });
 
   it("is scoped to the organization", async () => {

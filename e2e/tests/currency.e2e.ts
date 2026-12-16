@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
-import type { Locator, Page } from "@playwright/test";
-import { getCsrfToken, getOrCreateProject, openProjectTab } from "./helpers";
+import type { APIRequestContext, Locator, Page } from "@playwright/test";
+import { createOwner, getCsrfToken, getCsrfTokenFromContext, getOrCreateProject, openProjectTab } from "./helpers";
 
 const API = "http://localhost:3001/api";
 
@@ -14,6 +14,14 @@ function outstandingCard(page: Page): Locator {
 }
 
 async function useCurrency(page: Page, currency: string): Promise<void> {
+  // Pages show the workspace's currency, falling back to the instance's.
+  await page.route("**/api/payments/currency", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ currency, defaultCurrency: currency }),
+    }),
+  );
   await page.route("**/api/health/config", (route) =>
     route.fulfill({
       status: 200,
@@ -36,12 +44,49 @@ test.describe("configurable currency", () => {
     await expect(outstandingCard(page)).toContainText("$");
   });
 
-  test("dashboard formats amounts in the configured currency", async ({ page }) => {
-    await useCurrency(page, "eur");
+  test("an owner sets the workspace currency; only new invoices use it and totals don't mix", async ({ browser }) => {
+    const { context, page } = await createOwner(browser, "currency-owner");
+    const request: APIRequestContext = page.request;
+    const headers = { "x-csrf-token": await getCsrfTokenFromContext(context) };
+    const created = await request.post(`${API}/projects`, { data: { name: "Currency Setting E2E" }, headers });
+    expect(created.ok()).toBeTruthy();
+    const projectId: string = ((await created.json()) as { id: string }).id;
+
+    async function sentInvoice(unitPrice: number): Promise<{ invoiceNumber: string; currency: string }> {
+      const res = await request.post(`${API}/invoices`, {
+        data: { projectId, lineItems: [{ description: "Work", quantity: 1, unitPrice }] },
+        headers,
+      });
+      expect(res.ok()).toBeTruthy();
+      const invoice: { id: string; invoiceNumber: string; currency: string } = await res.json();
+      const sent = await request.put(`${API}/invoices/${invoice.id}`, { data: { status: "sent" }, headers });
+      expect(sent.ok()).toBeTruthy();
+      return invoice;
+    }
+
+    const before = await sentInvoice(1000);
+    expect(before.currency).toBe("usd");
+
+    await page.goto("/dashboard/settings/billing");
+    const section: Locator = page.getByTestId("currency-section");
+    await section.getByLabel("Currency").selectOption("eur");
+    await section.getByRole("button", { name: "Save" }).click();
+    await expect(page.getByText("New invoices will be in EUR")).toBeVisible();
+
+    const after = await sentInvoice(2500);
+    expect(after.currency).toBe("eur");
+
+    await openProjectTab(page, projectId, "invoices");
+    await expect(page.getByRole("button", { name: new RegExp(before.invoiceNumber) })).toContainText("$10.00");
+    await expect(page.getByRole("button", { name: new RegExp(after.invoiceNumber) })).toContainText("€25.00");
 
     await page.goto("/dashboard");
-    await expect(outstandingCard(page)).toContainText("€");
-    await expect(outstandingCard(page)).not.toContainText("$");
+    await expect(outstandingCard(page)).toContainText("€25.00");
+    await expect(page.getByTestId("other-currency-note")).toHaveText("Excludes 1 invoice in another currency");
+
+    const bad = await request.put(`${API}/payments/currency`, { data: { currency: "abc" }, headers });
+    expect(bad.status()).toBe(400);
+    await context.close();
   });
 
   test("invoice amounts are entered in whole yen", async ({ page, request }) => {

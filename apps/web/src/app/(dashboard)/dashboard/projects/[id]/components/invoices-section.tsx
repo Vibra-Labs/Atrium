@@ -92,6 +92,7 @@ export function InvoicesSection({
   const [showGenerate, setShowGenerate] = useState<boolean>(false);
   const [viewing, setViewing] = useState<{ url: string; invoiceNumber: string } | null>(null);
   const [outstandingAmount, setOutstandingAmount] = useState(0);
+  const [statsCurrency, setStatsCurrency] = useState<string | null>(null);
   const [newMenuOpen, setNewMenuOpen] = useState<boolean>(false);
   const newMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -149,11 +150,12 @@ export function InvoicesSection({
       if (statusFilter) params.set("status", statusFilter);
       const [res, stats] = await Promise.all([
         apiFetch<PaginatedResponse<InvoiceListItem>>(`/invoices?${params.toString()}`),
-        apiFetch<{ outstandingAmount: number }>(`/invoices/stats?projectId=${encodeURIComponent(projectId)}`),
+        apiFetch<{ outstandingAmount: number; currency?: string }>(`/invoices/stats?projectId=${encodeURIComponent(projectId)}`),
       ]);
       setInvoices(res.data);
       setTotalPages(res.meta.totalPages);
       setOutstandingAmount(stats.outstandingAmount);
+      setStatsCurrency(stats.currency ?? null);
     } catch (err) {
       console.error(err);
     } finally {
@@ -544,7 +546,7 @@ export function InvoicesSection({
       {invoices.length > 0 && (
         <p className="text-xs text-[var(--muted-foreground)] mb-3">
           {invoices.length} invoice{invoices.length !== 1 ? "s" : ""}
-          {outstandingAmount > 0 && ` \u2014 ${formatCurrency(outstandingAmount, currency)} outstanding`}
+          {outstandingAmount > 0 && ` \u2014 ${formatCurrency(outstandingAmount, statsCurrency ?? currency)} outstanding`}
         </p>
       )}
 

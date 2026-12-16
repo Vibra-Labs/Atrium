@@ -63,6 +63,8 @@ A failed test email says only what kind of failure it was (could not connect, lo
 
 | Variable | Default | Description |
 |---|---|---|
+| `GOOGLE_CLIENT_ID` | -- | Turns on "Continue with Google" together with `GOOGLE_CLIENT_SECRET`. Off unless both are set: no button, no request to Google. See [Google sign-in](#google-sign-in) |
+| `GOOGLE_CLIENT_SECRET` | -- | The secret of your Google OAuth client |
 | `MCP_OAUTH_ENABLED` | `true` | Allow MCP clients to connect by signing in (OAuth). Requires a public HTTPS URL. API keys work regardless |
 | `BILLING_ENABLED` | -- | Set to `true` to enable billing/plan gates, the Pro trial, trial emails and in-app plan offers (hosted only). Leave unset on self-hosted installs |
 | `REDDIT_ADS_ACCOUNT_ID` | -- | Reddit Ads account id (`a2_...`). With `REDDIT_CONVERSIONS_TOKEN`, reports signups from Reddit to Reddit's Conversions API (hosted only). See [telemetry.md](telemetry.md) |
@@ -71,6 +73,16 @@ A failed test email says only what kind of failure it was (could not connect, lo
 | `LOG_LEVEL` | `info` | Pino log level |
 
 > **Upgrading from v1.3 or earlier?** `BETTER_AUTH_URL` has been renamed to `API_URL`. The old name still works as a fallback but will be removed in a future release.
+
+### Google sign-in
+
+Optional. To offer "Continue with Google" on the login, signup and invitation pages:
+
+1. In Google Cloud Console, create an OAuth client of type **Web application** in your own project.
+2. Add the authorized redirect URI `<API_URL>/api/auth/callback/google`, for example `https://portal.example.com/api/auth/callback/google`.
+3. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` and restart.
+
+A new Google user names their workspace in one step and gets the same setup as an email signup. With `ALLOW_SIGNUPS=false`, only invited addresses can sign up with Google, and an invitation is accepted only by the Google account with the invited email. Google signs a user in to an existing account only when Google reports the email verified and the account's email was already confirmed. A user with two-factor still enters their code after signing in with Google.
 
 ### Required for split deployments
 

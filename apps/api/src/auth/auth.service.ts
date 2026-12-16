@@ -48,6 +48,8 @@ import { hashOAuthToken, mcpOAuthUnavailableReason, mcpResourceUrl } from "../co
 import { isPrivilegedRole } from "../common/helpers/privileged-role";
 import { passkeyRelyingParty, passkeyUnavailableReason } from "../common/helpers/passkeys";
 import { SendLimiter } from "./send-limiter";
+import { googleCredentials } from "./google";
+import type { GoogleCredentials } from "./google";
 import { SessionCache } from "./session-cache";
 import { credentialsResetLocation, firstProofErrorUrl, revokeUnprovenAccess } from "./unproven-access";
 import type { RevokedAccess } from "./unproven-access";
@@ -368,6 +370,7 @@ export class AuthService {
 
     // Cast: better-auth >=1.6 makes Auth<Options> invariant, so the concrete
     // instance no longer assigns to the default-typed field.
+    const google: GoogleCredentials | null = googleCredentials(this.config);
     this.auth = betterAuth({
       database: prismaAdapter(this.prisma, { provider: "postgresql" }),
       secret: betterAuthSecret,
@@ -384,6 +387,13 @@ export class AuthService {
           passkeyVerifiedAt: { type: "date", required: false, input: false },
         },
       },
+      // Only when the operator configured their own Google OAuth client. Linking to an
+      // existing account keeps Better Auth's defaults: Google must report the email
+      // verified, and so must the local account. A Google session doesn't count as a
+      // second factor: a user with 2FA is still asked for their code.
+      socialProviders: google
+        ? { google: { clientId: google.clientId, clientSecret: google.clientSecret, prompt: "select_account" } }
+        : {},
       rateLimit: {
         // Dynamic client registration is unauthenticated by design, so cap it
         // well below the global default.
@@ -402,11 +412,17 @@ export class AuthService {
                 // Two reasons land here, and telling an operator "signups are
                 // disabled" while signups are open would send them to the
                 // wrong setting entirely.
-                throw new APIError("FORBIDDEN", {
-                  message: isDemoDomainAddress(user.email)
-                    ? "That address is reserved for the public demo and cannot be registered."
-                    : "Signups are disabled on this instance. Ask the workspace owner for an invitation.",
-                });
+                // A code, so the Google callback redirects to the error page with it
+                // instead of answering with bare JSON on the API's address.
+                throw new APIError("FORBIDDEN", isDemoDomainAddress(user.email)
+                  ? {
+                      message: "That address is reserved for the public demo and cannot be registered.",
+                      code: "DEMO_ADDRESS_RESERVED",
+                    }
+                  : {
+                      message: "Signups are disabled on this instance. Ask the workspace owner for an invitation.",
+                      code: "SIGNUP_DISABLED",
+                    });
               }
               return { data: user };
             },

@@ -11,6 +11,8 @@ import { postAuth } from "@/lib/auth-fetch";
 import { signInWithPasskey, startPasskeyAutofill } from "@/lib/passkeys";
 import { LAST_EMAIL_KEY, magicLinkErrorMessage, safeNextPath } from "@/lib/magic-link";
 import { linkOpensOutsideApp } from "@/lib/web-app";
+import { GOOGLE_ERROR_MARKER, googleErrorMessage } from "@/lib/google-sign-in";
+import { GoogleSignInButton } from "@/components/google-sign-in-button";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "";
 
@@ -112,7 +114,10 @@ export function LoginForm({ orgName, logoSrc, hideLogo, onCustomDomain }: LoginF
     );
     const params = new URLSearchParams(window.location.search);
     setNext(safeNextPath(params.get("next")));
-    const linkError: string | null = magicLinkErrorMessage(params.get("error"));
+    const linkError: string | null =
+      params.get("via") === GOOGLE_ERROR_MARKER
+        ? googleErrorMessage(params.get("error"))
+        : magicLinkErrorMessage(params.get("error"));
     if (linkError) showError(linkError);
     try {
       const remembered: string | null = localStorage.getItem(LAST_EMAIL_KEY);
@@ -270,6 +275,10 @@ export function LoginForm({ orgName, logoSrc, hideLogo, onCustomDomain }: LoginF
             Enter your credentials to continue
           </p>
         </div>
+
+        {!onCustomDomain && (
+          <GoogleSignInButton next={next ?? "/dashboard"} newUser="/create-workspace" onError={(m: string) => showError(m)} />
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           {error && (

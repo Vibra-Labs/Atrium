@@ -1,5 +1,6 @@
 "use client";
 
+import { GoogleSignInButton } from "@/components/google-sign-in-button";
 import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
@@ -279,6 +280,12 @@ function OneClickInvite({
           {error}
         </div>
       )}
+      <GoogleSignInButton
+        next={`/accept-invite?id=${encodeURIComponent(invitationId)}`}
+        newUser={`/accept-invite?id=${encodeURIComponent(invitationId)}`}
+        loginHint={invitation.email}
+        onError={setError}
+      />
       <button
         type="button"
         onClick={handleOpen}
@@ -426,6 +433,13 @@ function PasswordInvite({ invitationId, invitedEmail }: { invitationId: string; 
               : "Sign in to accept your invitation"}
           </p>
         </div>
+
+        <GoogleSignInButton
+          next={`/accept-invite?id=${encodeURIComponent(invitationId)}`}
+          newUser={`/accept-invite?id=${encodeURIComponent(invitationId)}`}
+          loginHint={invitedEmail}
+          onError={setError}
+        />
 
         <form onSubmit={handleSubmit} className="space-y-4">
           {error && (

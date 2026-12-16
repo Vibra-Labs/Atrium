@@ -1,5 +1,6 @@
 "use client";
 
+import { GoogleSignInButton } from "@/components/google-sign-in-button";
 import { useEffect, useState, useRef } from "react";
 import Link from "next/link";
 import { track, trackThenNavigate } from "@/lib/track";
@@ -206,6 +207,10 @@ export default function SignupPage() {
             </p>
           )}
         </div>
+
+        {!checkoutPlanName && (
+          <GoogleSignInButton next="/dashboard" newUser="/create-workspace" onError={setError} />
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           {error && (

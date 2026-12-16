@@ -8,6 +8,7 @@ All notable changes to Atrium will be documented in this file.
 
 - **Who did it, in webhook payloads** — `actor` gains a `role` (`owner`, `admin` or `client`; portal clients are reported as `client`). The actor is now filled in for `project.update_posted`, `task.created`, `task.status_changed`, `task.assigned` and `client_request.created`, so Slack and Discord messages name who posted an update or moved a task. Changes made through the MCP server or an API key are attributed to the key's owner. ([#130](https://github.com/Vibra-Labs/Atrium/issues/130))
 - **Record ids in webhook payloads** — `project.update_posted` carries `data.updateId`; `comment.created` carries `data.commentId` and `data.targetId`; `task.created`, `task.assigned` and `client_request.created` carry `data.taskId`. Nothing existing is renamed or removed.
+- **Continue with Google** — Optional Google sign-in on the login, signup and invitation pages, on when `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set. A new Google user names their workspace in one step. See docs/configuration.md.
 - **Install Atrium as an app** — Staff and clients can add Atrium to their Home Screen or desktop. On a workspace's own domain, the app icon is drawn from the workspace's logo or initial. There's an offline page, and on iPhone the app explains how to turn on push notifications and that sign-in links open in Safari.
 
 ### Changed

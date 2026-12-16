@@ -1,6 +1,7 @@
 import { describe, expect, it, mock } from "bun:test";
-import { ForbiddenException, BadRequestException } from "@nestjs/common";
+import { ForbiddenException, BadRequestException, ConflictException, UnauthorizedException } from "@nestjs/common";
 import { OnboardingController } from "./onboarding.controller";
+import { SessionCache } from "../auth/session-cache";
 import type { AuthService } from "../auth/auth.service";
 import type { BillingService } from "../billing/billing.service";
 import type { MailService } from "../mail/mail.service";
@@ -225,5 +226,96 @@ describe("OnboardingController sample project", () => {
     const { controller, sample } = setup(null);
     await controller.signup(body, makeRes());
     expect(sample.seed).not.toHaveBeenCalled();
+  });
+});
+
+describe("OnboardingController workspace for a signed-in user without one", () => {
+  function okResponse(json: unknown): Response {
+    return {
+      ok: true,
+      status: 200,
+      json: async () => json,
+      headers: { getSetCookie: () => [] },
+    } as unknown as Response;
+  }
+
+  function setup(opts: { memberships?: number; allowSignups?: string } = {}) {
+    const handler = mock((req: Request) =>
+      Promise.resolve(okResponse(req.url.endsWith("/organization/create") ? { id: "org-g" } : {})),
+    );
+    const prisma = {
+      member: { count: mock(() => Promise.resolve(opts.memberships ?? 0)) },
+      organization: { update: mock(() => Promise.resolve({})) },
+      invitation: {
+        findMany: mock(() => Promise.resolve([{ id: "inv-1", organization: { name: "Agency" } }])),
+      },
+    };
+    const seed = mock(() => Promise.resolve());
+    const send = mock(() => Promise.resolve());
+    const cache = new SessionCache();
+    cache.set("tok.sig", { user: { id: "u-g" }, session: { id: "s-g" }, expiresAt: Date.now() + 30_000 } as never);
+    const controller = new OnboardingController(
+      { auth: { handler } } as unknown as AuthService,
+      {} as BillingService,
+      makeConfig(opts.allowSignups ? { ALLOW_SIGNUPS: opts.allowSignups } : {}),
+      { send } as unknown as MailService,
+      makeLogger(),
+      {} as never,
+      prisma as never,
+      { sendSignup: mock(() => Promise.resolve()) } as never,
+      { seed } as never,
+      cache,
+    );
+    const req = {
+      user: { id: "u-g", name: "Gee", email: "g@example.test" },
+      headers: { cookie: "better-auth.session_token=tok.sig" },
+    } as never;
+    return { controller, handler, prisma, seed, req, cache };
+  }
+
+  it("creates the named workspace with the caller's session, sets it active and seeds it", async () => {
+    const { controller, handler, seed, req } = setup();
+    expect(await controller.createWorkspace(req, { orgName: "Gee Studio" }, makeRes())).toEqual({ success: true });
+    const urls: string[] = handler.mock.calls.map((c: [Request]) => c[0].url);
+    expect(urls.some((u: string) => u.endsWith("/organization/create"))).toBe(true);
+    expect(urls.some((u: string) => u.endsWith("/organization/set-active"))).toBe(true);
+    const create: Request = handler.mock.calls.map((c: [Request]) => c[0]).find((r: Request) => r.url.endsWith("/organization/create"))!;
+    expect(create.headers.get("cookie")).toBe("better-auth.session_token=tok.sig");
+    expect(seed).toHaveBeenCalledWith("org-g", "u-g");
+  });
+
+  it("drops the cached session, which still has no workspace", async () => {
+    const { controller, req, cache } = setup();
+    await controller.createWorkspace(req, { orgName: "Gee Studio" }, makeRes());
+    expect(cache.get("tok.sig")).toBeUndefined();
+  });
+
+  it("tells the page about waiting invitations and whether signups are open", async () => {
+    const { controller, req } = setup({ allowSignups: "false" });
+    expect(await controller.workspaceStatus(req)).toEqual({
+      hasWorkspace: false,
+      canCreate: false,
+      invitations: [{ id: "inv-1", organizationName: "Agency" }],
+    });
+  });
+
+  it("refuses anyone not signed in", async () => {
+    const { controller, handler } = setup();
+    await expect(controller.createWorkspace({ headers: {} } as never, { orgName: "X" }, makeRes())).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("refuses someone who already belongs to a workspace", async () => {
+    const { controller, handler, req } = setup({ memberships: 1 });
+    await expect(controller.createWorkspace(req, { orgName: "X" }, makeRes())).rejects.toBeInstanceOf(ConflictException);
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("refuses when signups are disabled", async () => {
+    const { controller, handler, req } = setup({ allowSignups: "false" });
+    await expect(controller.createWorkspace(req, { orgName: "X" }, makeRes())).rejects.toBeInstanceOf(ForbiddenException);
+    expect(handler).not.toHaveBeenCalled();
   });
 });

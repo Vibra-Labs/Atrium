@@ -21,6 +21,10 @@ All notable changes to Atrium will be documented in this file.
 - **Custom domains need a DNS TXT record** — A domain is only verified once its TXT record is found.
 - **Hosted email settings** — On hosted Atrium, settings say email is already set up and keep the workspace's own mail settings out of the way.
 
+### Fixed
+
+- **Zero- and three-decimal currencies charge the right amount** — With `STRIPE_CURRENCY` set to a currency like `jpy` or `krw`, Stripe charged 100 times the invoice total; with `kwd`, `bhd`, `jod`, `omr` or `tnd`, it charged a tenth. Amounts are now converted to the unit Stripe expects, and payment links created before this fix are replaced the next time a client opens them. Invoice amounts in currencies without a minor unit are entered in whole units.
+
 ### Security
 
 - Closed account-takeover paths found in a private security advisory and its retest.

@@ -53,6 +53,17 @@ export class SignupAttributionDto {
   @IsString()
   @MaxLength(MAX_ATTRIBUTION_LENGTH)
   rdt_cid?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(MAX_ATTRIBUTION_LENGTH)
+  plan?: string;
+
+  /** The origin of the external site the visitor arrived from. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(MAX_ATTRIBUTION_LENGTH)
+  referrer?: string;
 }
 
 export class SignupDto {

@@ -24,7 +24,7 @@ export const SIGNUP_ATTRIBUTION_KEYS = [
 ] as const;
 
 export type SignupAttributionKey = (typeof SIGNUP_ATTRIBUTION_KEYS)[number];
-export type SignupAttribution = Partial<Record<SignupAttributionKey, string>>;
+export type SignupAttribution = Partial<Record<SignupAttributionKey | "plan" | "referrer", string>>;
 
 /** Matches the API's limit, so an oversized value can't fail the signup. */
 export const MAX_ATTRIBUTION_LENGTH: number = 200;
@@ -54,11 +54,42 @@ function readStored(storage: Storage): SignupAttribution {
   }
 }
 
-/** The attribution for this signup: this visit's params, else the stored ones. */
+/**
+ * The site that sent the visitor, as its origin only: paths and queries can hold
+ * private ids or tokens, and browsers rarely send them across sites anyway.
+ * Undefined for the app's own pages.
+ */
+export function externalReferrer(referrer: string, ownOrigin: string): string | undefined {
+  if (!referrer) return undefined;
+  try {
+    const url: URL = new URL(referrer);
+    if (url.origin === ownOrigin) return undefined;
+    if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
+    return url.origin.slice(0, MAX_ATTRIBUTION_LENGTH);
+  } catch (err) {
+    console.error("signup attribution: ignoring a malformed referrer", err);
+    return undefined;
+  }
+}
+
+/**
+ * The attribution for this signup: this visit's campaign params, else the stored
+ * ones, plus this visit's plan and external referrer. Those describe the visit,
+ * not the source, so on their own they don't replace the stored params.
+ */
 export function rememberSignupAttribution(
   search: string,
   storage: Storage | undefined,
+  referrer?: string,
 ): SignupAttribution {
+  const result: SignupAttribution = { ...rememberParams(search, storage) };
+  const plan: string = (new URLSearchParams(search).get("plan") ?? "").trim().slice(0, MAX_ATTRIBUTION_LENGTH);
+  if (plan) result.plan = plan;
+  if (referrer) result.referrer = referrer;
+  return result;
+}
+
+function rememberParams(search: string, storage: Storage | undefined): SignupAttribution {
   const fresh: SignupAttribution = pickSignupAttribution(search);
   if (!storage) return fresh;
 

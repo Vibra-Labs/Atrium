@@ -113,14 +113,17 @@ export class DemoGuard implements CanActivate {
     if (!organizationId) return true;
     if (!(await this.demo.isDemoOrg(organizationId))) return true;
 
+    const path: string = this.pathOf(request);
+    // The banner polls this from every open tab; counting it would let an idle
+    // tab hold off resets until the staleness cap.
+    if (path === "/demo/status") return true;
+
     // Anyone in the demo counts as activity, reads included: a visitor reading
     // the dashboard for six minutes must not be reseeded under.
     this.demo.touch();
 
     const method: string = request.method.toUpperCase();
     if (SAFE_METHODS.has(method)) return true;
-
-    const path: string = this.pathOf(request);
 
     // Uploads are refused by capability rather than by route, so this covers
     // every endpoint that takes a file — including ones added later.

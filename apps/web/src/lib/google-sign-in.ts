@@ -8,12 +8,18 @@ export function googleErrorMessage(code: string | null): string | null {
   if (!code) return null;
   code = code.toLowerCase();
   if (code === "account_not_linked") {
-    return "That email already has an account whose address isn't confirmed. Sign in with your email, confirm it, then use Google.";
+    // The account's email isn't confirmed yet, or Google can't vouch for it (googleVouchesForEmail).
+    return "That email already has an account, and Google can't be linked to it. Sign in with your email instead.";
   }
   if (code === "unable_to_create_user" || code === "signup_disabled") {
     return "Signups are closed on this server. Ask the workspace owner for an invitation.";
   }
   return "Google sign-in didn't work. Please try again.";
+}
+
+/** The "Name your workspace" page, passing on where to go once the workspace exists. */
+export function createWorkspacePath(next: string | null): string {
+  return next ? `/create-workspace?next=${encodeURIComponent(next)}` : "/create-workspace";
 }
 
 /**

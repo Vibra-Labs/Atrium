@@ -48,8 +48,8 @@ import { hashOAuthToken, mcpOAuthUnavailableReason, mcpResourceUrl } from "../co
 import { isPrivilegedRole } from "../common/helpers/privileged-role";
 import { passkeyRelyingParty, passkeyUnavailableReason } from "../common/helpers/passkeys";
 import { SendLimiter } from "./send-limiter";
-import { googleCredentials } from "./google";
-import type { GoogleCredentials } from "./google";
+import { googleCredentials, googleVouchesForEmail } from "./google";
+import type { GoogleCredentials, GoogleEmailClaims } from "./google";
 import { SessionCache } from "./session-cache";
 import { credentialsResetLocation, firstProofErrorUrl, revokeUnprovenAccess } from "./unproven-access";
 import type { RevokedAccess } from "./unproven-access";
@@ -388,11 +388,19 @@ export class AuthService {
         },
       },
       // Only when the operator configured their own Google OAuth client. Linking to an
-      // existing account keeps Better Auth's defaults: Google must report the email
-      // verified, and so must the local account. A Google session doesn't count as a
-      // second factor: a user with 2FA is still asked for their code.
+      // existing account keeps Better Auth's defaults: Google must vouch for the email
+      // (googleVouchesForEmail: Gmail or Google Workspace only), and the local account's
+      // email must be confirmed. A Google session doesn't count as a second factor: a
+      // user with 2FA is still asked for their code.
       socialProviders: google
-        ? { google: { clientId: google.clientId, clientSecret: google.clientSecret, prompt: "select_account" } }
+        ? {
+            google: {
+              clientId: google.clientId,
+              clientSecret: google.clientSecret,
+              prompt: "select_account",
+              mapProfileToUser: (profile: GoogleEmailClaims) => ({ emailVerified: googleVouchesForEmail(profile) }),
+            },
+          }
         : {},
       rateLimit: {
         // Dynamic client registration is unauthenticated by design, so cap it
@@ -1025,7 +1033,7 @@ export class AuthService {
       this.sessionCache.deleteUser(userId);
       this.logger.warn(
         `First proof of email (${via}) for an unverified account (${userId}); removed ` +
-          `${revoked.passwords} password(s), ${revoked.sessions} other session(s), ${revoked.passkeys} passkey(s), ` +
+          `${revoked.passwords} password(s), ${revoked.socialLinks} Google sign-in(s), ${revoked.sessions} other session(s), ${revoked.passkeys} passkey(s), ` +
           `${revoked.twoFactor} authenticator app(s), ${revoked.apiKeys} API key(s), ` +
           `${revoked.mcpGrants} connected app(s) and ${revoked.oauthTokens} OAuth token(s)`,
       );
@@ -1068,7 +1076,7 @@ export class AuthService {
       await this.prisma.user.update({ where: { id: user.id }, data: { emailVerified: true } });
       this.logger.warn(
         `First proof of email (/reset-password) for an unverified account (${user.id}); removed ` +
-          `${revoked.sessions} session(s), ${revoked.passkeys} passkey(s), ${revoked.twoFactor} authenticator app(s), ` +
+          `${revoked.socialLinks} Google sign-in(s), ${revoked.sessions} session(s), ${revoked.passkeys} passkey(s), ${revoked.twoFactor} authenticator app(s), ` +
           `${revoked.apiKeys} API key(s), ${revoked.mcpGrants} connected app(s) and ${revoked.oauthTokens} OAuth token(s)`,
       );
     } catch (err) {

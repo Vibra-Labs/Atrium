@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ApiError, apiFetch } from "@/lib/api";
+import { safeNextPath } from "@/lib/magic-link";
 import { rememberSignupAttribution } from "@/lib/signup-attribution";
 import type { SignupAttribution } from "@/lib/signup-attribution";
 import { track } from "@/lib/track";
@@ -22,6 +23,11 @@ function storedAttribution(): SignupAttribution {
   }
 }
 
+/** Where to go once in a workspace: the ?next= the login page passed on, or the dashboard. */
+function destination(): string {
+  return safeNextPath(new URLSearchParams(window.location.search).get("next")) ?? "/dashboard";
+}
+
 const FIELD_CLASS: string =
   "w-full px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]";
 
@@ -35,7 +41,7 @@ export default function CreateWorkspacePage(): React.ReactElement {
   useEffect(() => {
     apiFetch<WorkspaceStatus>("/onboarding/workspace")
       .then((s: WorkspaceStatus) => {
-        if (s.hasWorkspace) window.location.href = "/dashboard";
+        if (s.hasWorkspace) window.location.href = destination();
         else setStatus(s);
       })
       .catch((err: unknown) => {
@@ -62,11 +68,11 @@ export default function CreateWorkspacePage(): React.ReactElement {
         }),
       });
       track("signup_completed", { method: "google" });
-      window.location.href = "/dashboard";
+      window.location.href = destination();
     } catch (err) {
       // Already in a workspace (a second tab, or an invite accepted meanwhile): carry on there.
       if (err instanceof ApiError && err.status === 409) {
-        window.location.href = "/dashboard";
+        window.location.href = destination();
         return;
       }
       console.error("Failed to create the workspace", err);
@@ -101,7 +107,7 @@ export default function CreateWorkspacePage(): React.ReactElement {
           <div className="space-y-2 text-center" data-testid="no-workspace">
             <h1 className="text-2xl font-bold">No workspace yet</h1>
             <p className="text-[var(--muted-foreground)]">
-              This server only lets invited people in. Ask the workspace owner to invite this email address.
+              This account can&apos;t start a workspace here. Ask the workspace owner to invite this email address.
             </p>
           </div>
         )}

@@ -1,5 +1,5 @@
 import { describe, expect, it, mock } from "bun:test";
-import { ForbiddenException, BadRequestException, ConflictException, UnauthorizedException } from "@nestjs/common";
+import { ForbiddenException, BadRequestException, ConflictException, HttpException, UnauthorizedException } from "@nestjs/common";
 import { OnboardingController } from "./onboarding.controller";
 import { SessionCache } from "../auth/session-cache";
 import type { AuthService } from "../auth/auth.service";
@@ -245,23 +245,58 @@ describe("OnboardingController workspace for a signed-in user without one", () =
     } as unknown as Response;
   }
 
-  function setup(opts: { memberships?: number; allowSignups?: string } = {}) {
-    const handler = mock((req: Request) =>
-      Promise.resolve(okResponse(req.url.endsWith("/organization/create") ? { id: "org-g" } : {})),
-    );
+  function setup(opts: { memberships?: number; allowSignups?: string; mayCreate?: boolean; orgCreateFails?: boolean } = {}) {
+    // Memberships the user has: the starting count plus every workspace created since.
+    let memberships: number = opts.memberships ?? 0;
+    const handler = mock(async (req: Request): Promise<Response> => {
+      if (!req.url.endsWith("/organization/create")) return okResponse({});
+      if (opts.orgCreateFails) {
+        return { ok: false, status: 403, json: async () => ({}), headers: { getSetCookie: () => [] } } as unknown as Response;
+      }
+      // Yield first, as the real Better Auth call does, so a concurrent request could slip in.
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      memberships += 1;
+      return okResponse({ id: "org-g" });
+    });
+    // A Postgres advisory lock: a second transaction asking for a held key waits for the first to end.
+    let lockTail: Promise<void> = Promise.resolve();
+    const locks: string[] = [];
+    const memberCount = mock(() => Promise.resolve(memberships));
     const prisma = {
-      member: { count: mock(() => Promise.resolve(opts.memberships ?? 0)) },
+      member: { count: memberCount },
       organization: { update: mock(() => Promise.resolve({})) },
       invitation: {
         findMany: mock(() => Promise.resolve([{ id: "inv-1", organization: { name: "Agency" } }])),
       },
+      $transaction: mock(async <T>(fn: (tx: unknown) => Promise<T>): Promise<T> => {
+        let release: () => void = () => {};
+        let held: boolean = false;
+        const tx = {
+          member: { count: memberCount },
+          $executeRaw: async (sql: TemplateStringsArray, ...values: unknown[]): Promise<number> => {
+            locks.push(sql.join("?") + " " + values.join(","));
+            const previous: Promise<void> = lockTail;
+            lockTail = new Promise<void>((resolve) => (release = resolve));
+            held = true;
+            await previous;
+            return 1;
+          },
+        };
+        try {
+          return await fn(tx);
+        } finally {
+          if (held) release();
+        }
+      }),
     };
+    // Like the real one, which refuses while signups are closed.
+    const mayCreateOrganization = mock(() => Promise.resolve(opts.mayCreate ?? opts.allowSignups !== "false"));
     const seed = mock(() => Promise.resolve());
     const send = mock(() => Promise.resolve());
     const cache = new SessionCache();
     cache.set("tok.sig", { user: { id: "u-g" }, session: { id: "s-g" }, expiresAt: Date.now() + 30_000 } as never);
     const controller = new OnboardingController(
-      { auth: { handler } } as unknown as AuthService,
+      { auth: { handler }, mayCreateOrganization } as unknown as AuthService,
       {} as BillingService,
       makeConfig(opts.allowSignups ? { ALLOW_SIGNUPS: opts.allowSignups } : {}),
       { send } as unknown as MailService,
@@ -276,7 +311,7 @@ describe("OnboardingController workspace for a signed-in user without one", () =
       user: { id: "u-g", name: "Gee", email: "g@example.test" },
       headers: { cookie: "better-auth.session_token=tok.sig" },
     } as never;
-    return { controller, handler, prisma, seed, req, cache };
+    return { controller, handler, prisma, seed, req, cache, locks };
   }
 
   it("creates the named workspace with the caller's session, sets it active and seeds it", async () => {
@@ -323,5 +358,35 @@ describe("OnboardingController workspace for a signed-in user without one", () =
     const { controller, handler, req } = setup({ allowSignups: "false" });
     await expect(controller.createWorkspace(req, { orgName: "X" }, makeRes())).rejects.toBeInstanceOf(ForbiddenException);
     expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("makes one workspace from a double submit, refusing the second", async () => {
+    const { controller, handler, req, locks } = setup();
+    const results: PromiseSettledResult<unknown>[] = await Promise.allSettled([
+      controller.createWorkspace(req, { orgName: "Gee Studio" }, makeRes()),
+      controller.createWorkspace(req, { orgName: "Gee Studio" }, makeRes()),
+    ]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    const refused = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
+    expect(refused?.reason).toBeInstanceOf(ConflictException);
+    const creates: number = handler.mock.calls.filter((c: [Request]) => c[0].url.endsWith("/organization/create")).length;
+    expect(creates).toBe(1);
+    expect(locks.every((l: string) => l.includes("pg_advisory_xact_lock") && l.includes("u-g"))).toBe(true);
+  });
+
+  it("refuses an account that may not create a workspace, such as a former portal client", async () => {
+    const { controller, handler, req } = setup({ mayCreate: false });
+    await expect(controller.createWorkspace(req, { orgName: "X" }, makeRes())).rejects.toBeInstanceOf(ForbiddenException);
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("fails the request when Better Auth refuses the workspace, rather than reporting success", async () => {
+    const { controller, req } = setup({ orgCreateFails: true });
+    await expect(controller.createWorkspace(req, { orgName: "X" }, makeRes())).rejects.toBeInstanceOf(HttpException);
+  });
+
+  it("doesn't offer the form to an account that may not create a workspace", async () => {
+    const { controller, req } = setup({ mayCreate: false });
+    expect((await controller.workspaceStatus(req)).canCreate).toBe(false);
   });
 });

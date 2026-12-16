@@ -45,6 +45,8 @@ interface GoogleProfile {
   email: string;
   email_verified: boolean;
   name: string;
+  /** Set on Google Workspace accounts. */
+  hd?: string;
 }
 
 function base64url(value: object): string {
@@ -142,7 +144,7 @@ describe("Google sign-in", () => {
   });
 
   it("signs up a new user, verified, and sends them to name their workspace", async () => {
-    stubGoogle({ sub: "g-1", email: "new@example.test", email_verified: true, name: "New Person" });
+    stubGoogle({ sub: "g-1", email: "new@example.test", email_verified: true, name: "New Person", hd: "example.test" });
     const result = await signInWithGoogle(makeAuth());
     expect(result.signedIn).toBe(true);
     expect(result.location).toBe(`${WEB}/create-workspace`);
@@ -155,12 +157,32 @@ describe("Google sign-in", () => {
     const existing = await prisma.user.create({
       data: { id: "u-existing", name: "Has Password", email: "known@example.test", emailVerified: true },
     });
-    stubGoogle({ sub: "g-2", email: "known@example.test", email_verified: true, name: "Has Password" });
+    stubGoogle({ sub: "g-2", email: "known@example.test", email_verified: true, name: "Has Password", hd: "example.test" });
     const result = await signInWithGoogle(makeAuth());
     expect(result.signedIn).toBe(true);
     expect(result.location).toBe(`${WEB}/dashboard`);
     const accounts = await prisma.account.findMany({ where: { userId: existing.id } });
     expect(accounts.map((a) => a.providerId)).toEqual(["google"]);
+  });
+
+  it("won't link a personal Google account on another domain, which may outlive the mailbox", async () => {
+    await prisma.user.create({
+      data: { id: "u-agency", name: "Alice", email: "alice@agency.test", emailVerified: true },
+    });
+    // Google still calls it verified after Alice has left the agency.
+    stubGoogle({ sub: "g-5", email: "alice@agency.test", email_verified: true, name: "Former Alice" });
+    const result = await signInWithGoogle(makeAuth());
+    expect(result.signedIn).toBe(false);
+    expect(result.location).toContain("error=");
+    expect(await prisma.account.count({ where: { userId: "u-agency" } })).toBe(0);
+  });
+
+  it("starts a new account from a personal Google account on another domain with its email unconfirmed", async () => {
+    stubGoogle({ sub: "g-6", email: "solo@agency.test", email_verified: true, name: "Solo" });
+    const result = await signInWithGoogle(makeAuth());
+    expect(result.signedIn).toBe(true);
+    const user = await prisma.user.findFirst({ where: { email: "solo@agency.test" } });
+    expect(user?.emailVerified).toBe(false);
   });
 
   it("won't link to an account whose email was never confirmed", async () => {

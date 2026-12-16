@@ -10,6 +10,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  InternalServerErrorException,
   UnauthorizedException,
 } from "@nestjs/common";
 import { Throttle } from "@nestjs/throttler";
@@ -145,20 +146,37 @@ export class OnboardingController {
     if (this.config.get("ALLOW_SIGNUPS") === "false") {
       throw new ForbiddenException("Signups are disabled");
     }
-    if ((await this.prisma.member.count({ where: { userId: user.id } })) > 0) {
-      throw new ConflictException("You already belong to a workspace");
-    }
-    const result: WorkspaceSetupResult = await this.setUpWorkspace({
-      baseUrl: publicApiUrl(this.config),
-      cookieStr: req.headers.cookie ?? "",
-      setCookies: [],
-      userId: user.id,
-      details: { ...body, name: user.name, email: user.email },
-      res,
-      userAgent,
-    });
+    // One at a time per user, or two tabs (or a double submit) would both find no
+    // membership and each create a workspace. The lock is held until the workspace
+    // exists, so the second request then sees it and gets the 409.
+    const result: WorkspaceSetupResult = await this.prisma.$transaction(
+      async (tx): Promise<WorkspaceSetupResult> => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`create-workspace:${user.id}`}))`;
+        if ((await tx.member.count({ where: { userId: user.id } })) > 0) {
+          throw new ConflictException("You already belong to a workspace");
+        }
+        if (!(await this.authService.mayCreateOrganization(user.id))) {
+          throw new ForbiddenException("This account can't create a workspace. Ask the workspace owner for an invitation.");
+        }
+        return this.setUpWorkspace({
+          baseUrl: publicApiUrl(this.config),
+          cookieStr: req.headers.cookie ?? "",
+          setCookies: [],
+          userId: user.id,
+          details: { ...body, name: user.name, email: user.email },
+          res,
+          userAgent,
+        });
+      },
+      // Covers seeding the sample project and sending the welcome email.
+      { timeout: 60_000 },
+    );
     // The cached session still has no workspace; drop it so the next request sees the new one.
     this.sessionCache.deleteUser(user.id);
+    // Signup answers 207 here, because its account exists; this request made nothing, so it failed.
+    if (!result.success) {
+      throw new InternalServerErrorException("We couldn't create your workspace. Please try again.");
+    }
     return result;
   }
 
@@ -181,7 +199,7 @@ export class OnboardingController {
     ]);
     return {
       hasWorkspace: memberships > 0,
-      canCreate: this.config.get("ALLOW_SIGNUPS") !== "false",
+      canCreate: memberships === 0 && (await this.authService.mayCreateOrganization(user.id)),
       invitations: invitations.map((i) => ({ id: i.id, organizationName: i.organization.name })),
     };
   }

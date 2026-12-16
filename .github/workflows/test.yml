@@ -163,6 +163,19 @@ jobs:
         env:
           CI: "true"
 
+      # VRB-281: a client must not pick its own IP. 31 bad API keys, each with a
+      # different spoofed X-Forwarded-For, still share one failed-key bucket
+      # (30 a minute), so the last is refused with 429.
+      - name: A spoofed X-Forwarded-For doesn't change the rate-limit bucket
+        run: |
+          for i in $(seq 1 31); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -X POST \
+              -H "Authorization: Bearer atr_smoke_invalid_$i" -H "X-Forwarded-For: 198.51.100.$i" \
+              -H 'Content-Type: application/json' -d '{}' http://localhost:9000/api/mcp)
+          done
+          echo "31st request: HTTP $code"
+          test "$code" = 429
+
       # Issue #133: uploads must be in the volume, so they survive the recreate
       # every image update does.
       - name: Check the upload is on the volume, then remove the container

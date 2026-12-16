@@ -100,9 +100,10 @@ hash cannot be replayed as a session token. The MCP endpoint is rate limited to 
 requests per minute per key (per user for OAuth tokens), returning `429` with `Retry-After: 60`. Failed key lookups
 (invalid or revoked) are limited to 30 per minute per client IP in `SessionMiddleware`,
 before the database is touched; once an IP is limited, MCP answers `429` and the REST API
-answers `401`. Per-IP limits assume the reverse proxy overwrites `X-Forwarded-For` with
-the real client address: `trust proxy` is on, so a passed-through client value would let
-an attacker vary the bucket.
+answers `401`. Per-IP limits use the client address only as far as configured proxies vouch
+for it: Caddy in the Docker image reads `X-Forwarded-For` only from `TRUSTED_PROXIES`, and
+the API trusts `TRUST_PROXY` hops (default `1`), so a client-supplied value can't vary the
+bucket. See [Client IP addresses](configuration.md#client-ip-addresses).
 
 ## MCP OAuth
 

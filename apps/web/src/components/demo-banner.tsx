@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Building2, FlaskConical, Users } from "lucide-react";
+import { Building2, Users } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { RESET_CADENCE, resetCountdown, resetWarning } from "@/lib/demo";
 import { trackDemoCta } from "@/lib/demo-tracking";
@@ -110,7 +110,6 @@ export function DemoBanner({
       className="mb-6 p-3 rounded-lg border border-[var(--border)] bg-[var(--muted)] flex flex-col sm:flex-row sm:items-center gap-2 text-sm"
     >
       <div className="flex items-center gap-2 flex-1">
-        <FlaskConical size={14} className="shrink-0 text-[var(--primary)]" />
         {warning ? (
           <span data-testid="demo-reset-warning" role="status" className="font-medium">
             {warning}
@@ -148,7 +147,7 @@ export function DemoBanner({
             href={signupHref}
             onClick={() => trackDemoCta("start_free")}
             data-testid="demo-start-free"
-            className="px-3 py-1.5 rounded-md bg-[var(--primary)] text-[var(--primary-foreground)] font-medium"
+            className="px-3 py-1.5 rounded-md border border-[var(--border)] bg-white text-gray-900 font-medium hover:bg-gray-50"
           >
             Start free
           </a>

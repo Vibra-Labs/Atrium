@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import { Test } from "@nestjs/testing";
+import { ConfigModule } from "@nestjs/config";
 import { assertDisposableDatabase } from "./guard";
 import { PrismaService } from "../../src/prisma/prisma.service";
 import { ContactsService } from "../../src/contacts/contacts.service";
@@ -33,6 +34,7 @@ async function paidInvoice(projectId: string, amount: number): Promise<void> {
 beforeAll(async () => {
   assertDisposableDatabase();
   const mod = await Test.createTestingModule({
+    imports: [ConfigModule.forRoot()],
     providers: [ContactsService, CompaniesService, ContactRevenueService, PrismaService],
   }).compile();
   prisma = mod.get(PrismaService);

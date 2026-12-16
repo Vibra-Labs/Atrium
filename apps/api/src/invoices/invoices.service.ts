@@ -17,7 +17,7 @@ import { localDate } from "../common/helpers/local-time";
 import { CreateInvoiceDto, CreateUploadedInvoiceDto, UpdateInvoiceDto, InvoiceListQueryDto } from "./invoices.dto";
 import { newRepeat, repeatChanges, type RepeatFields } from "./repeat-changes";
 import { ConfigService } from "@nestjs/config";
-import { getCurrency } from "../common/helpers/currency";
+import { getCurrency, inWorkspaceCurrencySql, workspaceCurrency } from "../common/helpers/currency";
 
 interface InvoiceWhereInput {
   organizationId?: string;
@@ -111,7 +111,7 @@ export class InvoicesService implements OnApplicationBootstrap {
             organizationId: orgId,
             ...repeat,
             recurringFromId: origin.recurringFromId,
-            currency: origin.currency || getCurrency(this.config),
+            currency: origin.currency || (await workspaceCurrency(tx, orgId, this.config)),
             lineItems: {
               create: dto.lineItems.map((item) => ({
                 description: item.description,
@@ -166,7 +166,7 @@ export class InvoicesService implements OnApplicationBootstrap {
             type: "uploaded",
             status: "draft",
             amount: dto.amount,
-            currency: getCurrency(this.config),
+            currency: await workspaceCurrency(tx, orgId, this.config),
             dueDate: dto.dueDate ? new Date(dto.dueDate) : undefined,
             notes: dto.notes,
             uploadedFileId: fileId,
@@ -453,8 +453,10 @@ export class InvoicesService implements OnApplicationBootstrap {
   async getStats(orgId: string, projectId?: string) {
     const where: InvoiceWhereInput = { organizationId: orgId };
     if (projectId) where.projectId = projectId;
+    const currency: string = await workspaceCurrency(this.prisma, orgId, this.config);
 
-    const [counts, totals] = await Promise.all([
+    // Amounts below only add invoices in the workspace's currency; say how many were left out.
+    const [counts, totals, otherCurrencyCount] = await Promise.all([
       this.prisma.invoice.groupBy({
         by: ["status"],
         where,
@@ -473,6 +475,7 @@ export class InvoicesService implements OnApplicationBootstrap {
           FROM "invoice" i
           LEFT JOIN "invoice_line_item" li ON li."invoiceId" = i.id
           WHERE i."organizationId" = ${orgId} AND i."projectId" = ${projectId}
+            AND ${inWorkspaceCurrencySql(orgId, this.config)}
           GROUP BY i.status
         `
         : this.prisma.$queryRaw<
@@ -487,8 +490,12 @@ export class InvoicesService implements OnApplicationBootstrap {
           FROM "invoice" i
           LEFT JOIN "invoice_line_item" li ON li."invoiceId" = i.id
           WHERE i."organizationId" = ${orgId}
+            AND ${inWorkspaceCurrencySql(orgId, this.config)}
           GROUP BY i.status
         `,
+      this.prisma.invoice.count({
+        where: { ...where, status: { in: ["sent", "overdue", "paid"] }, currency: { not: currency } },
+      }),
     ]);
 
     const totalInvoices = counts.reduce((sum, c) => sum + c._count, 0);
@@ -511,6 +518,15 @@ export class InvoicesService implements OnApplicationBootstrap {
     const sentCount = counts.find((c) => c.status === "sent")?._count ?? 0;
     const openCount = sentCount + overdueCount;
 
-    return { totalInvoices, totalAmount, paidAmount, outstandingAmount, openCount, overdueCount };
+    return {
+      totalInvoices,
+      totalAmount,
+      paidAmount,
+      outstandingAmount,
+      openCount,
+      overdueCount,
+      currency,
+      otherCurrencyCount,
+    };
   }
 }

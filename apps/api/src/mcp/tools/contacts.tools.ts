@@ -11,7 +11,7 @@ export function contactTools(deps: { contacts: ContactsService }): McpTool[] {
     defineTool({
       name: "list_contacts",
       description:
-        "Lists CRM contacts (leads, clients, past clients) with name parts, job title, department, phones, social links, rating, paidCents (paid all time) and portal access (portalAccess: portal = has a client portal login, pending = invited, null = neither); optionally filtered by search text, status, rating or portal access, and sorted (e.g. sort=paid, dir=desc for top clients by revenue).",
+        "Lists CRM contacts (leads, clients, past clients) with name parts, job title, department, phones, social links, rating, paidCents (paid all time, in the currency given by each item's currency field) and portal access (portalAccess: portal = has a client portal login, pending = invited, null = neither); optionally filtered by search text, status, rating or portal access, and sorted (e.g. sort=paid, dir=desc for top clients by revenue).",
       inputSchema: z.object({
         search: z.string().max(200).optional(),
         status: z.enum(CONTACT_STATUSES).optional(),

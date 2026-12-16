@@ -27,7 +27,7 @@ import { useSession } from "@/lib/session-context";
 import { useCachedApi } from "@/lib/cached";
 import { useProjectStatuses } from "@/lib/project-status";
 import type { ProjectStatus } from "@/lib/project-status";
-import { formatCurrency } from "@/lib/format";
+import { formatCurrency, otherCurrencyNote } from "@/lib/format";
 import { useCurrency } from "@/lib/app-config";
 import { DealCard, LostDialog, PursuitContactsCard, PursuitPipeline, WonDialog } from "../_pursuit/pursuit-ui";
 import { formatDay, reopenPursuit as reopenPursuitApi } from "@/lib/pursuit";
@@ -222,6 +222,8 @@ export default function ProjectDetailPage() {
     totalAmount: number;
     paidAmount: number;
     outstandingAmount: number;
+    currency?: string;
+    otherCurrencyCount?: number;
   } | null>(null);
   const currency = useCurrency();
 
@@ -913,21 +915,26 @@ export default function ProjectDetailPage() {
                   <div className="flex justify-between items-center text-sm">
                     <span className="text-[var(--muted-foreground)]">Invoiced</span>
                     <span className="font-semibold text-[var(--foreground)]">
-                      {formatCurrency(billingStats?.totalAmount ?? 0, currency)}
+                      {formatCurrency(billingStats?.totalAmount ?? 0, billingStats?.currency ?? currency)}
                     </span>
                   </div>
                   <div className="flex justify-between items-center text-sm">
                     <span className="text-[var(--muted-foreground)]">Paid</span>
                     <span className="text-[var(--foreground)]">
-                      {formatCurrency(billingStats?.paidAmount ?? 0, currency)}
+                      {formatCurrency(billingStats?.paidAmount ?? 0, billingStats?.currency ?? currency)}
                     </span>
                   </div>
                   <div className="flex justify-between items-center px-2.5 py-1.5 rounded-lg bg-amber-500/10 text-amber-800 dark:text-amber-300 font-medium text-sm">
                     <span>Outstanding</span>
                     <span className="font-bold">
-                      {formatCurrency(outstanding, currency)}
+                      {formatCurrency(outstanding, billingStats?.currency ?? currency)}
                     </span>
                   </div>
+                  {otherCurrencyNote(billingStats?.otherCurrencyCount) && (
+                    <p className="text-xs text-[var(--muted-foreground)]">
+                      {otherCurrencyNote(billingStats?.otherCurrencyCount)}
+                    </p>
+                  )}
                   <div className="pt-1">
                     <button
                       type="button"

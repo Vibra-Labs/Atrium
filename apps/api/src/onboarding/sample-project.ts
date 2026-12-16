@@ -1,7 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { ConfigService } from "@nestjs/config";
-import { getCurrency } from "../common/helpers/currency";
+import { workspaceCurrency } from "../common/helpers/currency";
 
 /** Real invoices take the last number + 1, so this leaves INV-0001 for the first real one. */
 export const SAMPLE_INVOICE_NUMBER = "INV-0000";
@@ -176,7 +176,7 @@ export class SampleProjectService {
 
       const { lineItems, ...invoice }: SampleProjectPlan["invoice"] = plan.invoice;
       await tx.invoice.create({
-        data: { ...invoice, projectId, organizationId, currency: getCurrency(this.config), lineItems: { create: lineItems } },
+        data: { ...invoice, projectId, organizationId, currency: await workspaceCurrency(tx, organizationId, this.config), lineItems: { create: lineItems } },
         select: { id: true },
       });
     });

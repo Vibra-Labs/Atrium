@@ -85,7 +85,7 @@ beforeAll(async () => {
   // Notifications, activity logging, storage and the logger are side effects
   // the tools do not depend on; every method is a resolved no-op.
   const noop = new Proxy({}, { get: () => () => Promise.resolve() }) as never;
-  const contacts = new ContactsService(prisma, new ContactRevenueService(prisma));
+  const contacts = new ContactsService(prisma, new ContactRevenueService(prisma, { get: () => undefined } as never));
   clients = new ClientsService(prisma, {} as never, new ContactSyncService(prisma, { get: () => undefined } as never), contacts, {} as never);
   const lastSeenStub = { touch: async (): Promise<void> => undefined } as never;
   const middleware = new SessionMiddleware(authStub, apiKeys, mcpAuthStub, configStub, lastSeenStub, prisma);

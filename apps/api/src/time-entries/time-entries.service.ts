@@ -11,7 +11,7 @@ import {
   GenerateInvoiceDto,
 } from "./time-entries.dto";
 import { ConfigService } from "@nestjs/config";
-import { getCurrency } from "../common/helpers/currency";
+import { workspaceCurrency } from "../common/helpers/currency";
 
 // Hard upper bound on rows returned by the unbounded export path. The
 // paginated `list()` cap remains at 200; this cap only applies to the
@@ -668,7 +668,7 @@ export class TimeEntriesService {
           projectId: dto.projectId,
           invoiceNumber,
           status: "draft",
-          currency: getCurrency(this.config),
+          currency: await workspaceCurrency(tx, orgId, this.config),
         },
       });
 

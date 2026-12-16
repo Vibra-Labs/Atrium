@@ -48,6 +48,7 @@ describe("SampleProjectService.seed", () => {
       file: { create: mock(() => Promise.resolve({ id: "file-1" })) },
       projectUpdate: { create: mock(() => Promise.resolve({ id: "upd-1" })) },
       invoice: { create: mock(() => Promise.resolve({ id: "inv-1" })) },
+      systemSettings: { findUnique: mock(() => Promise.resolve(null)) },
     };
     const prisma = {
       project: { findFirst: mock(() => Promise.resolve(null)) },

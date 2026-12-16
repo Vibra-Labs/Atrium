@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach, mock } from "bun:test";
-import { InvoicePdfService } from "./invoice-pdf.service";
+import { InvoicePdfService, pdfMoney } from "./invoice-pdf.service";
 import { NotFoundException } from "@nestjs/common";
 import { PassThrough, Writable } from "stream";
 import type { PrismaService } from "../prisma/prisma.service";
@@ -278,5 +278,19 @@ describe("InvoicePdfService", () => {
     const result = await service.generate("inv-1", "org-1");
 
     expect(result.filename).toBe("INV-0001.pdf");
+  });
+});
+
+describe("pdfMoney", () => {
+  test("keeps symbols the PDF font can draw", () => {
+    expect(pdfMoney(1234, "usd")).toBe("$12.34");
+    expect(pdfMoney(1234, "eur")).toBe("€12.34");
+    expect(pdfMoney(1234, "gbp")).toBe("£12.34");
+    expect(pdfMoney(1200, "jpy")).toBe("¥12");
+  });
+
+  test("falls back to the currency code for symbols it can't draw", () => {
+    expect(pdfMoney(1234, "inr")).toBe("INR 12.34");
+    expect(pdfMoney(1200, "krw")).toBe("KRW 12");
   });
 });

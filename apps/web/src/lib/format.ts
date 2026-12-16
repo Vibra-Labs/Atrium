@@ -37,3 +37,9 @@ export function parseAmountInput(value: string, currency: string = DEFAULT_CURRE
   const amount: number = parseFloat(value || "0");
   return isWholeUnitCurrency(currency) ? Math.round(amount) * 100 : Math.round(amount * 100);
 }
+
+/** A note for totals that leave out invoices in other currencies; empty when none were left out. */
+export function otherCurrencyNote(count: number | undefined): string {
+  if (!count) return "";
+  return count === 1 ? "Excludes 1 invoice in another currency" : `Excludes ${count} invoices in other currencies`;
+}

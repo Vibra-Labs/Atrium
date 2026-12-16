@@ -216,6 +216,8 @@ export interface ContactListItem {
   followUpAt: Date | null;
   followUpEveryDays: number | null;
   paidCents: number;
+  /** The currency paidCents is in: the workspace's. */
+  currency: string;
   labels: LabelChip[];
   hasLogin: boolean;
   portalAccess: PortalAccess | null;
@@ -331,6 +333,7 @@ export class ContactsService {
         orgId,
       );
     }
+    const currency: string = await this.revenue.currencyFor(orgId);
     const pendingSet = new Set(pending);
     const data = contacts.map((c): ContactListItem => ({
       id: c.id,
@@ -348,6 +351,7 @@ export class ContactsService {
       followUpAt: c.followUpAt,
       followUpEveryDays: c.followUpEveryDays,
       paidCents: paid.get(c.id) ?? 0,
+      currency,
       labels: c.labels.map((l) => ({
         id: l.label.id,
         name: l.label.name,
@@ -560,6 +564,7 @@ export class ContactsService {
       found.map((c) => c.id),
       orgId,
     );
+    const currency: string = await this.revenue.currencyFor(orgId);
     // Same order as the list the export was started from.
     const sort: ContactSort = query.sort ?? "name";
     const dir = query.dir ?? (sort === "paid" ? "desc" : "asc");
@@ -588,6 +593,7 @@ export class ContactsService {
       { header: "Next follow-up", value: (c) => c.followUpAt?.toISOString().slice(0, 10) },
       { header: "Follow-up repeats (days)", value: (c) => (c.followUpAt ? c.followUpEveryDays : null) },
       { header: "Paid all time", value: (c) => ((paid.get(c.id) ?? 0) / 100).toFixed(2) },
+      { header: "Currency", value: () => currency.toUpperCase() },
       { header: "About", value: (c) => c.description },
       // Email when there is one, so a re-import finds the same person.
       { header: "Referred by", value: (c) => c.referredBy?.email ?? c.referredBy?.name },

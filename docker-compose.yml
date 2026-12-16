@@ -28,6 +28,9 @@ services:
       # Include the scheme. An http:// URL turns off Secure cookies so plain-HTTP
       # sign-in works; the owner sees a notice that logins are unencrypted.
       # A reverse proxy with HTTPS is strongly recommended.
+      # Proxies in front of Atrium whose X-Forwarded-For to believe, so rate limits
+      # see real client IPs. See docs/configuration.md#client-ip-addresses.
+      TRUSTED_PROXIES: "${TRUSTED_PROXIES:-}"
     volumes:
       - uploads:/app/uploads
     depends_on:

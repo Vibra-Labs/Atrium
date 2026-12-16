@@ -84,6 +84,18 @@ challenge cookie.
 - Owner/admin resets and `script:disable-2fa --passkeys` remove passkeys too. A user with
   only passkeys has no recovery codes; the app nudges them to add a backup.
 
+## Sessions
+
+Browser sessions last 30 days. Under **Settings → Security** (staff) and **Settings**
+(portal clients), a user sees each browser signed in to their account: the device
+from its User-Agent, the IP address it signed in from (no geolocation lookup), when
+it signed in and when it was last extended. They can sign out one browser or every
+browser but the current one. The session row is deleted and dropped from the API's
+30-second session cache, so that browser is signed out on its next request. Other
+API instances drop it when their cache entry expires. Session tokens are never sent
+to the page. API keys and MCP OAuth tokens can't list or revoke sessions, and neither
+can staff previewing as a client or the shared demo accounts.
+
 ## API keys
 
 API keys (`atr_…`) are generated from 32 random bytes and stored only as SHA-256 hashes.
@@ -100,9 +112,10 @@ hash cannot be replayed as a session token. The MCP endpoint is rate limited to 
 requests per minute per key (per user for OAuth tokens), returning `429` with `Retry-After: 60`. Failed key lookups
 (invalid or revoked) are limited to 30 per minute per client IP in `SessionMiddleware`,
 before the database is touched; once an IP is limited, MCP answers `429` and the REST API
-answers `401`. Per-IP limits assume the reverse proxy overwrites `X-Forwarded-For` with
-the real client address: `trust proxy` is on, so a passed-through client value would let
-an attacker vary the bucket.
+answers `401`. Per-IP limits use the client address only as far as configured proxies vouch
+for it: Caddy in the Docker image reads `X-Forwarded-For` only from `TRUSTED_PROXIES`, and
+the API trusts `TRUST_PROXY` hops (default `1`), so a client-supplied value can't vary the
+bucket. See [Client IP addresses](configuration.md#client-ip-addresses).
 
 ## MCP OAuth
 

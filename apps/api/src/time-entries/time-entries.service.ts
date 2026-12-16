@@ -10,6 +10,8 @@ import {
   TimeEntryListQueryDto,
   GenerateInvoiceDto,
 } from "./time-entries.dto";
+import { ConfigService } from "@nestjs/config";
+import { workspaceCurrency } from "../common/helpers/currency";
 
 // Hard upper bound on rows returned by the unbounded export path. The
 // paginated `list()` cap remains at 200; this cap only applies to the
@@ -105,7 +107,10 @@ export type GenerateInvoiceResult = { invoiceId: string };
 
 @Injectable()
 export class TimeEntriesService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private config: ConfigService,
+  ) {}
 
   private async resolveRate(orgId: string, userId: string, projectId: string): Promise<number | null> {
     const project = await this.prisma.project.findFirst({
@@ -663,6 +668,7 @@ export class TimeEntriesService {
           projectId: dto.projectId,
           invoiceNumber,
           status: "draft",
+          currency: await workspaceCurrency(tx, orgId, this.config),
         },
       });
 

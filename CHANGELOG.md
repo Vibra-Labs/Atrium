@@ -9,10 +9,14 @@ All notable changes to Atrium will be documented in this file.
 - **Who did it, in webhook payloads** — `actor` gains a `role` (`owner`, `admin` or `client`; portal clients are reported as `client`). The actor is now filled in for `project.update_posted`, `task.created`, `task.status_changed`, `task.assigned` and `client_request.created`, so Slack and Discord messages name who posted an update or moved a task. Changes made through the MCP server or an API key are attributed to the key's owner. ([#130](https://github.com/Vibra-Labs/Atrium/issues/130))
 - **Record ids in webhook payloads** — `project.update_posted` carries `data.updateId`; `comment.created` carries `data.commentId` and `data.targetId`; `task.created`, `task.assigned` and `client_request.created` carry `data.taskId`. Nothing existing is renamed or removed.
 - **Continue with Google** — Optional Google sign-in on the login, signup and invitation pages, on when `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set. A new Google user names their workspace in one step. See docs/configuration.md.
+- **Active sessions** — Staff and portal clients can see the browsers signed in to their account (device, IP address, last active) and sign out one or all of the others. A signed-out browser stops working on its next request.
 - **Install Atrium as an app** — Staff and clients can add Atrium to their Home Screen or desktop. On a workspace's own domain, the app icon is drawn from the workspace's logo or initial. There's an offline page, and on iPhone the app explains how to turn on push notifications and that sign-in links open in Safari.
+- **Signup plan and referrer** — A new workspace's signup attribution also records the `plan` from the signup link and the site the visitor came from (its origin only). A plan or referrer alone doesn't replace remembered campaign params.
+- **Workspace currency** — Owners and admins can choose the workspace's currency in Settings → Billing, without setting `STRIPE_CURRENCY`. It applies to new invoices; existing invoices keep theirs. Totals only add invoices in the current currency and note how many they leave out. The list holds the currencies Stripe can charge in. Bank transfer (ACH) is offered only on USD invoices.
 
 ### Changed
 
+- **Demo reset warning** — The public demo now announces a reset 30 seconds before it runs. The demo banner counts down the seconds, then reloads onto the fresh workspace, so visitors no longer watch their work disappear without notice.
 - **Versioned database migrations** — The schema is now applied with Prisma Migrate (`prisma migrate deploy`) instead of `prisma db push`, so an upgrade only runs the SQL committed with it and can no longer drop data by inference. See [docs/docker.md](docs/docker.md#database-migrations).
 - **Supabase row-level security is automatic** — Every start now enables row-level security and revokes `anon`/`authenticated` access on every table in the `public` schema whenever the database has Supabase's roles, including tables a release adds. `SUPABASE=true` is no longer needed (setting it still makes a missing role an error).
 - **Sign-in emails use one trusted channel** — Sign-in links, email confirmations and password resets go only through the server's `RESEND_API_KEY`. On a self-hosted install without one, they go through the first workspace's own email settings. They never go through another workspace's mail settings. Links in these emails always point at `WEB_URL`. Hosted installs must set `RESEND_API_KEY`.
@@ -21,6 +25,11 @@ All notable changes to Atrium will be documented in this file.
 - **Workspace SMTP is limited** — Only ports 25, 465, 587 and 2525 are accepted. A test email reports what kind of failure happened, never the mail server's reply. SMTP hosts must resolve to a public address unless `SMTP_ALLOW_PRIVATE_HOSTS=true`, or on a self-hosted install with closed signups or for its first workspace. Workspace Resend keys are unaffected.
 - **Custom domains need a DNS TXT record** — A domain is only verified once its TXT record is found.
 - **Hosted email settings** — On hosted Atrium, settings say email is already set up and keep the workspace's own mail settings out of the way.
+
+### Fixed
+
+- **Invoices keep their currency** — Each invoice now records the currency it was created in. Changing `STRIPE_CURRENCY` no longer relabels or recharges existing invoices: the dashboard, client portal, PDF, emails, contact timeline and Stripe checkout all use the invoice's own currency. Invoices that already exist are given the current `STRIPE_CURRENCY` the first time the new version starts, so upgrade before changing the currency.
+- **Zero- and three-decimal currencies charge the right amount** — With `STRIPE_CURRENCY` set to a currency like `jpy` or `krw`, Stripe charged 100 times the invoice total; with `kwd`, `bhd`, `jod`, `omr` or `tnd`, it charged a tenth. Amounts are now converted to the unit Stripe expects, and payment links created before this fix are replaced the next time a client opens them. Invoice amounts in currencies without a minor unit are entered in whole units.
 
 ### Security
 
@@ -32,9 +41,12 @@ All notable changes to Atrium will be documented in this file.
 - The API refuses to start with the shipped placeholder auth secrets. `BETTER_AUTH_SECRETS` allows rotating the secret.
 - Bank-debit payments are marked paid only once Stripe confirms them.
 - The bundled Caddyfile no longer rewrites `Origin`.
+- A client can no longer choose its own IP with `X-Forwarded-For` to dodge per-IP rate limits. The API trusts one proxy by default (`TRUST_PROXY`), and Caddy in the Docker image reads forwarded addresses only from `TRUSTED_PROXIES`.
 - The Docker image no longer prints the database username and password at startup when `DATABASE_URL` points at an external database (including the standard `docker-compose.yml`). If you have shared startup logs from an earlier version (in an issue, a chat, or a log service), change your database password.
 
 ### Upgrading
+
+**Behind a reverse proxy, Cloudflare or a tunnel?** Set `TRUSTED_PROXIES` to your proxy's addresses (for example its Docker network subnet behind Coolify or Traefik), or every visitor shares one rate-limit bucket. Split deployments that trusted every proxy before should set `TRUST_PROXY` to their hop count. See [Client IP addresses](docs/configuration.md#client-ip-addresses).
 
 The first start of this version upgrades an existing database once: data in columns left over from old releases is moved to its new home, the schema is brought up to date without dropping anything that holds data, and the database is marked as migrated. If something would be dropped, the container exits and says what; back up, then pin your previous version or start once with `ATRIUM_ACCEPT_DATA_LOSS=true`. `SKIP_DB_PUSH` is now `SKIP_DB_MIGRATE` (the old name still works); if you apply the schema yourself, see the docs above.
 

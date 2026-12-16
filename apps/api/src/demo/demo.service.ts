@@ -24,6 +24,8 @@ export class DemoService {
    * mid-flow. Continuous traffic from boot still forces a reset one cap later.
    */
   private resetAt: Date = new Date();
+  /** When an announced reset will land, so the banner can warn visitors. */
+  private pendingAt: Date | null = null;
 
   constructor(
     private config: ConfigService,
@@ -101,5 +103,19 @@ export class DemoService {
 
   markReset(): void {
     this.resetAt = new Date();
+    this.pendingAt = null;
+  }
+
+  /** The time of a reset that has been announced and not yet carried out. */
+  get pendingResetAt(): Date | null {
+    return this.pendingAt;
+  }
+
+  announceReset(at: Date): void {
+    this.pendingAt = at;
+  }
+
+  clearPendingReset(): void {
+    this.pendingAt = null;
   }
 }

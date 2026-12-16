@@ -7,6 +7,7 @@ import { track, trackThenNavigate } from "@/lib/track";
 import { useAppConfig } from "@/lib/app-config";
 import {
   attributionSource,
+  externalReferrer,
   rememberSignupAttribution,
   type SignupAttribution,
 } from "@/lib/signup-attribution";
@@ -66,7 +67,8 @@ export default function SignupPage() {
     } catch (err) {
       console.error("localStorage unavailable; signup source not remembered", err);
     }
-    setAttribution(rememberSignupAttribution(window.location.search, storage));
+    const referrer: string | undefined = externalReferrer(document.referrer, window.location.origin);
+    setAttribution(rememberSignupAttribution(window.location.search, storage, referrer));
   }, []);
   // Umami only: track.ts passes nothing but `plan` on to Google.
   const sourceData: Record<string, string> = {

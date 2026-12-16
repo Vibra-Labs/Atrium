@@ -125,6 +125,7 @@ environment:
 | Variable | Required | Default | Description |
 |---|---|---|---|
 | `BETTER_AUTH_SECRET` | **Yes** | — | Random string (min 32 chars) for signing auth tokens |
+| `TRUSTED_PROXIES` | No | — | Behind a reverse proxy, tunnel or Cloudflare: the proxies whose `X-Forwarded-For` to believe (space-separated CIDRs), so rate limits see real client IPs. See [Client IP addresses](https://github.com/Vibra-Labs/Atrium/blob/main/docs/configuration.md#client-ip-addresses) |
 | `WEB_URL` | **Yes** | — | The public URL users open Atrium at, e.g. `https://atrium.example.com`. Sign-in fails after the first login when this does not match. |
 | `USE_BUILT_IN_DB` | No | `true` | Set to `false` to use an external database |
 | `DATABASE_URL` | No | auto | PostgreSQL connection string (required when built-in DB is disabled) |

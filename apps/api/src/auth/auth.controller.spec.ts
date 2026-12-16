@@ -82,6 +82,18 @@ function expressReq(
 }
 
 describe("AuthController", () => {
+  it("hands Better Auth the client IP as TRUST_PROXY resolved it, not the raw header", async () => {
+    const { controller, captured, sent } = build();
+    const req = {
+      ...expressReq("GET", { "x-forwarded-for": "6.6.6.6, 203.0.113.7" }),
+      ip: "203.0.113.7",
+    } as unknown as Request;
+
+    await controller.handleAuth(req, expressRes(sent));
+
+    expect(captured.request?.headers.get("x-forwarded-for")).toBe("203.0.113.7");
+  });
+
   it("never logs the one-time tokens in a request URL", async () => {
     const { controller, sent } = build();
     const lines: string[] = [];

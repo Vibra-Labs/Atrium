@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Download, ExternalLink, Plus, Sparkles, Upload } from "lucide-react";
 import { apiFetch } from "@/lib/api";
-import { useAppConfig } from "@/lib/app-config";
+import { useAppConfig, useCurrency } from "@/lib/app-config";
 import { downloadCsv } from "@/lib/download";
 import { formatCurrency } from "@/lib/format";
 import { useToast } from "@/components/toast";
@@ -43,6 +43,7 @@ interface ContactRow {
   followUpAt: string | null;
   followUpEveryDays: number | null;
   paidCents: number;
+  currency?: string;
   labels: { id: string; name: string; color: string }[];
   hasLogin: boolean;
   portalAccess: "portal" | "pending" | null;
@@ -53,6 +54,7 @@ interface CompanyRow {
   name: string;
   _count: { contacts: number };
   paidCents: number;
+  currency?: string;
 }
 
 interface Option {
@@ -127,6 +129,7 @@ function FollowUp({ at, everyDays }: { at: string | null; everyDays: number | nu
 export default function ContactsPage() {
   const { error: showError } = useToast();
   const config = useAppConfig();
+  const currency: string = useCurrency();
   const [clientLimit, setClientLimit] = useState<ClientLimit | null>(null);
   const rowLink = useRowLink();
   // Sort, filters, search, tab and page live in the address: Back from a contact (and deep links
@@ -399,7 +402,7 @@ export default function ContactsPage() {
                     </td>
                     <td className="px-4 py-3">{c._count.contacts}</td>
                     <td className="px-4 py-3 text-right">
-                      {c.paidCents > 0 ? formatCurrency(c.paidCents, config?.currency) : "—"}
+                      {c.paidCents > 0 ? formatCurrency(c.paidCents, c.currency ?? currency) : "—"}
                     </td>
                   </tr>
                 ))}
@@ -475,7 +478,7 @@ export default function ContactsPage() {
                     <FollowUp at={c.followUpAt} everyDays={c.followUpEveryDays} />
                   </td>
                   <td className="px-4 py-3 text-right">
-                    {c.paidCents > 0 ? formatCurrency(c.paidCents, config?.currency) : "—"}
+                    {c.paidCents > 0 ? formatCurrency(c.paidCents, c.currency ?? currency) : "—"}
                   </td>
                 </tr>
               ))}

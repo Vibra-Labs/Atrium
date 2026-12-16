@@ -30,7 +30,7 @@ const FAILED_KEY_MAX_IPS = 10_000;
  * spoofed client IPs must not lock out valid keys whose cache entry expired.
  */
 const FAILED_KEY_FAIL_CLOSED = false;
-/** Bucket for the failed-key limiter. `trust proxy` makes this client-supplied. */
+/** Bucket for the failed-key limiter: the client IP as `trust proxy` (TRUST_PROXY) resolves it. */
 function clientIp(req: Request): string {
   return req.ip ?? req.socket?.remoteAddress ?? "unknown";
 }

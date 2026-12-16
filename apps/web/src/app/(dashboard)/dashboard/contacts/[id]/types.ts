@@ -2,6 +2,7 @@ export interface Revenue {
   paidCents: number;
   outstandingCents: number;
   monthly: { month: string; paidCents: number }[];
+  currency?: string;
 }
 
 export interface ContactDetail {

@@ -19,6 +19,7 @@ function build(options: {
   lastActivityAt?: Date | null;
   lastResetAt?: Date;
   ownerEmail?: string | null;
+  seedFails?: boolean;
 } = {}) {
   const enabled: boolean = options.enabled ?? true;
   const slug: string | null = options.slug === undefined ? SLUG : options.slug;
@@ -34,6 +35,8 @@ function build(options: {
     lastResetAt: options.lastResetAt ?? new Date(),
     touch: mock(() => {}),
     markReset: mock(() => {}),
+    announceReset: mock((_at: Date) => {}),
+    clearPendingReset: mock(() => {}),
   };
   const ownerEmail: string | null =
     options.ownerEmail === undefined ? "owner@demo.invalid" : options.ownerEmail;
@@ -52,17 +55,24 @@ function build(options: {
       ),
     },
   };
-  const seeder = mock(() => Promise.resolve({ organizationId: "org-1" }));
+  const seeder = mock(() =>
+    options.seedFails
+      ? Promise.reject(new Error("seed failed"))
+      : Promise.resolve({ organizationId: "org-1" }),
+  );
+  const service = new DemoResetService(
+    prisma as unknown as PrismaService,
+    demo as unknown as DemoService,
+    seeder as never,
+  );
+  // No real wait in unit tests; the announcement itself is what is asserted.
+  service.warningMs = 0;
 
   return {
     demo,
     prisma,
     seeder,
-    service: new DemoResetService(
-      prisma as unknown as PrismaService,
-      demo as unknown as DemoService,
-      seeder as never,
-    ),
+    service,
   };
 }
 
@@ -177,5 +187,49 @@ describe("DemoResetService", () => {
       ownerEmail: "owner@demo.invalid",
       clientEmail: "client@demo.invalid",
     });
+  });
+
+  it("announces the reset before it reseeds, so visitors get a warning", async () => {
+    const { service, demo, seeder } = build();
+    service.warningMs = 30_000;
+    const waits: number[] = [];
+    service.wait = (ms: number): Promise<void> => {
+      waits.push(ms);
+      expect(seeder).not.toHaveBeenCalled();
+      return Promise.resolve();
+    };
+    const before: number = Date.now();
+
+    await service.reset();
+
+    expect(demo.announceReset).toHaveBeenCalledTimes(1);
+    const at: Date = demo.announceReset.mock.calls[0][0];
+    expect(at.getTime()).toBeGreaterThanOrEqual(before + 30_000);
+    expect(waits).toEqual([30_000]);
+    expect(seeder).toHaveBeenCalled();
+  });
+
+  it("does not announce a reset it skipped", async () => {
+    const { service, demo } = build({ lastActivityAt: new Date(Date.now() - 60_000) });
+
+    await service.reset();
+
+    expect(demo.announceReset).not.toHaveBeenCalled();
+  });
+
+  it("withdraws the announcement when the reseed fails", async () => {
+    const { service, demo } = build({ seedFails: true });
+
+    await expect(service.reset()).rejects.toThrow("seed failed");
+
+    expect(demo.clearPendingReset).toHaveBeenCalled();
+  });
+
+  it("withdraws the announcement when it refuses the target", async () => {
+    const { service, demo } = build({ ownerEmail: "edgar@vibralabs.co" });
+
+    await expect(service.reset()).rejects.toThrow(/demo/i);
+
+    expect(demo.clearPendingReset).toHaveBeenCalled();
   });
 });

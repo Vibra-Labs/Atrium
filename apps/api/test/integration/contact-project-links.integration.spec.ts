@@ -7,6 +7,7 @@ import { ContactRevenueService } from "../../src/contacts/contact-revenue.servic
 import { ContactsService } from "../../src/contacts/contacts.service";
 import { PursuitStagesService } from "../../src/projects/pursuit-stages.service";
 import { ProjectsService } from "../../src/projects/projects.service";
+import { ConfigModule } from "@nestjs/config";
 
 let prisma: PrismaService;
 let sync: ContactSyncService;
@@ -20,6 +21,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 beforeAll(async () => {
   assertDisposableDatabase();
   const mod = await Test.createTestingModule({
+    imports: [ConfigModule.forRoot()],
     providers: [ContactSyncService, ContactRevenueService, ContactsService, ProjectsService, PursuitStagesService, PrismaService],
   }).compile();
   prisma = mod.get(PrismaService);

@@ -3,6 +3,7 @@ import { Test } from "@nestjs/testing";
 import { assertDisposableDatabase } from "./guard";
 import { PrismaService } from "../../src/prisma/prisma.service";
 import { TimeEntriesService } from "../../src/time-entries/time-entries.service";
+import { ConfigModule } from "@nestjs/config";
 
 let service: TimeEntriesService;
 let prisma: PrismaService;
@@ -14,6 +15,7 @@ let memberId: string;
 beforeAll(async () => {
   assertDisposableDatabase();
   const mod = await Test.createTestingModule({
+    imports: [ConfigModule.forRoot()],
     providers: [TimeEntriesService, PrismaService],
   }).compile();
   service = mod.get(TimeEntriesService);

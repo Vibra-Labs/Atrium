@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import { Test } from "@nestjs/testing";
+import { ConfigModule } from "@nestjs/config";
 import { assertDisposableDatabase } from "./guard";
 import { PrismaService } from "../../src/prisma/prisma.service";
 import { ContactSyncService } from "../../src/contact-sync/contact-sync.service";
@@ -14,6 +15,7 @@ const userIds: string[] = [];
 beforeAll(async () => {
   assertDisposableDatabase();
   const mod = await Test.createTestingModule({
+    imports: [ConfigModule.forRoot()],
     providers: [ContactSyncService, ProjectsService, PursuitStagesService, PrismaService],
   }).compile();
   prisma = mod.get(PrismaService);

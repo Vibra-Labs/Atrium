@@ -42,7 +42,10 @@ const nextConfig: NextConfig = {
               "https://open.spotify.com " +
               "https://w.soundcloud.com https://soundcloud.com " +
               "https://codepen.io " +
-              "https://player.vimeo.com; " +
+              "https://player.vimeo.com " +
+              // Cloudflare Turnstile, the signup bot check. The page loads it
+              // only when TURNSTILE_* keys are set; allowing it costs nothing.
+              "https://challenges.cloudflare.com; " +
               // The OAuth consent screen must not be frameable: clickjacking it
               // would let a page harvest an Allow click. Today only SameSite
               // stands in the way.

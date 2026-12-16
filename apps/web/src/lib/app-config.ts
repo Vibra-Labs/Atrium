@@ -5,6 +5,8 @@ export interface AppConfig {
   billingEnabled: boolean;
   signupEnabled: boolean;
   currency: string;
+  /** Cloudflare Turnstile site key; set only when the instance enables the signup bot check. */
+  turnstileSiteKey?: string | null;
 }
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "";

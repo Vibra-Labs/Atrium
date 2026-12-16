@@ -18,6 +18,7 @@ import { organization, magicLink, twoFactor } from "better-auth/plugins";
 import { mcp } from "@better-auth/mcp";
 import { passkey } from "@better-auth/passkey";
 import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
+import { TURNSTILE_HEADER, turnstileEnabled, verifyTurnstile } from "../common/helpers/turnstile";
 import { seedDefaultPipelines } from "../projects/pursuit-stages.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { isAllowedRedirectUri } from "./oauth-redirect";
@@ -440,6 +441,10 @@ export class AuthService {
       trustedOrigins: (request?: Request) => this.trustedOriginsFor(request),
       hooks: {
         before: createAuthMiddleware(async (ctx: AuthHookCtx) => {
+          if (ctx.path === "/sign-up/email") {
+            const email: unknown = (ctx.body as { email?: unknown } | undefined)?.email;
+            await this.assertSignupBotCheck(typeof email === "string" ? email : "", ctx.headers);
+          }
           if (NEEDS_EMAIL_PROOF_PATHS.has(ctx.path)) {
             const session = await getSessionFromCtx(ctx);
             if (session) await this.assertEmailProvenForSignInMethod(session.user.id);
@@ -1113,6 +1118,11 @@ export class AuthService {
 
     if (this.config.get("ALLOW_SIGNUPS") !== "false") return true;
 
+    return this.hasPendingInvitation(email);
+  }
+
+  /** Whether someone asked this address to join. Fails closed (false) if the lookup errors. */
+  private async hasPendingInvitation(email: string): Promise<boolean> {
     try {
       const invitation = await this.prisma.invitation.findFirst({
         where: {
@@ -1126,6 +1136,26 @@ export class AuthService {
     } catch (err) {
       this.logger.warn({ err }, "Invitation lookup failed; refusing signup");
       return false;
+    }
+  }
+
+  /**
+   * The signup bot check (Cloudflare Turnstile), when TURNSTILE_* keys are set.
+   *
+   * Runs in the before hook of /sign-up/email, not in the onboarding
+   * controller, because the auth proxy exposes that endpoint directly: a
+   * script could skip the controller. An invited address is exempt, since
+   * /accept-invite posts to the same endpoint and the invitation already
+   * proves someone asked for the account. Magic-link sign-up needs the inbox,
+   * so it is not checked.
+   */
+  async assertSignupBotCheck(email: string, headers: Headers | undefined): Promise<void> {
+    if (!turnstileEnabled(this.config)) return;
+    if (await this.hasPendingInvitation(email)) return;
+    const secret: string = this.config.get<string>("TURNSTILE_SECRET_KEY") as string;
+    const token: string | undefined = headers?.get(TURNSTILE_HEADER) ?? undefined;
+    if (!(await verifyTurnstile(secret, token))) {
+      throw new APIError("BAD_REQUEST", { message: "Couldn't confirm you're not a bot. Please try again." });
     }
   }
 

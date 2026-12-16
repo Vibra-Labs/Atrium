@@ -75,6 +75,59 @@ describe("OnboardingController signup gate", () => {
   });
 });
 
+describe("OnboardingController bot check", () => {
+  function controllerWith(vals: Record<string, string>): {
+    controller: OnboardingController;
+    handler: ReturnType<typeof mock>;
+  } {
+    const handler = mock(() =>
+      Promise.resolve({
+        ok: false,
+        status: 400,
+        json: async () => ({ message: "boom" }),
+        headers: { getSetCookie: () => [] },
+      } as unknown as Response),
+    );
+    const controller = new OnboardingController(
+      { auth: { handler } } as unknown as AuthService,
+      {} as BillingService,
+      makeConfig(vals),
+      {} as MailService,
+      makeLogger(),
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    return { controller, handler };
+  }
+
+  // Better Auth's /sign-up/email checks the token (see AuthService.assertSignupBotCheck),
+  // so every route that creates an account is covered. Checking here too would spend
+  // the single-use token before Better Auth sees it.
+  it("passes the Turnstile token to Better Auth as a header and doesn't verify it itself", async () => {
+    const realFetch = globalThis.fetch;
+    const fetchSpy = mock(realFetch);
+    globalThis.fetch = fetchSpy as unknown as typeof fetch;
+    try {
+      const { controller, handler } = controllerWith({ TURNSTILE_SITE_KEY: "site", TURNSTILE_SECRET_KEY: "secret" });
+      await controller.signup({ ...body, turnstileToken: "tok" } as SignupDto, makeRes()).catch(() => undefined);
+      const [req] = handler.mock.calls[0] as unknown as [Request];
+      expect(req.headers.get("x-turnstile-token")).toBe("tok");
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  it("sends no token header when the signup has none", async () => {
+    const { controller, handler } = controllerWith({});
+    await controller.signup(body, makeRes()).catch(() => undefined);
+    const [req] = handler.mock.calls[0] as unknown as [Request];
+    expect(req.headers.has("x-turnstile-token")).toBe(false);
+  });
+});
+
 describe("OnboardingController checkout from the pricing page", () => {
   function okResponse(json: unknown): Response {
     return {

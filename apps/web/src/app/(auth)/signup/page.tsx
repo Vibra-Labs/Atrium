@@ -4,6 +4,7 @@ import { useEffect, useState, useRef } from "react";
 import Link from "next/link";
 import { track, trackThenNavigate } from "@/lib/track";
 import { useAppConfig } from "@/lib/app-config";
+import { TurnstileWidget } from "@/components/turnstile-widget";
 import {
   attributionSource,
   rememberSignupAttribution,
@@ -19,6 +20,10 @@ export default function SignupPage() {
   const config = useAppConfig();
   const billingEnabled = config?.billingEnabled ?? false;
   const signupsDisabled = config?.signupEnabled === false;
+  const turnstileSiteKey: string | null = config?.turnstileSiteKey ?? null;
+  const [turnstileToken, setTurnstileToken] = useState("");
+  // A token is single-use: remount the widget for a fresh one after a failed attempt.
+  const [turnstileAttempt, setTurnstileAttempt] = useState(0);
 
   const searchParams = new URLSearchParams(
     typeof window !== "undefined" ? window.location.search : "",
@@ -124,6 +129,7 @@ export default function SignupPage() {
           orgName,
           ...(checkoutPlanName ? { planSlug: selectedPlan } : {}),
           ...(Object.keys(attribution).length > 0 ? { attribution } : {}),
+          ...(turnstileToken ? { turnstileToken } : {}),
         }),
         credentials: "include",
       });
@@ -162,6 +168,10 @@ export default function SignupPage() {
       const reason = err instanceof Error ? err.message : "Signup failed";
       track("signup_failed", { reason, plan: selectedPlan });
       setError(reason);
+      if (turnstileSiteKey) {
+        setTurnstileToken("");
+        setTurnstileAttempt((n) => n + 1);
+      }
     } finally {
       setLoading(false);
     }
@@ -352,9 +362,19 @@ export default function SignupPage() {
             </ul>
           </div>
 
+          {turnstileSiteKey && (
+            <TurnstileWidget
+              key={turnstileAttempt}
+              siteKey={turnstileSiteKey}
+              onToken={setTurnstileToken}
+              onError={setError}
+            />
+          )}
+
           <button
             type="submit"
-            disabled={loading || navigating}
+            // Until the config arrives we don't know whether the bot check is on.
+            disabled={loading || navigating || config === null || (turnstileSiteKey !== null && !turnstileToken)}
             className="w-full py-2 bg-[var(--primary)] text-white rounded-lg font-medium hover:opacity-90 transition-opacity disabled:opacity-50"
           >
             {loading || navigating ? "Creating account..." : "Create Account"}

@@ -4,6 +4,7 @@ import { ConfigService } from "@nestjs/config";
 import type { Request, Response } from "express";
 import { Public, mcpOAuthEnabled } from "./common";
 import { getCurrency } from "./common/helpers/currency";
+import { turnstileEnabled } from "./common/helpers/turnstile";
 import { PrismaService } from "./prisma/prisma.service";
 import { BillingService } from "./billing/billing.service";
 
@@ -26,6 +27,7 @@ export class HealthController {
       signupEnabled: this.config.get("ALLOW_SIGNUPS") !== "false",
       currency: getCurrency(this.config),
       mcpOAuthEnabled: mcpOAuthEnabled(this.config),
+      turnstileSiteKey: turnstileEnabled(this.config) ? this.config.get<string>("TURNSTILE_SITE_KEY") : null,
     };
   }
 

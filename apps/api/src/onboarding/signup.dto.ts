@@ -84,4 +84,10 @@ export class SignupDto {
   @ValidateNested()
   @Type(() => SignupAttributionDto)
   attribution?: SignupAttributionDto;
+
+  /** Cloudflare Turnstile response; required when TURNSTILE_* keys are set. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(2048)
+  turnstileToken?: string;
 }

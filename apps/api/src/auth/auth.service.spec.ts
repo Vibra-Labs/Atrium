@@ -19,6 +19,7 @@ import { SessionCache } from "./session-cache";
 
 // Mutable so individual tests can flip the deploy between open and locked down.
 let allowSignups: string | undefined;
+let turnstileKeys: Record<string, string> = {};
 let webUrl: string = "http://localhost:3000";
 
 const mockConfig = {
@@ -26,6 +27,7 @@ const mockConfig = {
     if (key === "WEB_URL") return webUrl;
     if (key === "API_URL") return "http://localhost:3001";
     if (key === "ALLOW_SIGNUPS") return allowSignups;
+    if (key in turnstileKeys) return turnstileKeys[key];
     return fallback;
   }),
   getOrThrow: mock((key: string) => {
@@ -136,6 +138,58 @@ describe("AuthService", () => {
     mockMail.sendAuthEmail.mockClear();
     mockConfig.get.mockClear();
     allowSignups = undefined;
+    turnstileKeys = {};
+  });
+
+  describe("assertSignupBotCheck", () => {
+    const realFetch: typeof fetch = globalThis.fetch;
+    let siteverify: ReturnType<typeof mock>;
+
+    beforeEach(() => {
+      siteverify = mock(() => Promise.resolve({ ok: true, json: async () => ({ success: true }) } as Response));
+      globalThis.fetch = siteverify as unknown as typeof fetch;
+    });
+    afterEach(() => {
+      globalThis.fetch = realFetch;
+    });
+
+    const enable = (): void => {
+      turnstileKeys = { TURNSTILE_SITE_KEY: "site", TURNSTILE_SECRET_KEY: "secret" };
+    };
+
+    it("does nothing, and calls nobody, when Turnstile is not configured", async () => {
+      await service.assertSignupBotCheck("bot@example.com", new Headers());
+      expect(siteverify).not.toHaveBeenCalled();
+    });
+
+    it("refuses an email signup without a token", async () => {
+      enable();
+      await expect(service.assertSignupBotCheck("bot@example.com", new Headers())).rejects.toBeInstanceOf(APIError);
+      expect(siteverify).not.toHaveBeenCalled();
+    });
+
+    it("accepts a token Cloudflare confirms", async () => {
+      enable();
+      await service.assertSignupBotCheck("pat@example.com", new Headers({ "x-turnstile-token": "tok" }));
+      expect(siteverify).toHaveBeenCalledTimes(1);
+    });
+
+    it("refuses a token Cloudflare rejects", async () => {
+      enable();
+      siteverify.mockImplementation(() =>
+        Promise.resolve({ ok: true, json: async () => ({ success: false }) } as Response),
+      );
+      await expect(
+        service.assertSignupBotCheck("bot@example.com", new Headers({ "x-turnstile-token": "forged" })),
+      ).rejects.toBeInstanceOf(APIError);
+    });
+
+    it("lets an invited address accept its invitation without a check", async () => {
+      enable();
+      mockPrisma.invitation.findFirst.mockImplementationOnce(() => Promise.resolve({ id: "inv-1" }));
+      await service.assertSignupBotCheck("client@example.com", new Headers());
+      expect(siteverify).not.toHaveBeenCalled();
+    });
   });
 
   describe("maySignUp", () => {

@@ -23,6 +23,7 @@ import { publicApiUrl } from "../common/helpers/public-api-url";
 import { PrismaService } from "../prisma/prisma.service";
 import { RedditConversionsService } from "./reddit-conversions";
 import { SampleProjectService } from "./sample-project";
+import { TURNSTILE_HEADER } from "../common/helpers/turnstile";
 
 @Controller("onboarding")
 @Public()
@@ -61,6 +62,8 @@ export class OnboardingController {
         headers: {
           "Content-Type": "application/json",
           Origin: baseUrl,
+          // Better Auth's /sign-up/email checks it; see AuthService.assertSignupBotCheck.
+          ...(body.turnstileToken ? { [TURNSTILE_HEADER]: body.turnstileToken } : {}),
         },
         body: JSON.stringify({
           name: body.name,

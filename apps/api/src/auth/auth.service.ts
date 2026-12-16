@@ -48,7 +48,7 @@ import { hashOAuthToken, mcpOAuthUnavailableReason, mcpResourceUrl } from "../co
 import { isPrivilegedRole } from "../common/helpers/privileged-role";
 import { passkeyRelyingParty, passkeyUnavailableReason } from "../common/helpers/passkeys";
 import { SendLimiter } from "./send-limiter";
-import { googleCredentials, googleVouchesForEmail } from "./google";
+import { googleCredentials, googleVouchesForEmail, withoutProviderTokens } from "./google";
 import type { GoogleCredentials, GoogleEmailClaims } from "./google";
 import { SessionCache } from "./session-cache";
 import { credentialsResetLocation, firstProofErrorUrl, revokeUnprovenAccess } from "./unproven-access";
@@ -410,6 +410,11 @@ export class AuthService {
         },
       },
       databaseHooks: {
+        // Google is used only to sign in, so none of its tokens are stored (see withoutProviderTokens).
+        account: {
+          create: { before: async (account) => ({ data: withoutProviderTokens(account) }) },
+          update: { before: async (account) => ({ data: withoutProviderTokens(account) }) },
+        },
         user: {
           create: {
             // Every route that can mint a user funnels through here: the

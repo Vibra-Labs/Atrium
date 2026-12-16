@@ -151,6 +151,8 @@ describe("Google sign-in", () => {
     const user = await prisma.user.findFirst({ where: { email: "new@example.test" }, include: { accounts: true } });
     expect(user?.emailVerified).toBe(true);
     expect(user?.accounts.map((a) => a.providerId)).toEqual(["google"]);
+    // Sign-in only: none of Google's tokens are kept.
+    expect(user?.accounts[0]).toMatchObject({ accessToken: null, refreshToken: null, idToken: null });
   });
 
   it("signs an existing verified account in, linking Google to it", async () => {
@@ -163,6 +165,7 @@ describe("Google sign-in", () => {
     expect(result.location).toBe(`${WEB}/dashboard`);
     const accounts = await prisma.account.findMany({ where: { userId: existing.id } });
     expect(accounts.map((a) => a.providerId)).toEqual(["google"]);
+    expect(accounts[0]).toMatchObject({ accessToken: null, refreshToken: null, idToken: null });
   });
 
   it("won't link a personal Google account on another domain, which may outlive the mailbox", async () => {
@@ -183,6 +186,15 @@ describe("Google sign-in", () => {
     expect(result.signedIn).toBe(true);
     const user = await prisma.user.findFirst({ where: { email: "solo@agency.test" } });
     expect(user?.emailVerified).toBe(false);
+  });
+
+  it("keeps no Google tokens when a linked account signs in again", async () => {
+    stubGoogle({ sub: "g-7", email: "again@gmail.com", email_verified: true, name: "Again" });
+    expect((await signInWithGoogle(makeAuth())).signedIn).toBe(true);
+    expect((await signInWithGoogle(makeAuth())).signedIn).toBe(true);
+    const accounts = await prisma.account.findMany({ where: { accountId: "g-7" } });
+    expect(accounts).toHaveLength(1);
+    expect(accounts[0]).toMatchObject({ accessToken: null, refreshToken: null, idToken: null });
   });
 
   it("won't link to an account whose email was never confirmed", async () => {

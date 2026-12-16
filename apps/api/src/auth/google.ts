@@ -39,3 +39,19 @@ export function googleVouchesForEmail(claims: GoogleEmailClaims): boolean {
   const domain: string = claims.email.split("@").pop()?.toLowerCase() ?? "";
   return domain === "gmail.com" || domain === "googlemail.com";
 }
+
+const PROVIDER_TOKEN_FIELDS: readonly string[] = ["accessToken", "refreshToken", "idToken"];
+
+/**
+ * An account row without the tokens a sign-in provider returned. Atrium uses
+ * Google only to sign people in and never calls Google's APIs, so keeping the
+ * tokens would only give a database leak something more to expose. Fields the
+ * write didn't set stay unset.
+ */
+export function withoutProviderTokens<T extends Record<string, unknown>>(data: T): T {
+  const stripped: Record<string, unknown> = { ...data };
+  for (const field of PROVIDER_TOKEN_FIELDS) {
+    if (field in stripped) stripped[field] = null;
+  }
+  return stripped as T;
+}

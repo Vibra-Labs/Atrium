@@ -31,9 +31,12 @@ All notable changes to Atrium will be documented in this file.
 - The API refuses to start with the shipped placeholder auth secrets. `BETTER_AUTH_SECRETS` allows rotating the secret.
 - Bank-debit payments are marked paid only once Stripe confirms them.
 - The bundled Caddyfile no longer rewrites `Origin`.
+- A client can no longer choose its own IP with `X-Forwarded-For` to dodge per-IP rate limits. The API trusts one proxy by default (`TRUST_PROXY`), and Caddy in the Docker image reads forwarded addresses only from `TRUSTED_PROXIES`.
 - The Docker image no longer prints the database username and password at startup when `DATABASE_URL` points at an external database (including the standard `docker-compose.yml`). If you have shared startup logs from an earlier version (in an issue, a chat, or a log service), change your database password.
 
 ### Upgrading
+
+**Behind a reverse proxy, Cloudflare or a tunnel?** Set `TRUSTED_PROXIES` to your proxy's addresses (for example its Docker network subnet behind Coolify or Traefik), or every visitor shares one rate-limit bucket. Split deployments that trusted every proxy before should set `TRUST_PROXY` to their hop count. See [Client IP addresses](docs/configuration.md#client-ip-addresses).
 
 The first start of this version upgrades an existing database once: data in columns left over from old releases is moved to its new home, the schema is brought up to date without dropping anything that holds data, and the database is marked as migrated. If something would be dropped, the container exits and says what; back up, then pin your previous version or start once with `ATRIUM_ACCEPT_DATA_LOSS=true`. `SKIP_DB_PUSH` is now `SKIP_DB_MIGRATE` (the old name still works); if you apply the schema yourself, see the docs above.
 

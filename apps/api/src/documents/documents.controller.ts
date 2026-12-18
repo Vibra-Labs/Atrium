@@ -252,6 +252,16 @@ export class DocumentsController {
     return this.documentsService.findOne(id, orgId);
   }
 
+  @Get(":id/signers")
+  @Roles("owner", "admin")
+  @RequiresFeature("e_signatures")
+  listAssignableSigners(
+    @Param("id") id: string,
+    @CurrentOrg("id") orgId: string,
+  ) {
+    return this.documentsService.listAssignableSigners(id, orgId);
+  }
+
   @Put(":id/signature-fields")
   @Roles("owner", "admin")
   @RequiresFeature("e_signatures")

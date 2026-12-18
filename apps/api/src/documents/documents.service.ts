@@ -12,6 +12,7 @@ import { randomBytes, createHash } from "crypto";
 import { Readable } from "stream";
 import { createReadStream } from "fs";
 import type { DocumentResponse } from "@atrium/database";
+import { ROLES } from "@atrium/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   paginationArgs,
@@ -38,7 +39,7 @@ import {
   VIA_SIGNING_LINK,
 } from "./signing-link-audit";
 import type { SigningLinkContext } from "./signing-link-audit";
-import { canSignField } from "./signing-rules";
+import { canSignField, type AssignableSigners } from "./signing-rules";
 import { BillingService } from "../billing/billing.service";
 import { planFeatureMessage } from "../common/helpers/plan-feature";
 
@@ -677,6 +678,15 @@ export class DocumentsService {
       throw new BadRequestException("Signature fields can only be edited on draft documents");
     }
 
+    const assignees = fields.map((f) => f.assignedTo).filter((a): a is string => !!a);
+    if (assignees.length > 0) {
+      const { clients, staff } = await this.findAssignableSigners(doc);
+      const allowed = new Set([...clients, ...staff].map((s) => s.userId));
+      if (assignees.some((a) => !allowed.has(a))) {
+        throw new BadRequestException("A field is assigned to someone who is not a signer on this project");
+      }
+    }
+
     await this.prisma.$transaction(async (tx) => {
       await tx.signatureField.deleteMany({ where: { documentId: docId } });
       if (fields.length > 0) {
@@ -702,6 +712,38 @@ export class DocumentsService {
       where: { id: docId },
       include: DOCUMENT_FULL_INCLUDE,
     });
+  }
+
+  /** Who a signature field can be assigned to: the project's clients, or staff to countersign. */
+  async listAssignableSigners(docId: string, orgId: string): Promise<AssignableSigners> {
+    const doc = await this.prisma.document.findFirst({
+      where: { id: docId, organizationId: orgId },
+      select: { projectId: true, organizationId: true },
+    });
+    if (!doc) throw new NotFoundException("Document not found");
+    return this.findAssignableSigners(doc);
+  }
+
+  private async findAssignableSigners(doc: { projectId: string; organizationId: string }): Promise<AssignableSigners> {
+    const userSelect = { id: true, name: true, email: true } as const;
+    const [projectClients, staffMembers] = await Promise.all([
+      this.prisma.projectClient.findMany({
+        where: { projectId: doc.projectId },
+        select: { userId: true, user: { select: userSelect } },
+      }),
+      this.prisma.member.findMany({
+        where: { organizationId: doc.organizationId, role: { in: [ROLES.OWNER, ROLES.ADMIN] } },
+        select: { userId: true, role: true, user: { select: userSelect } },
+      }),
+    ]);
+    // Staff who were also added to the project as a client sign as staff.
+    const staffIds = new Set(staffMembers.map((m) => m.userId));
+    return {
+      clients: projectClients
+        .filter((c) => !staffIds.has(c.userId))
+        .map((c) => ({ userId: c.userId, name: c.user.name, email: c.user.email, role: ROLES.MEMBER })),
+      staff: staffMembers.map((m) => ({ userId: m.userId, name: m.user.name, email: m.user.email, role: m.role })),
+    };
   }
 
   async sign(

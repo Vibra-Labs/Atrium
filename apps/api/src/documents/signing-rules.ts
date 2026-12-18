@@ -19,3 +19,17 @@ export function canSignField(field: { assignedTo: string | null }, signer: Signe
   if (field.assignedTo) return field.assignedTo === signer.userId;
   return !signer.isStaff && signer.isProjectClient;
 }
+
+/** Someone a signature field can be assigned to. */
+export interface AssignableSigner {
+  userId: string;
+  name: string;
+  email: string;
+  /** "member" for a client; "owner" or "admin" for staff. */
+  role: string;
+}
+
+export interface AssignableSigners {
+  clients: AssignableSigner[];
+  staff: AssignableSigner[];
+}

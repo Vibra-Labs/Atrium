@@ -138,6 +138,7 @@ const mockPrisma = {
     findMany: mock((_args: unknown): Promise<unknown[]> => Promise.resolve([])),
   },
   projectClient: {
+    findMany: mock((_args: unknown): Promise<unknown[]> => Promise.resolve([])),
     findFirst: mock((_args: unknown): Promise<unknown> => Promise.resolve(null)),
     count: mock((): Promise<unknown> => Promise.resolve(1)),
   },
@@ -980,6 +981,58 @@ describe("DocumentsService", () => {
   // -------------------------------------------------------------------------
   // setSignatureFields()
   // -------------------------------------------------------------------------
+
+  describe("assignable signers", () => {
+    const OWNER_USER = "owner-1";
+
+    function setupSigners(): void {
+      mockPrisma.document.findFirst.mockReturnValue(Promise.resolve(makeDoc({ status: "draft" })));
+      mockPrisma.projectClient.findMany.mockReturnValue(Promise.resolve([
+        { userId: CLIENT_USER, user: { id: CLIENT_USER, name: "Test Client", email: "c@test.com" } },
+        // An owner who was also added to the project as a client is listed as staff only.
+        { userId: OWNER_USER, user: { id: OWNER_USER, name: "Olive Owner", email: "o@test.com" } },
+      ]));
+      mockPrisma.member.findMany.mockReturnValue(Promise.resolve([
+        { userId: OWNER_USER, role: "owner", user: { id: OWNER_USER, name: "Olive Owner", email: "o@test.com" } },
+        { userId: ADMIN_USER, role: "admin", user: { id: ADMIN_USER, name: "Ada Admin", email: "a@test.com" } },
+      ]));
+    }
+
+    it("lists the project's clients and the org's owners and admins", async () => {
+      setupSigners();
+
+      const signers = await service.listAssignableSigners(DOC_ID, ORG);
+
+      expect(signers.clients.map((c) => c.userId)).toEqual([CLIENT_USER]);
+      expect(signers.staff.map((c) => [c.userId, c.role])).toEqual([[OWNER_USER, "owner"], [ADMIN_USER, "admin"]]);
+      expect(mockPrisma.member.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { organizationId: ORG, role: { in: ["owner", "admin"] } } }),
+      );
+    });
+
+    it("refuses a field assigned to someone who is not a signer on the project", async () => {
+      setupSigners();
+
+      await expect(
+        service.setSignatureFields(DOC_ID, ORG, [
+          { pageNumber: 0, x: 0.1, y: 0.1, width: 0.2, height: 0.05, assignedTo: "stranger-1" },
+        ]),
+      ).rejects.toThrow("not a signer on this project");
+      expect(mockPrisma.signatureField.createMany).not.toHaveBeenCalled();
+    });
+
+    it("accepts fields for any client, a specific client and a staff countersigner", async () => {
+      setupSigners();
+
+      await service.setSignatureFields(DOC_ID, ORG, [
+        { pageNumber: 0, x: 0.1, y: 0.1, width: 0.2, height: 0.05 },
+        { pageNumber: 0, x: 0.1, y: 0.3, width: 0.2, height: 0.05, assignedTo: CLIENT_USER },
+        { pageNumber: 0, x: 0.1, y: 0.5, width: 0.2, height: 0.05, assignedTo: ADMIN_USER },
+      ]);
+
+      expect(mockPrisma.signatureField.createMany).toHaveBeenCalled();
+    });
+  });
 
   describe("setSignatureFields()", () => {
     const sampleFields = [

@@ -12,6 +12,8 @@ export interface SignInOptions {
   passkey: boolean;
   /** True when the operator set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, so the pages show "Continue with Google". */
   google: boolean;
+  /** True when some workspace has a verified SSO provider, so the login page offers "Sign in with SSO". */
+  sso: boolean;
 }
 
 @Controller("sign-in-options")
@@ -28,6 +30,7 @@ export class SignInOptionsController {
       magicLink: await this.authService.signInLinksAvailable(),
       passkey: passkeysEnabled(this.config),
       google: googleCredentials(this.config) !== null,
+      sso: await this.authService.ssoSignInAvailable(),
     };
   }
 }

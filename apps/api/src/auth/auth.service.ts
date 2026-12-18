@@ -979,6 +979,11 @@ export class AuthService {
     return stampFor({ path, currentSecondFactor, userHasTotp, sameUser });
   }
 
+  /** Whether any workspace can sign in with SSO yet: its provider's domain is verified. */
+  async ssoSignInAvailable(): Promise<boolean> {
+    return (await this.prisma.ssoProvider.count({ where: { domainVerified: true } })) > 0;
+  }
+
   /** Whether the workspace's plan includes SSO (always, with billing off). */
   async ssoOnPlan(organizationId: string): Promise<boolean> {
     return this.billingService.hasFeature(organizationId, "sso");

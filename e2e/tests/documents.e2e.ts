@@ -1228,18 +1228,18 @@ test.describe("Document access for portal clients", () => {
   });
 });
 
-test.describe.serial("Direct signing links are attributed in the audit trail", () => {
-  // pdf-lib parses this, so the server can stamp a date field into it.
-  const MINIMAL_PDF: string = [
-    "%PDF-1.4",
-    "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj",
-    "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj",
-    "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >> endobj",
-    "trailer << /Root 1 0 R >>",
-    "%%EOF",
-    "",
-  ].join("\n");
+// pdf-lib parses this, so the server can stamp a date field into it.
+const MINIMAL_PDF: string = [
+  "%PDF-1.4",
+  "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj",
+  "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj",
+  "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >> endobj",
+  "trailer << /Root 1 0 R >>",
+  "%%EOF",
+  "",
+].join("\n");
 
+test.describe.serial("Direct signing links are attributed in the audit trail", () => {
   interface AuditEventRow {
     action: string;
     detail: string | null;
@@ -1339,5 +1339,118 @@ test.describe.serial("Direct signing links are attributed in the audit trail", (
     await expect(portal.owner.getByRole("heading", { name: "Audit Trail" })).toBeVisible({ timeout: 10000 });
     await expect(portal.owner.getByTestId("audit-event-detail").filter({ hasText: /Signing link generated for/ })).toBeVisible();
     await expect(portal.owner.getByTestId("audit-event-detail").filter({ hasText: /issued by/ })).toBeVisible();
+  });
+});
+
+test.describe.serial("Staff sign only the fields assigned to them", () => {
+  let portal: PortalClientProject;
+  let documentId: string;
+  let clientFieldId: string;
+  let staffFieldId: string;
+
+  async function signAs(page: Page, headers: Record<string, string>, fieldId: string) {
+    return page.request.post(`${API}/documents/${documentId}/sign`, {
+      multipart: { method: "type", fieldId },
+      headers,
+    });
+  }
+
+  test.beforeAll(async ({ browser }) => {
+    test.setTimeout(120000);
+    portal = await createPortalClientProject(browser, "countersign", "Countersign E2E");
+    const { owner, ownerHeaders } = portal;
+    test.skip(!(await getPlanFeatures(owner.request)).e_signatures, "E-signatures need a paid plan");
+
+    const { body, boundary } = buildDocumentMultipart(portal.projectId, {
+      type: "contract",
+      title: "Countersign contract",
+      filename: "countersign.pdf",
+      content: MINIMAL_PDF,
+      requiresSignature: true,
+    });
+    const createRes = await owner.request.post(`${API}/documents`, {
+      data: body,
+      headers: { "Content-Type": `multipart/form-data; boundary=${boundary}`, ...ownerHeaders },
+    });
+    expect(createRes.status()).toBe(201);
+    documentId = ((await createRes.json()) as { id: string }).id;
+
+    const signersRes = await owner.request.get(`${API}/documents/${documentId}/signers`);
+    expect(signersRes.ok()).toBeTruthy();
+    const signers = (await signersRes.json()) as {
+      clients: { userId: string }[];
+      staff: { userId: string; role: string }[];
+    };
+    expect(signers.clients).toHaveLength(1);
+    const ownerUserId: string | undefined = signers.staff.find((s) => s.role === "owner")?.userId;
+    expect(ownerUserId).toBeTruthy();
+
+    const fieldsRes = await owner.request.put(`${API}/documents/${documentId}/signature-fields`, {
+      data: {
+        fields: [
+          { pageNumber: 0, x: 0.1, y: 0.8, width: 0.18, height: 0.035, type: "date" },
+          { pageNumber: 0, x: 0.6, y: 0.8, width: 0.18, height: 0.035, type: "date", assignedTo: ownerUserId },
+        ],
+      },
+      headers: ownerHeaders,
+    });
+    expect(fieldsRes.ok()).toBeTruthy();
+    const fields = ((await fieldsRes.json()) as { signatureFields: { id: string; assignedTo: string | null }[] }).signatureFields;
+    clientFieldId = fields.find((f) => !f.assignedTo)!.id;
+    staffFieldId = fields.find((f) => f.assignedTo === ownerUserId)!.id;
+
+    const sendRes = await owner.request.post(`${API}/documents/${documentId}/send`, { data: {}, headers: ownerHeaders });
+    expect(sendRes.ok()).toBeTruthy();
+  });
+
+  test.afterAll(async () => {
+    await portal?.close();
+  });
+
+  test("a field can't be assigned to someone outside the project", async () => {
+    const { body, boundary } = buildDocumentMultipart(portal.projectId, {
+      type: "contract",
+      title: "Stranger field",
+      filename: "stranger.pdf",
+      content: MINIMAL_PDF,
+      requiresSignature: true,
+    });
+    const createRes = await portal.owner.request.post(`${API}/documents`, {
+      data: body,
+      headers: { "Content-Type": `multipart/form-data; boundary=${boundary}`, ...portal.ownerHeaders },
+    });
+    const draftId: string = ((await createRes.json()) as { id: string }).id;
+
+    const res = await portal.owner.request.put(`${API}/documents/${draftId}/signature-fields`, {
+      data: { fields: [{ pageNumber: 0, x: 0.1, y: 0.8, width: 0.18, height: 0.035, type: "date", assignedTo: "not-a-user" }] },
+      headers: portal.ownerHeaders,
+    });
+    expect(res.status()).toBe(400);
+  });
+
+  test("the owner can't sign the client's field", async () => {
+    const res = await signAs(portal.owner, portal.ownerHeaders, clientFieldId);
+    expect(res.status()).toBe(403);
+    expect(await res.text()).toContain("This field is for a client to sign");
+  });
+
+  test("the client can't sign the owner's countersign field", async () => {
+    const clientHeaders: Record<string, string> = { "x-csrf-token": await getCsrfTokenFromContext(portal.client.context()) };
+    const res = await signAs(portal.client, clientHeaders, staffFieldId);
+    expect(res.status()).toBe(403);
+  });
+
+  test("the owner countersigns their own field, then the client signs theirs", async () => {
+    const ownerRes = await signAs(portal.owner, portal.ownerHeaders, staffFieldId);
+    expect(ownerRes.ok()).toBeTruthy();
+
+    const clientHeaders: Record<string, string> = { "x-csrf-token": await getCsrfTokenFromContext(portal.client.context()) };
+    const clientRes = await signAs(portal.client, clientHeaders, clientFieldId);
+    expect(clientRes.ok()).toBeTruthy();
+
+    const info = await portal.owner.request.get(`${API}/documents/${documentId}/signing-info`);
+    const body = (await info.json()) as { status: string; signableFieldIds: string[] };
+    expect(body.status).toBe("signed");
+    expect(body.signableFieldIds).toEqual([]);
   });
 });

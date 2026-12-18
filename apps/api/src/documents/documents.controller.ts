@@ -430,7 +430,7 @@ export class DocumentsController {
   ) {
     const { userId, document, signerRole } = await this.documentsService.validateAccessToken(token);
     // Track view for token-based access
-    this.documentsService.trackView(document.id, userId, document.organizationId, "member").catch(() => {});
+    this.documentsService.trackView(document.id, userId, document.organizationId, signerRole).catch(() => {});
     return this.documentsService.getSigningInfo(document.id, userId, document.organizationId, signerRole);
   }
 

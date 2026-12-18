@@ -147,8 +147,15 @@ export function SigningViewer({
     signingInfo.signatureFields.length > 0 &&
     signingInfo.signedFieldIds.length === signingInfo.signatureFields.length;
 
+  // Nothing left for this user, but other signers (a client or a countersigning staff member) still are.
+  const myPartDone =
+    !!signingInfo &&
+    !allSigned &&
+    signingInfo.signedFieldIds.length > 0 &&
+    signingInfo.signableFieldIds.length === 0;
+
   const handleClose = () => {
-    if (allSigned) onSigned();
+    if (allSigned || myPartDone) onSigned();
     onClose();
   };
 
@@ -266,7 +273,9 @@ export function SigningViewer({
           <p className="text-sm text-[var(--muted-foreground)]">
             {allSigned
               ? "All fields have been completed."
-              : "Click on the highlighted fields to complete them."}
+              : myPartDone
+                ? "You've completed your part. Waiting on the other signers."
+                : "Click on the highlighted fields to complete them."}
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -285,7 +294,7 @@ export function SigningViewer({
               Download Signed
             </button>
           )}
-          {allSigned ? (
+          {allSigned || myPartDone ? (
             <button
               onClick={handleClose}
               className="px-4 py-1.5 bg-[var(--primary)] text-white rounded-lg text-sm hover:opacity-90 transition-colors cursor-pointer"

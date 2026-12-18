@@ -30,6 +30,9 @@ CREATE UNIQUE INDEX "ssoProvider_providerId_key" ON "ssoProvider"("providerId");
 -- CreateIndex
 CREATE UNIQUE INDEX "ssoProvider_organizationId_key" ON "ssoProvider"("organizationId");
 
+-- CreateIndex
+CREATE UNIQUE INDEX "ssoProvider_domain_key" ON "ssoProvider"("domain");
+
 -- AddForeignKey
 ALTER TABLE "ssoProvider" ADD CONSTRAINT "ssoProvider_organizationId_fkey" FOREIGN KEY ("organizationId") REFERENCES "organization"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 

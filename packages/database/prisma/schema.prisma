@@ -1654,8 +1654,8 @@ model SsoProvider {
   userId         String
   providerId     String  @unique
   organizationId String? @unique
-  /// Email domain whose addresses this provider signs in, e.g. "example.com".
-  domain         String
+  /// Email domain whose addresses this provider signs in, e.g. "example.com". Unique: sign-in finds the provider by it.
+  domain         String  @unique
   domainVerified Boolean @default(false)
 
   organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)

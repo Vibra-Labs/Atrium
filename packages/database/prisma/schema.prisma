@@ -59,7 +59,7 @@ model Session {
   /// When this session's passkey ceremony happened (passkey sign-in only). Proof for "confirm with your passkey".
   passkeyVerifiedAt    DateTime?
   /// "sso" when the session came from the workspace's single sign-on provider, otherwise null.
-  signInMethod         String?
+  ssoWorkspaceId       String?
 
   oauthRefreshTokens OauthRefreshToken[]
   oauthAccessTokens  OauthAccessToken[]

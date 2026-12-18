@@ -14,21 +14,37 @@ export type SsoResolveRejectCode = SsoRejectCode | "SSO_SEAT_LIMIT";
 
 type Billing = Pick<BillingService, "hasFeature" | "assertPlanLimit">;
 
-/** What one SSO callback leaves to do once Better Auth's transaction is over. */
-interface Aftermath {
+/** What the resolver needs about the workspace, loaded before Better Auth's transaction opens. */
+interface WorkspaceFacts {
+  providerId: string;
+  organizationId: string;
+  provider: { domain: string; domainVerified: boolean; organizationId: string | null } | null;
+  groupRule: SsoGroupRule | null;
+  planAllowsSso: boolean;
+  seatAvailable: boolean;
+}
+
+/** One auth request: what its SSO callback needs, and what it leaves to do once the transaction is over. */
+interface CallbackStore {
+  workspace: WorkspaceFacts | null;
   removeMemberIds: string[];
 }
 
+const CALLBACK_PATH: RegExp = /\/sso\/callback\/([^/]+)$/;
+
 /**
  * Better Auth's `resolveUser` for the SSO plugin: applies decideSsoAccess to a
- * verified sign-in. Runs inside the plugin's transaction, so writes go through
- * `context.database`; a refusal rolls them all back. Removing a member who left
- * the admin group must survive that rollback, so it is queued and applied by
- * `around` after the request.
+ * verified sign-in. Runs inside the plugin's transaction, so it reads the
+ * person and writes through `context.database` only (a second connection
+ * there could wait on a pool the transactions already hold); a refusal rolls
+ * the writes back. The workspace's provider, settings, plan and seats aren't
+ * Better Auth models, so `around` loads them before the transaction opens.
+ * Removing a member who left the admin group must survive the rollback, so it
+ * is queued and applied by `around` after the request.
  */
 export class SsoAccessResolver {
   private readonly logger = new Logger(SsoAccessResolver.name);
-  private readonly aftermath = new AsyncLocalStorage<Aftermath>();
+  private readonly store = new AsyncLocalStorage<CallbackStore>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -36,10 +52,14 @@ export class SsoAccessResolver {
     private readonly sessionCache: Pick<SessionCache, "deleteUser">,
   ) {}
 
-  /** Runs one auth request, then applies what its SSO callback queued. */
-  async around<T>(fn: () => Promise<T>): Promise<T> {
-    const store: Aftermath = { removeMemberIds: [] };
-    const result: T = await this.aftermath.run(store, fn);
+  /** Runs one auth request at `path`, then applies what its SSO callback queued. */
+  async around<T>(fn: () => Promise<T>, path: string): Promise<T> {
+    const providerId: string | undefined = CALLBACK_PATH.exec(path)?.[1];
+    const store: CallbackStore = {
+      workspace: providerId ? await this.loadWorkspace(decodeURIComponent(providerId)) : null,
+      removeMemberIds: [],
+    };
+    const result: T = await this.store.run(store, fn);
     for (const memberId of store.removeMemberIds) {
       try {
         await this.removeGroupAdmin(memberId);
@@ -60,59 +80,95 @@ export class SsoAccessResolver {
     }
   }
 
+  private async loadWorkspace(providerId: string): Promise<WorkspaceFacts | null> {
+    const organizationId: string | null = workspaceIdFromProviderId(providerId);
+    if (!organizationId) return null;
+    try {
+      const [provider, settings, planAllowsSso, seatAvailable] = await Promise.all([
+        this.prisma.ssoProvider.findUnique({
+          where: { providerId },
+          select: { domain: true, domainVerified: true, organizationId: true },
+        }),
+        this.prisma.systemSettings.findUnique({
+          where: { organizationId },
+          select: { ssoAdminGroup: true, ssoGroupClaim: true },
+        }),
+        this.billing.hasFeature(organizationId, "sso"),
+        this.withinSeatLimit(organizationId),
+      ]);
+      const groupRule: SsoGroupRule | null = settings?.ssoAdminGroup
+        ? { group: settings.ssoAdminGroup, claim: settings.ssoGroupClaim }
+        : null;
+      return { providerId, organizationId, provider, groupRule, planAllowsSso, seatAvailable };
+    } catch (err) {
+      // The resolver then fails the sign-in rather than guess.
+      this.logger.error(`Could not load workspace ${organizationId} for an SSO sign-in`, err);
+      return null;
+    }
+  }
+
   private async resolveOrThrow(
     input: SSOUserResolutionInput,
     context: SSOUserResolutionContext,
   ): Promise<SSOUserResolution> {
-    const organizationId: string | null = workspaceIdFromProviderId(input.providerId);
-    if (!organizationId) return reject("SSO_NOT_STAFF");
+    if (!workspaceIdFromProviderId(input.providerId)) return reject("SSO_NOT_STAFF");
+    const workspace: WorkspaceFacts | null | undefined = this.store.getStore()?.workspace;
+    if (!workspace || workspace.providerId !== input.providerId) {
+      throw new Error(`The workspace for ${input.providerId} was not loaded before its SSO callback`);
+    }
+    const { organizationId, provider } = workspace;
+    if (!provider || provider.organizationId !== organizationId) return reject("SSO_NOT_STAFF");
     const email: string = input.providerUser.email.trim().toLowerCase();
 
-    const [provider, settings, planAllowsSso, user] = await Promise.all([
-      this.prisma.ssoProvider.findUnique({
-        where: { providerId: input.providerId },
-        select: { domain: true, domainVerified: true, organizationId: true },
-      }),
-      this.prisma.systemSettings.findUnique({
-        where: { organizationId },
-        select: { ssoAdminGroup: true, ssoGroupClaim: true },
-      }),
-      this.billing.hasFeature(organizationId, "sso"),
-      this.prisma.user.findUnique({ where: { email }, select: { id: true } }),
-    ]);
-    if (!provider || provider.organizationId !== organizationId) return reject("SSO_NOT_STAFF");
-    const membership = user
-      ? await this.prisma.member.findFirst({
-          where: { organizationId, userId: user.id },
-          select: { id: true, role: true, ssoProvisioned: true },
-        })
-      : null;
+    const user: { id: string; emailVerified: boolean } | null = await context.database.findOne({
+      model: "user",
+      where: [{ field: "email", value: email }],
+    });
+    const [membership, account] = user
+      ? await Promise.all([
+          context.database.findOne<{ id: string; role: string; ssoProvisioned?: boolean | null }>({
+            model: "member",
+            where: [
+              { field: "organizationId", value: organizationId },
+              { field: "userId", value: user.id },
+            ],
+          }),
+          context.database.findOne<{ accountId: string }>({
+            model: "account",
+            where: [
+              { field: "userId", value: user.id },
+              { field: "providerId", value: input.providerId },
+            ],
+          }),
+        ])
+      : [null, null];
 
-    const groupRule: SsoGroupRule | null = settings?.ssoAdminGroup
-      ? { group: settings.ssoAdminGroup, claim: settings.ssoGroupClaim }
-      : null;
     const claims: Record<string, unknown> =
       input.protocol === "oidc" ? { ...input.verifiedIdTokenClaims, ...input.providerClaims } : {};
 
     const decision: SsoAccessDecision = decideSsoAccess({
       email,
-      provider,
-      planAllowsSso,
+      provider: { domain: provider.domain, domainVerified: provider.domainVerified },
+      planAllowsSso: workspace.planAllowsSso,
       claims,
-      groupRule,
-      user,
-      membership,
+      groupRule: workspace.groupRule,
+      user: user ? { id: user.id, emailVerified: user.emailVerified === true } : null,
+      membership: membership
+        ? { id: membership.id, role: membership.role, ssoProvisioned: membership.ssoProvisioned === true }
+        : null,
+      subject: input.accountKey.accountId,
+      linkedSubject: account?.accountId ?? null,
     });
 
     switch (decision.kind) {
       case "link":
         return { action: "link", userId: decision.userId, profile: "preserve" };
       case "reject":
-        if (decision.removeMembershipId) this.aftermath.getStore()?.removeMemberIds.push(decision.removeMembershipId);
+        if (decision.removeMembershipId) this.store.getStore()?.removeMemberIds.push(decision.removeMembershipId);
         return reject(decision.code);
       case "add-admin":
       case "create-admin": {
-        if (!(await this.withinSeatLimit(organizationId))) return reject("SSO_SEAT_LIMIT");
+        if (!workspace.seatAvailable) return reject("SSO_SEAT_LIMIT");
         const userId: string =
           decision.kind === "add-admin"
             ? decision.userId

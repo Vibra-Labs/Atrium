@@ -7,7 +7,10 @@ export type SsoRejectCode =
   | "SSO_NOT_ON_PLAN"
   | "SSO_EMAIL_DOMAIN"
   | "SSO_NOT_STAFF"
-  | "SSO_NOT_IN_GROUP";
+  | "SSO_NOT_IN_GROUP"
+  | "SSO_EMAIL_UNVERIFIED"
+  | "SSO_ACCOUNT_MISMATCH"
+  | "SSO_EMAIL_UNCONFIRMED";
 
 export interface SsoGroupRule {
   /** The claim that lists the person's groups, e.g. "groups". */
@@ -25,9 +28,13 @@ export interface SsoAccessInput {
   claims: Record<string, unknown>;
   groupRule: SsoGroupRule | null;
   /** The Atrium user with that email, if any. */
-  user: { id: string } | null;
+  user: { id: string; emailVerified: boolean } | null;
   /** That user's membership of the provider's workspace, if any. */
   membership: { id: string; role: string; ssoProvisioned: boolean } | null;
+  /** The identity provider's id for the person signing in (`sub`). */
+  subject: string;
+  /** The provider id already linked to that user through this provider, if any. */
+  linkedSubject: string | null;
 }
 
 export type SsoAccessDecision =
@@ -41,6 +48,11 @@ export function emailOnDomain(email: string, domain: string): boolean {
   const at: number = email.lastIndexOf("@");
   if (at < 1) return false;
   return email.slice(at + 1).trim().toLowerCase() === domain.trim().toLowerCase();
+}
+
+/** Whether the provider said outright that it hasn't verified the address. */
+function emailUnverified(claims: Record<string, unknown>): boolean {
+  return claims.email_verified === false || claims.email_verified === "false";
 }
 
 /** Whether the claim names the group. Accepts a list of strings or a single string. */
@@ -62,6 +74,12 @@ export function decideSsoAccess(input: SsoAccessInput): SsoAccessDecision {
   if (!input.planAllowsSso) return { kind: "reject", code: "SSO_NOT_ON_PLAN" };
   // Domain proof is what makes the provider's say-so about an address trustworthy.
   if (!emailOnDomain(input.email, input.provider.domain)) return { kind: "reject", code: "SSO_EMAIL_DOMAIN" };
+  // Some providers let people edit their own address; an unverified one could name anyone.
+  if (emailUnverified(input.claims)) return { kind: "reject", code: "SSO_EMAIL_UNVERIFIED" };
+  // Once linked, an account answers only to that person at the provider, whatever address another claims.
+  if (input.linkedSubject !== null && input.linkedSubject !== input.subject) {
+    return { kind: "reject", code: "SSO_ACCOUNT_MISMATCH" };
+  }
 
   const grouped: boolean = input.groupRule !== null && inGroup(input.claims, input.groupRule);
   const membership = input.membership;
@@ -74,5 +92,8 @@ export function decideSsoAccess(input: SsoAccessInput): SsoAccessDecision {
   }
   // A portal client is never promoted by the identity provider.
   if (membership || !grouped) return { kind: "reject", code: "SSO_NOT_STAFF" };
-  return input.user ? { kind: "add-admin", userId: input.user.id } : { kind: "create-admin" };
+  if (!input.user) return { kind: "create-admin" };
+  // Someone else may have signed up with this address and still hold a password for it.
+  if (!input.user.emailVerified) return { kind: "reject", code: "SSO_EMAIL_UNCONFIRMED" };
+  return { kind: "add-admin", userId: input.user.id };
 }

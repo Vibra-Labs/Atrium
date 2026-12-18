@@ -1,19 +1,26 @@
 import { describe, expect, it } from "bun:test";
-import { providerIdForWorkspace, signInMethodFor, workspaceIdFromProviderId } from "./sso-session";
+import { providerIdForWorkspace, ssoWorkspaceFor, workspaceIdFromProviderId } from "./sso-session";
 
-describe("signInMethodFor", () => {
-  it("marks a session created by the SSO callback", () => {
-    expect(signInMethodFor({ path: "/sso/callback/ws-1", currentSignInMethod: null })).toBe("sso");
+describe("ssoWorkspaceFor", () => {
+  it("records the workspace whose provider the SSO callback came through", () => {
+    expect(ssoWorkspaceFor({ path: "/sso/callback/ws-1", providerId: "ws-1", currentSsoWorkspaceId: null })).toBe("1");
+  });
+
+  it("records nothing for a callback whose provider is not Atrium's", () => {
+    expect(ssoWorkspaceFor({ path: "/sso/callback/okta", providerId: "okta", currentSsoWorkspaceId: null })).toBeNull();
+    expect(ssoWorkspaceFor({ path: "/sso/callback/ws-1", providerId: null, currentSsoWorkspaceId: null })).toBeNull();
   });
 
   it("leaves other sign-ins unmarked", () => {
-    expect(signInMethodFor({ path: "/sign-in/email", currentSignInMethod: null })).toBeNull();
-    expect(signInMethodFor({ path: "/callback/google", currentSignInMethod: null })).toBeNull();
-    expect(signInMethodFor({ path: "/magic-link/verify", currentSignInMethod: "sso" })).toBeNull();
-    expect(signInMethodFor({ path: "/passkey/verify-authentication", currentSignInMethod: "sso" })).toBeNull();
+    expect(ssoWorkspaceFor({ path: "/sign-in/email", providerId: null, currentSsoWorkspaceId: null })).toBeNull();
+    expect(ssoWorkspaceFor({ path: "/callback/google", providerId: null, currentSsoWorkspaceId: null })).toBeNull();
+    expect(ssoWorkspaceFor({ path: "/magic-link/verify", providerId: null, currentSsoWorkspaceId: "1" })).toBeNull();
+    expect(
+      ssoWorkspaceFor({ path: "/passkey/verify-authentication", providerId: null, currentSsoWorkspaceId: "1" }),
+    ).toBeNull();
   });
 
-  it("carries SSO into the session that replaces it after a step-up or a security change", () => {
+  it("carries the SSO workspace into the session that replaces it after a step-up or a security change", () => {
     for (const path of [
       "/two-factor/verify-totp",
       "/two-factor/verify-backup-code",
@@ -21,12 +28,14 @@ describe("signInMethodFor", () => {
       "/two-factor/disable",
       "/change-password",
     ]) {
-      expect(signInMethodFor({ path, currentSignInMethod: "sso" })).toBe("sso");
+      expect(ssoWorkspaceFor({ path, providerId: null, currentSsoWorkspaceId: "1" })).toBe("1");
     }
   });
 
   it("does not carry another user's SSO", () => {
-    expect(signInMethodFor({ path: "/two-factor/verify-totp", currentSignInMethod: "sso", sameUser: false })).toBeNull();
+    expect(
+      ssoWorkspaceFor({ path: "/two-factor/verify-totp", providerId: null, currentSsoWorkspaceId: "1", sameUser: false }),
+    ).toBeNull();
   });
 });
 

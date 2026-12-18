@@ -490,7 +490,7 @@ describe("SessionMiddleware cookie session", () => {
   const ADMIN = { id: "m1", userId: "u1", organizationId: "org1", role: "admin", createdAt: new Date() };
 
   it("marks an admin of a workspace that requires SSO, on a password session, and never caches it", async () => {
-    const { mw, prisma, getSession } = cookieBuild(ADMIN, { signInMethod: null });
+    const { mw, prisma, getSession } = cookieBuild(ADMIN, { ssoWorkspaceId: null });
     prisma.systemSettings.findUnique.mockImplementation(() =>
       Promise.resolve({ requireTwoFactor: false, requireSso: true }),
     );
@@ -501,10 +501,10 @@ describe("SessionMiddleware cookie session", () => {
     expect(getSession).toHaveBeenCalledTimes(2);
   });
 
-  it("does not hold an SSO session, an owner, or a workspace whose plan lost SSO", async () => {
+  it("does not hold a session from this workspace's SSO, an owner, or a workspace whose plan lost SSO", async () => {
     const settings = () => Promise.resolve({ requireTwoFactor: false, requireSso: true });
 
-    const sso = cookieBuild(ADMIN, { signInMethod: "sso" });
+    const sso = cookieBuild(ADMIN, { ssoWorkspaceId: "org1" });
     sso.prisma.systemSettings.findUnique.mockImplementation(settings);
     const r1 = req({}, COOKIE) as Request & Record<string, any>;
     await sso.mw.use(r1, {} as Response, noop());
@@ -525,7 +525,17 @@ describe("SessionMiddleware cookie session", () => {
     expect(r3.ssoOwed).toBe(false);
   });
 
-  it("looks up whether an admin owes SSO in any workspace, on auth routes and non-SSO sessions only", async () => {
+  it("holds an admin whose session came from another workspace's SSO", async () => {
+    const { mw, prisma } = cookieBuild(ADMIN, { ssoWorkspaceId: "org2" });
+    prisma.systemSettings.findUnique.mockImplementation(() =>
+      Promise.resolve({ requireTwoFactor: false, requireSso: true }),
+    );
+    const r = req({}, COOKIE) as Request & Record<string, unknown>;
+    await mw.use(r, {} as Response, noop());
+    expect(r.ssoOwed).toBe(true);
+  });
+
+  it("looks up whether an admin owes SSO in another workspace, on auth routes", async () => {
     const { mw, prisma } = cookieBuild();
     prisma.member.findMany.mockImplementation(() => Promise.resolve([{ organizationId: "org2" }]));
     const authReq = req({}, COOKIE, "10.0.0.1", "/api/auth/organization/invite-member") as Request & Record<string, any>;
@@ -533,11 +543,14 @@ describe("SessionMiddleware cookie session", () => {
     expect(authReq.ssoOwedElsewhere).toBe(true);
     expect(authReq.sessionLookupFailed).toBeUndefined();
 
-    const viaSso = cookieBuild(undefined, { signInMethod: "sso" });
+    // The workspace whose SSO signed the session in is left out of the lookup.
+    const viaSso = cookieBuild(undefined, { ssoWorkspaceId: "org2" });
     const ssoReq = req({}, COOKIE, "10.0.0.1", "/api/auth/organization/invite-member") as Request & Record<string, any>;
     await viaSso.mw.use(ssoReq, {} as Response, noop());
-    expect(ssoReq.ssoOwedElsewhere).toBeUndefined();
-    expect(viaSso.prisma.member.findMany).not.toHaveBeenCalled();
+    expect(ssoReq.ssoOwedElsewhere).toBe(false);
+    expect((viaSso.prisma.member.findMany.mock.calls[0] as unknown[])[0]).toMatchObject({
+      where: { userId: "u1", organizationId: { not: "org2" } },
+    });
   });
 
   it("reads the active organization and the caller's own member row directly", async () => {

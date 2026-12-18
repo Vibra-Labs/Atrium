@@ -8,6 +8,11 @@ const MESSAGES: Record<string, string> = {
   SSO_NOT_ON_PLAN: "Single sign-on isn't included in this workspace's plan. Ask the owner, or sign in another way.",
   SSO_SEAT_LIMIT: "The workspace has no free seats for another admin. Ask the owner to free one or upgrade.",
   SSO_DOMAIN_NOT_VERIFIED: "Single sign-on setup isn't finished for this workspace. Ask the owner to verify the domain.",
+  SSO_EMAIL_UNVERIFIED: "Your company account hasn't verified its email address. Ask your IT team.",
+  SSO_ACCOUNT_MISMATCH:
+    "This Atrium account is linked to a different person at your company's sign-in. Ask your IT team or the workspace owner.",
+  SSO_EMAIL_UNCONFIRMED:
+    "An Atrium account with this address hasn't confirmed its email. Confirm your email from the Atrium login page first, or ask the owner to invite you.",
 };
 
 /** Plain words for the `error` Better Auth puts on the SSO error redirect. */

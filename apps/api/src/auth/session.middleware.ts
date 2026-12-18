@@ -275,7 +275,8 @@ export class SessionMiddleware implements NestMiddleware {
               role: member.role,
               requireSso: settings?.requireSso === true,
               planAllowsSso: true,
-              signInMethod: authReq.session?.signInMethod,
+              organizationId: activeOrgId,
+              ssoWorkspaceId: authReq.session?.ssoWorkspaceId,
             }) && (await this.authService.ssoOnPlan(activeOrgId));
           // Cookie sessions only: an API key or MCP client is not a person visiting.
           void this.lastSeen.touch(member.id);
@@ -287,11 +288,12 @@ export class SessionMiddleware implements NestMiddleware {
       if (isAuthRoute && session && authReq.user && !hasSecondFactor(authReq.user)) {
         authReq.staffInRequiringWorkspace = await isStaffInRequiringWorkspace(this.prisma, session.user.id);
       }
-      if (isAuthRoute && session && authReq.session?.signInMethod !== "sso") {
+      if (isAuthRoute && session) {
         authReq.ssoOwedElsewhere = await adminInSsoRequiringWorkspace(
           this.prisma,
           (orgId: string) => this.authService.ssoOnPlan(orgId),
           session.user.id,
+          authReq.session?.ssoWorkspaceId ?? null,
         );
       }
 

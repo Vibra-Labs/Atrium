@@ -24,33 +24,37 @@ type Row = {
   domainVerified: boolean;
 } | null;
 
-function build(existing: Row = null) {
+type Holder = { id: string; providerId: string; organizationId: string } | null;
+
+function build(existing: Row = null, holder: Holder = null) {
   let provider: Row = existing;
   let settings: { requireSso: boolean; ssoAdminGroup: string | null; ssoGroupClaim: string } | null = null;
   const ops: string[] = [];
   const prisma = {
     ssoProvider: {
       findUnique: mock(async () => provider),
+      // Another workspace's claim on the domain.
+      findFirst: mock(async () => holder),
       upsert: mock(async (args: { create: Record<string, unknown>; update: Record<string, unknown> }) => {
         ops.push("provider.upsert");
         provider = provider
           ? ({ ...provider, ...args.update } as Row)
-          : ({ ...(args.create as object), domainVerified: false } as Row);
+          : ({ domainVerified: false, ...(args.create as object) } as Row);
         return provider;
       }),
       updateMany: mock(async (args: { data: { domainVerified: boolean } }) => {
         if (provider) provider = { ...provider, ...args.data };
         return { count: 1 };
       }),
-      deleteMany: mock(async () => {
-        ops.push("provider.delete");
-        provider = null;
+      deleteMany: mock(async (args: { where: Record<string, unknown> }) => {
+        ops.push(`provider.delete ${JSON.stringify(args.where)}`);
+        if (!args.where.id) provider = null;
         return { count: 1 };
       }),
     },
     account: {
-      deleteMany: mock(async () => {
-        ops.push("accounts.delete");
+      deleteMany: mock(async (args: { where: Record<string, unknown> }) => {
+        ops.push(args.where.providerId === "ws-org1" ? "accounts.delete" : `accounts.delete ${JSON.stringify(args.where)}`);
         return { count: 1 };
       }),
     },
@@ -61,7 +65,8 @@ function build(existing: Row = null) {
         return settings;
       }),
       updateMany: mock(async (args: { data: Record<string, unknown> }) => {
-        ops.push(`settings.${Object.keys(args.data).join(",")}`);
+        const where = (args as { where?: { organizationId?: string } }).where;
+        ops.push(`settings.${Object.keys(args.data).join(",")}${where?.organizationId === "org1" ? "" : ` ${where?.organizationId}`}`);
         if (settings) settings = { ...settings, ...args.data } as never;
         return { count: 1 };
       }),
@@ -180,6 +185,38 @@ describe("SsoService", () => {
     ).rejects.toBeInstanceOf(ConflictException);
   });
 
+  describe("a domain another workspace holds", () => {
+    const other: Holder = { id: "p2", providerId: "ws-org2", organizationId: "org2" };
+    const save = (service: SsoService) =>
+      service.saveProvider("org1", "owner1", { issuer: ISSUER, clientId: "c", clientSecret: "s", domain: "acme.com" });
+
+    it("is refused with the TXT record that would prove it, and nothing is saved", async () => {
+      const { service, prisma } = build(null, other);
+      const err: unknown = await save(service).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ConflictException);
+      expect((err as Error).message).toContain("_atrium-verify.acme.com");
+      expect((err as Error).message).toMatch(/atrium-verify=[0-9a-f]{32}/);
+      expect(prisma.ssoProvider.upsert).not.toHaveBeenCalled();
+    });
+
+    it("is taken over, already verified, once this workspace's TXT record is there", async () => {
+      const { service, network, ops } = build(null, other);
+      const refused: unknown = await save(service).catch((e: unknown) => e);
+      const value: string = /atrium-verify=[0-9a-f]{32}/.exec((refused as Error).message)?.[0] ?? "";
+      network.resolveTxt.mockImplementation(async () => [[value]]);
+
+      const state = await save(service);
+      expect(state.provider).toMatchObject({ domain: "acme.com", domainVerified: true, verification: null });
+      expect(ops).toEqual([
+        'provider.delete {"id":"p2"}',
+        'accounts.delete {"providerId":"ws-org2"}',
+        "settings.requireSso org2",
+        "provider.upsert",
+        "settings.requireSso",
+      ]);
+    });
+  });
+
   it("re-verifies a new domain and drops the requirement admins could no longer meet", async () => {
     const { service, prisma, ops } = build(saved);
     await service.saveProvider("org1", "owner1", { issuer: ISSUER, clientId: "client-1", domain: "acme.io" });
@@ -235,7 +272,7 @@ describe("SsoService", () => {
   it("removes the provider, its links and the requirement together", async () => {
     const { service, ops } = build(saved);
     const state = await service.removeProvider("org1", "owner1");
-    expect(ops).toEqual(["provider.delete", "accounts.delete", "settings.requireSso"]);
+    expect(ops).toEqual(['provider.delete {"organizationId":"org1"}', "accounts.delete", "settings.requireSso"]);
     expect(state.provider).toBeNull();
   });
 

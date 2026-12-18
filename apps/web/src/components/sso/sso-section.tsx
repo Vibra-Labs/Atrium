@@ -295,8 +295,9 @@ export function SsoSection(): React.ReactElement | null {
               Require admins to sign in with SSO
             </label>
             <p className="text-xs text-[var(--muted-foreground)]">
-              Admins who signed in another way are asked to sign in again with SSO. Owners can always sign in with
-              their password, so you can&apos;t lock yourself out.
+              Admins who signed in another way are asked to sign in again with SSO. Admins whose email isn&apos;t on{" "}
+              {provider.domain} won&apos;t be able to get in. Owners can always sign in with their password, so you
+              can&apos;t lock yourself out.
             </p>
           </div>
 
@@ -316,8 +317,9 @@ export function SsoSection(): React.ReactElement | null {
           >
             <p className="text-sm font-medium">Add admins automatically from a group (optional)</p>
             <p className="text-xs text-[var(--muted-foreground)]">
-              People in this group at your identity provider become admins the first time they sign in with SSO, and
-              lose access when they leave it. Your provider must include groups in the ID token. Microsoft Entra
+              People in this group at your identity provider become admins the first time they sign in with SSO. If
+              they leave the group, they&apos;re removed the next time they sign in with SSO; to cut someone off at
+              once, also remove them from the team in Atrium. Your provider must include groups in the ID token. Microsoft Entra
               sends group IDs unless set up otherwise; Google Workspace doesn&apos;t send groups.
             </p>
             <div className="grid gap-2 sm:grid-cols-2">

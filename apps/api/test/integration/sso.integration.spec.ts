@@ -188,7 +188,7 @@ describe("SSO sign-in", () => {
     expect(result.location).toBe(`${WEB}/dashboard`);
     expect(result.signedIn).toBe(true);
     const session = await prisma.session.findFirstOrThrow({ where: { userId: "ana" } });
-    expect(session.signInMethod).toBe("sso");
+    expect(session.ssoWorkspaceId).toBe(ORG);
     expect(session.activeOrganizationId).toBe(ORG);
     const account = await prisma.account.findFirstOrThrow({ where: { userId: "ana" } });
     expect(account.providerId).toBe(PROVIDER_ID);
@@ -303,10 +303,52 @@ describe("SSO sign-in", () => {
       expect(ana.signedIn).toBe(true);
       expect(await prisma.member.count({ where: { userId: "ana" } })).toBe(1);
     });
+
+    it("won't make an account whose email nobody confirmed an admin", async () => {
+      await setUpProvider();
+      // Someone signed up with the address first and may still hold a password for it.
+      await prisma.user.create({ data: { id: "squatter", email: "nia@acme.test", name: "x", emailVerified: false } });
+      stubProvider({ email: "nia@acme.test", groups: ["atrium staff"] });
+
+      const result: SsoResult = await signInWithSso(makeAuth(), "nia@acme.test");
+
+      expect(result.location).toContain("error=SSO_EMAIL_UNCONFIRMED");
+      expect(result.signedIn).toBe(false);
+      expect(await prisma.member.count({ where: { userId: "squatter" } })).toBe(0);
+    });
+  });
+
+  it("refuses an address the provider says it hasn't verified", async () => {
+    await setUpProvider();
+    await addUser("ana", "ana@acme.test", "owner");
+    stubProvider({ email: "ana@acme.test", email_verified: false });
+
+    const result: SsoResult = await signInWithSso(makeAuth(), "ana@acme.test");
+
+    expect(result.location).toContain("error=SSO_EMAIL_UNVERIFIED");
+    expect(result.signedIn).toBe(false);
+  });
+
+  it("answers only to the person first linked, whatever address someone else at the provider claims", async () => {
+    await setUpProvider();
+    await addUser("ana", "ana@acme.test", "owner");
+    const service: AuthService = makeAuth();
+    stubProvider({ email: "ana@acme.test", sub: "ana-at-idp" });
+    expect((await signInWithSso(service, "ana@acme.test")).signedIn).toBe(true);
+
+    // Another person at the provider changes their own address to the owner's.
+    stubProvider({ email: "ana@acme.test", sub: "intruder-at-idp" });
+    const intruder: SsoResult = await signInWithSso(service, "ana@acme.test");
+
+    expect(intruder.location).toContain("error=SSO_ACCOUNT_MISMATCH");
+    expect(intruder.signedIn).toBe(false);
+    expect(await prisma.account.findMany({ where: { userId: "ana" }, select: { accountId: true } })).toEqual([
+      { accountId: "ana-at-idp" },
+    ]);
   });
 
   it("keeps the SSO mark when the session is replaced by a TOTP step-up", async () => {
-    // Covered by signInMethodFor's unit tests for the path rule; here, that the
+    // Covered by ssoWorkspaceFor's unit tests for the path rule; here, that the
     // session.create hook reads the current session's mark at all.
     await setUpProvider();
     await addUser("ana", "ana@acme.test", "admin");
@@ -314,6 +356,6 @@ describe("SSO sign-in", () => {
     const result: SsoResult = await signInWithSso(makeAuth(), "ana@acme.test");
     expect(result.sessionToken).not.toBeNull();
     const session = await prisma.session.findFirstOrThrow({ where: { userId: "ana" } });
-    expect(session.signInMethod).toBe("sso");
+    expect(session.ssoWorkspaceId).toBe(ORG);
   });
 });

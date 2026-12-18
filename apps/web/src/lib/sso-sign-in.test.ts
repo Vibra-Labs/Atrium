@@ -13,6 +13,9 @@ describe("ssoErrorMessage", () => {
     expect(ssoErrorMessage("SSO_NOT_ON_PLAN")).toContain("plan");
     expect(ssoErrorMessage("SSO_SEAT_LIMIT")).toContain("no free seats");
     expect(ssoErrorMessage("SSO_DOMAIN_NOT_VERIFIED")).toContain("isn't finished");
+    expect(ssoErrorMessage("SSO_EMAIL_UNVERIFIED")).toContain("hasn't verified");
+    expect(ssoErrorMessage("SSO_ACCOUNT_MISMATCH")).toContain("different person");
+    expect(ssoErrorMessage("SSO_EMAIL_UNCONFIRMED")).toContain("Confirm your email");
   });
 
   it("falls back to a generic message for the provider's own errors", () => {

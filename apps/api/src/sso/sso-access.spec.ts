@@ -9,8 +9,10 @@ function input(overrides: Partial<SsoAccessInput> = {}): SsoAccessInput {
     planAllowsSso: true,
     claims: {},
     groupRule: null,
-    user: { id: "u1" },
+    user: { id: "u1", emailVerified: true },
     membership: { id: "m1", role: "admin", ssoProvisioned: false },
+    subject: "idp-sub-1",
+    linkedSubject: null,
     ...overrides,
   };
 }
@@ -154,5 +156,43 @@ describe("decideSsoAccess", () => {
         }),
       ),
     ).toEqual({ kind: "link", userId: "u1" });
+  });
+
+  it("refuses an address the identity provider says it hasn't verified", () => {
+    for (const value of [false, "false"]) {
+      expect(decideSsoAccess(input({ claims: { email_verified: value } }))).toEqual({
+        kind: "reject",
+        code: "SSO_EMAIL_UNVERIFIED",
+      });
+    }
+  });
+
+  it("accepts a verified or absent email_verified claim", () => {
+    expect(decideSsoAccess(input({ claims: { email_verified: true } }))).toEqual({ kind: "link", userId: "u1" });
+    expect(decideSsoAccess(input({ claims: {} }))).toEqual({ kind: "link", userId: "u1" });
+  });
+
+  it("refuses a second identity-provider user claiming an account already linked to another", () => {
+    expect(decideSsoAccess(input({ subject: "attacker", linkedSubject: "idp-sub-1" }))).toEqual({
+      kind: "reject",
+      code: "SSO_ACCOUNT_MISMATCH",
+    });
+  });
+
+  it("signs in the identity-provider user already linked to the account", () => {
+    expect(decideSsoAccess(input({ linkedSubject: "idp-sub-1" }))).toEqual({ kind: "link", userId: "u1" });
+  });
+
+  it("won't make an account nobody has proven the email of an admin through the group", () => {
+    expect(
+      decideSsoAccess(
+        input({
+          user: { id: "u1", emailVerified: false },
+          membership: null,
+          claims: { groups: ["atrium"] },
+          groupRule: { claim: "groups", group: "atrium" },
+        }),
+      ),
+    ).toEqual({ kind: "reject", code: "SSO_EMAIL_UNCONFIRMED" });
   });
 });

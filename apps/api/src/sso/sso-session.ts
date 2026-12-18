@@ -1,6 +1,3 @@
-/** How a session was signed in, when it matters: only SSO is recorded. */
-export type SignInMethod = "sso";
-
 const SSO_CALLBACK_PREFIX: string = "/sso/callback/";
 
 /** Endpoints that replace the caller's own session; the replacement keeps how it was signed in. */
@@ -12,21 +9,26 @@ const CARRY_OVER_PATHS: ReadonlySet<string> = new Set<string>([
   "/change-password",
 ]);
 
-export interface SignInMethodInput {
+export interface SsoWorkspaceInput {
   /** The Better Auth endpoint creating the session. */
   path: string;
-  /** The `signInMethod` of the session this request already had, if any. */
-  currentSignInMethod: string | null;
+  /** The `:providerId` of an SSO callback. */
+  providerId: string | null;
+  /** The `ssoWorkspaceId` of the session this request already had, if any. */
+  currentSsoWorkspaceId: string | null;
   /** The request's session belongs to the user the new session is for. Defaults to true. */
   sameUser?: boolean;
 }
 
-/** The `signInMethod` a new session gets. */
-export function signInMethodFor(input: SignInMethodInput): SignInMethod | null {
-  if (input.path.startsWith(SSO_CALLBACK_PREFIX)) return "sso";
-  if (CARRY_OVER_PATHS.has(input.path) && input.sameUser !== false && input.currentSignInMethod === "sso") {
-    return "sso";
+/**
+ * The `ssoWorkspaceId` a new session gets: the workspace whose SSO provider
+ * signed it in, so "Require SSO" in one workspace isn't met by another's.
+ */
+export function ssoWorkspaceFor(input: SsoWorkspaceInput): string | null {
+  if (input.path.startsWith(SSO_CALLBACK_PREFIX)) {
+    return input.providerId ? workspaceIdFromProviderId(input.providerId) : null;
   }
+  if (CARRY_OVER_PATHS.has(input.path) && input.sameUser !== false) return input.currentSsoWorkspaceId;
   return null;
 }
 

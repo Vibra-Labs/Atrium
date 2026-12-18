@@ -2,7 +2,7 @@
 ALTER TABLE "member" ADD COLUMN     "ssoProvisioned" BOOLEAN NOT NULL DEFAULT false;
 
 -- AlterTable
-ALTER TABLE "session" ADD COLUMN     "signInMethod" TEXT;
+ALTER TABLE "session" ADD COLUMN     "ssoWorkspaceId" TEXT;
 
 -- AlterTable
 ALTER TABLE "system_settings" ADD COLUMN     "requireSso" BOOLEAN NOT NULL DEFAULT false,

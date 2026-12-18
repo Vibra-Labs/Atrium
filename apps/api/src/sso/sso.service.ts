@@ -2,7 +2,7 @@ import { randomUUID, hkdfSync } from "node:crypto";
 import dns from "node:dns/promises";
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { discoverOIDCConfig, DiscoveryError } from "@better-auth/sso";
+import { DiscoveryError } from "@better-auth/sso";
 import type { HydratedOIDCConfig } from "@better-auth/sso";
 import { PrismaService } from "../prisma/prisma.service";
 import { assertHostnameIsPublic } from "../embeds/safe-fetch";
@@ -10,6 +10,7 @@ import { publicApiUrl } from "../common/helpers/public-api-url";
 import { domainVerificationRecord, txtRecordsContain } from "../settings/custom-domain-verification";
 import type { DomainVerificationRecord } from "../settings/custom-domain-verification";
 import { providerIdForWorkspace } from "./sso-session";
+import { discoverProvider } from "./sso-discovery";
 
 /** What the owner's settings page shows. The client secret is never sent back. */
 export interface SsoState {
@@ -69,9 +70,8 @@ export class SsoService {
   private readonly domainVerificationKey: Buffer;
 
   network: SsoNetwork = {
-    discover: (issuer: string): Promise<HydratedOIDCConfig> =>
-      // The issuer's host was checked to be public first; endpoints must be https.
-      discoverOIDCConfig({ issuer, isTrustedOrigin: (url: string) => url.startsWith("https://") }),
+    // Pinned to the address checked to be public; endpoints must be https.
+    discover: (issuer: string): Promise<HydratedOIDCConfig> => discoverProvider(issuer),
     assertPublicHost: assertHostnameIsPublic,
     resolveTxt: (name: string): Promise<string[][]> => dns.resolveTxt(name),
   };
@@ -141,6 +141,19 @@ export class SsoService {
     const secret: string | undefined = clientSecret ?? saved?.clientSecret;
     if (!secret) throw new BadRequestException("Enter the client secret from your identity provider");
 
+    // Whoever proves the domain in DNS now gets it, so no workspace can hold another's domain hostage.
+    const holder = await this.prisma.ssoProvider.findFirst({
+      where: { domain, organizationId: { not: organizationId } },
+      select: { id: true, providerId: true, organizationId: true },
+    });
+    if (holder && !(await this.dnsProves(organizationId, domain))) {
+      const record: DomainVerificationRecord = domainVerificationRecord(this.domainVerificationKey, organizationId, domain);
+      throw new ConflictException(
+        `Another workspace uses ${domain} for single sign-on. To prove it's yours, add a TXT record ` +
+          `${record.name} with the value ${record.value}, then save again.`,
+      );
+    }
+
     const hydrated: HydratedOIDCConfig = await this.discover(input.issuer.trim());
     const oidcConfig: string = JSON.stringify({
       issuer: hydrated.issuer,
@@ -157,12 +170,28 @@ export class SsoService {
     });
     const providerId: string = providerIdForWorkspace(organizationId);
     const domainChanged: boolean = existing?.domain !== domain;
+    // Proven just now, while taking the domain over.
+    const domainVerified: boolean = holder !== null || (!domainChanged && existing?.domainVerified === true);
     // People's provider accounts are keyed by the old provider's subject ids.
     const identityChanged: boolean =
       existing !== null && (existing.issuer !== hydrated.issuer || saved?.clientId !== clientId);
 
     try {
       await this.prisma.$transaction([
+        ...(holder
+          ? [
+              this.prisma.ssoProvider.deleteMany({ where: { id: holder.id } }),
+              this.prisma.account.deleteMany({ where: { providerId: holder.providerId } }),
+              ...(holder.organizationId
+                ? [
+                    this.prisma.systemSettings.updateMany({
+                      where: { organizationId: holder.organizationId },
+                      data: { requireSso: false },
+                    }),
+                  ]
+                : []),
+            ]
+          : []),
         this.prisma.ssoProvider.upsert({
           where: { organizationId },
           create: {
@@ -173,13 +202,13 @@ export class SsoService {
             issuer: hydrated.issuer,
             oidcConfig,
             domain,
-            domainVerified: false,
+            domainVerified,
           },
           update: {
             issuer: hydrated.issuer,
             oidcConfig,
             domain,
-            ...(domainChanged ? { domainVerified: false } : {}),
+            domainVerified,
           },
         }),
         ...(identityChanged ? [this.prisma.account.deleteMany({ where: { providerId } })] : []),
@@ -194,6 +223,11 @@ export class SsoService {
       }
       throw err;
     }
+    if (holder) {
+      this.logger.warn(
+        JSON.stringify({ event: "sso.domain_taken_over", organizationId, from: holder.organizationId, userId: ownerId, domain }),
+      );
+    }
     this.logger.log(JSON.stringify({ event: "sso.provider_saved", organizationId, userId: ownerId, domain }));
     return this.getState(organizationId);
   }
@@ -206,19 +240,12 @@ export class SsoService {
     });
     if (!provider) throw new NotFoundException("Set up a single sign-on provider first");
     if (!provider.domainVerified) {
-      const record: DomainVerificationRecord = domainVerificationRecord(
-        this.domainVerificationKey,
-        organizationId,
-        provider.domain,
-      );
-      let records: string[][] = [];
-      try {
-        records = await this.network.resolveTxt(record.name);
-      } catch (err: unknown) {
-        if (!isDnsNotFound(err)) throw err;
-        this.logger.log(`SSO domain record not found for ${provider.domain}`);
-      }
-      if (!txtRecordsContain(records, record.value)) {
+      if (!(await this.dnsProves(organizationId, provider.domain))) {
+        const record: DomainVerificationRecord = domainVerificationRecord(
+          this.domainVerificationKey,
+          organizationId,
+          provider.domain,
+        );
         return {
           ...(await this.getState(organizationId)),
           reason: `No TXT record ${record.name} with value ${record.value} found. DNS may still be propagating.`,
@@ -231,6 +258,18 @@ export class SsoService {
       });
     }
     return this.getState(organizationId);
+  }
+
+  /** Whether the workspace's _atrium-verify TXT record for `domain` is in DNS. */
+  private async dnsProves(organizationId: string, domain: string): Promise<boolean> {
+    const record: DomainVerificationRecord = domainVerificationRecord(this.domainVerificationKey, organizationId, domain);
+    try {
+      return txtRecordsContain(await this.network.resolveTxt(record.name), record.value);
+    } catch (err: unknown) {
+      if (!isDnsNotFound(err)) throw err;
+      this.logger.log(`SSO domain record not found for ${domain}`);
+      return false;
+    }
   }
 
   async removeProvider(organizationId: string, ownerId: string): Promise<SsoState> {

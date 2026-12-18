@@ -78,8 +78,7 @@ import { EmailRenderer } from "../mail/email-renderer";
 import type { AuthHookContext, PasswordCheck, TwoFactorHookDeps } from "../two-factor/two-factor-hooks";
 import type { SecondFactor } from "../two-factor/second-factor";
 import { SsoAccessResolver } from "../sso/sso-access.service";
-import { signInMethodFor, workspaceIdFromProviderId } from "../sso/sso-session";
-import type { SignInMethod } from "../sso/sso-session";
+import { ssoWorkspaceFor } from "../sso/sso-session";
 
 /** The context Better Auth passes to a before/after hook. */
 type AuthHookCtx = Parameters<Parameters<typeof createAuthMiddleware>[0]>[0];
@@ -89,7 +88,7 @@ interface SessionCreateContext {
   path?: string;
   params?: { providerId?: string };
   context?: {
-    session?: { session?: { secondFactor?: string | null; signInMethod?: string | null }; user?: { id?: string } } | null;
+    session?: { session?: { secondFactor?: string | null; ssoWorkspaceId?: string | null }; user?: { id?: string } } | null;
   };
 }
 
@@ -397,8 +396,8 @@ export class AuthService {
         additionalFields: {
           secondFactor: { type: "string", required: false, input: false },
           passkeyVerifiedAt: { type: "date", required: false, input: false },
-          // "sso" for a session from the workspace's SSO provider; see signInMethodFor.
-          signInMethod: { type: "string", required: false, input: false },
+          // The workspace whose SSO provider signed the session in; see ssoWorkspaceFor.
+          ssoWorkspaceId: { type: "string", required: false, input: false },
         },
       },
       // Only when the operator configured their own Google OAuth client. Linking to an
@@ -482,28 +481,26 @@ export class AuthService {
                 await this.getPreferredActiveOrgForUserId(session.userId);
               const createCtx = ctx as SessionCreateContext | null | undefined;
               const secondFactor: SecondFactor | null = await this.secondFactorForNewSession(session.userId, createCtx);
-              const signInMethod: SignInMethod | null = createCtx?.path
-                ? signInMethodFor({
+              const ssoWorkspaceId: string | null = createCtx?.path
+                ? ssoWorkspaceFor({
                     path: createCtx.path,
-                    currentSignInMethod: createCtx.context?.session?.session?.signInMethod ?? null,
+                    providerId: createCtx.params?.providerId ?? null,
+                    currentSsoWorkspaceId: createCtx.context?.session?.session?.ssoWorkspaceId ?? null,
                     sameUser: createCtx.context?.session?.user?.id === session.userId,
                   })
                 : null;
               // An SSO sign-in lands in the workspace whose provider it came through.
-              const ssoWorkspaceId: string | null =
-                signInMethod === "sso" && createCtx?.params?.providerId
-                  ? workspaceIdFromProviderId(createCtx.params.providerId)
-                  : null;
+              const ssoLanding: string | null = createCtx?.path?.startsWith("/sso/callback/") ? ssoWorkspaceId : null;
               return {
                 data: {
                   ...session,
-                  ...(ssoWorkspaceId
-                    ? { activeOrganizationId: ssoWorkspaceId }
+                  ...(ssoLanding
+                    ? { activeOrganizationId: ssoLanding }
                     : activeOrganizationId
                       ? { activeOrganizationId }
                       : {}),
                   secondFactor,
-                  signInMethod,
+                  ssoWorkspaceId,
                 },
               };
             },
@@ -990,8 +987,9 @@ export class AuthService {
   }
 
   async handleRequest(request: Request) {
-    return this.ssoAccess.around(() =>
-      this.firstEmailProof.run({ unprovenUserId: null, resetToken: null }, () => this.auth.handler(request)),
+    return this.ssoAccess.around(
+      () => this.firstEmailProof.run({ unprovenUserId: null, resetToken: null }, () => this.auth.handler(request)),
+      new URL(request.url).pathname,
     );
   }
 

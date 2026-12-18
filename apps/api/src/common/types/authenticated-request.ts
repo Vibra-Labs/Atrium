@@ -26,7 +26,8 @@ export interface AuthSession {
   /** Which second factor this session passed: "totp", "backup_code", "trusted_device", or null. */
   secondFactor?: string | null;
   /** "sso" when the session came from the workspace's SSO provider. */
-  signInMethod?: string | null;
+  /** The workspace whose SSO provider signed this session in, if any. */
+  ssoWorkspaceId?: string | null;
   /** When this session's passkey ceremony happened, if it came from a passkey sign-in. */
   passkeyVerifiedAt?: Date | string | null;
 }

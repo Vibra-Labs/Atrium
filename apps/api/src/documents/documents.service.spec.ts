@@ -133,6 +133,10 @@ const mockPrisma = {
     ),
     findFirst: mock((_args: unknown): Promise<unknown> => Promise.resolve(null)),
   },
+  member: {
+    findFirst: mock((_args: unknown): Promise<unknown> => Promise.resolve(null)),
+    findMany: mock((_args: unknown): Promise<unknown[]> => Promise.resolve([])),
+  },
   projectClient: {
     findFirst: mock((_args: unknown): Promise<unknown> => Promise.resolve(null)),
     count: mock((): Promise<unknown> => Promise.resolve(1)),
@@ -1616,6 +1620,29 @@ describe("DocumentsService", () => {
       const result = await service.validateAccessToken(RAW_TOKEN);
 
       expect(result.signingLink).toEqual({ accessTokenId: "tok-1", issuedById: ADMIN_USER });
+    });
+
+    it("returns the link holder's real org role, so staff are never treated as clients", async () => {
+      const record = makeTokenRecord({ userId: ADMIN_USER });
+      mockPrisma.documentAccessToken.findUnique.mockReturnValue(Promise.resolve(record));
+      mockPrisma.documentAccessToken.update.mockReturnValue(Promise.resolve(record));
+      mockPrisma.member.findFirst.mockReturnValue(Promise.resolve({ role: "owner" }));
+
+      const result = await service.validateAccessToken(RAW_TOKEN);
+
+      expect(result.signerRole).toBe("owner");
+      expect(mockPrisma.member.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { organizationId: ORG, userId: ADMIN_USER } }),
+      );
+    });
+
+    it("treats a link holder with no membership as a client", async () => {
+      const record = makeTokenRecord();
+      mockPrisma.documentAccessToken.findUnique.mockReturnValue(Promise.resolve(record));
+      mockPrisma.documentAccessToken.update.mockReturnValue(Promise.resolve(record));
+      mockPrisma.member.findFirst.mockReturnValue(Promise.resolve(null));
+
+      expect((await service.validateAccessToken(RAW_TOKEN)).signerRole).toBe("member");
     });
 
     it("reports an unknown issuer for links created before issuers were recorded", async () => {

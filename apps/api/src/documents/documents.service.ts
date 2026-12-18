@@ -1659,11 +1659,19 @@ export class DocumentsService {
       });
     }
 
+    // Use the link holder's real role: a link must never let staff sign as a client.
+    const membership = await this.prisma.member.findFirst({
+      where: { organizationId: record.document.organizationId, userId: record.userId },
+      select: { role: true },
+    });
+    const signerRole: string = membership?.role ?? "member";
+
     return {
       document: record.document,
       userId: record.userId,
       documentId: record.documentId,
       signingLink,
+      signerRole,
     };
   }
 

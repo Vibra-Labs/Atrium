@@ -398,12 +398,12 @@ export class DocumentsController {
     @Body() dto: SignDocumentDto,
     @Req() req: Request,
   ) {
-    const { userId, document, signingLink } = await this.documentsService.validateAccessToken(token);
+    const { userId, document, signingLink, signerRole } = await this.documentsService.validateAccessToken(token);
     return this.documentsService.sign(
       document.id,
       userId,
       document.organizationId,
-      "member", // token-based signers are treated as members
+      signerRole,
       { method: dto.method, fieldId: dto.fieldId, timezone: dto.timezone, textValue: dto.textValue },
       file || null,
       req.ip,
@@ -418,10 +418,10 @@ export class DocumentsController {
   async signingInfoViaToken(
     @Param("token") token: string,
   ) {
-    const { userId, document } = await this.documentsService.validateAccessToken(token);
+    const { userId, document, signerRole } = await this.documentsService.validateAccessToken(token);
     // Track view for token-based access
     this.documentsService.trackView(document.id, userId, document.organizationId, "member").catch(() => {});
-    return this.documentsService.getSigningInfo(document.id, userId, document.organizationId, "member");
+    return this.documentsService.getSigningInfo(document.id, userId, document.organizationId, signerRole);
   }
 
   @Get("sign-via-token/:token/view")

@@ -1,5 +1,5 @@
 import { describe, test, expect } from "bun:test";
-import { auditSignerRole, canSignField, loginIpForm, signatureCaption, signerRoleLabel } from "./signing-rules";
+import { auditSignerRole, canSignField, signatureCaption, signerRoleLabel } from "./signing-rules";
 
 const STAFF = "staff-1";
 const CLIENT = "client-1";
@@ -63,18 +63,5 @@ describe("auditSignerRole", () => {
     expect(auditSignerRole("owner")).toBe("owner");
     expect(auditSignerRole("admin")).toBe("admin");
     expect(auditSignerRole("member")).toBe("client");
-  });
-});
-
-describe("loginIpForm", () => {
-  test("writes an IP the way logins store it, so a signer's IP can be matched", () => {
-    expect(loginIpForm("203.0.113.7")).toBe("203.0.113.7");
-    expect(loginIpForm("::ffff:203.0.113.7")).toBe("203.0.113.7");
-    expect(loginIpForm("::ffff:c000:201")).toBe("192.0.2.1");
-    expect(loginIpForm("::1")).toBe("127.0.0.1");
-    // IPv6 logins are stored expanded and cut to their /64 network.
-    expect(loginIpForm("2001:DB8:1:2:3:4:5:6")).toBe("2001:0db8:0001:0002:0000:0000:0000:0000");
-    expect(loginIpForm("2001:db8::1")).toBe("2001:0db8:0000:0000:0000:0000:0000:0000");
-    expect(loginIpForm("not-an-ip")).toBeNull();
   });
 });

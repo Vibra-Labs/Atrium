@@ -2477,18 +2477,33 @@ describe("DocumentsService", () => {
 
       await service.sign(
         DOC_ID, CLIENT_USER, ORG, "member", { method: "draw", fieldId: FIELD_ID }, null, "1.2.3.4", "ua",
-        { accessTokenId: "tok-1", issuedById: ADMIN_USER },
+        { accessTokenId: "tok-1", issuedById: ADMIN_USER, loginIp: "5.6.7.8" },
       );
 
       expect(signedAuditMetadata()).toMatchObject({ via: "signing_link", staffIpMatchIds: [ADMIN_USER] });
       const sessionQuery = mockPrisma.session.findMany.mock.calls[0]![0] as {
         where: { ipAddress: string; userId: { in: string[] }; createdAt: { gte: Date } };
       };
-      expect(sessionQuery.where.ipAddress).toBe("1.2.3.4");
+      // Compared in the form logins are stored in, not the IP shown on the certificate.
+      expect(sessionQuery.where.ipAddress).toBe("5.6.7.8");
       expect(sessionQuery.where.createdAt.gte).toBeInstanceOf(Date);
       expect(sessionQuery.where.userId.in).toEqual([ADMIN_USER]);
       mockPrisma.member.findMany.mockReturnValue(Promise.resolve([]));
       mockPrisma.session.findMany.mockReturnValue(Promise.resolve([]));
+    });
+
+    it("skips the comparison when no trustworthy login IP could be read", async () => {
+      await setupDateFieldSign();
+      mockPrisma.member.findMany.mockReturnValue(Promise.resolve([{ userId: ADMIN_USER }]));
+
+      await service.sign(
+        DOC_ID, CLIENT_USER, ORG, "member", { method: "draw", fieldId: FIELD_ID }, null, "1.2.3.4", "ua",
+        { accessTokenId: "tok-1", issuedById: ADMIN_USER, loginIp: null },
+      );
+
+      expect(mockPrisma.session.findMany).not.toHaveBeenCalled();
+      expect(signedAuditMetadata()).not.toHaveProperty("staffIpMatchIds");
+      mockPrisma.member.findMany.mockReturnValue(Promise.resolve([]));
     });
 
     it("leaves a signature from the signer's own login unmarked", async () => {

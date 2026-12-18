@@ -10,6 +10,8 @@ export interface SigningLinkContext {
   accessTokenId: string;
   /** The staff member who generated the link; null for links created before this was recorded. */
   issuedById: string | null;
+  /** The signer's IP as logins record it (see loginIpOf), for comparing with staff sessions. */
+  loginIp?: string | null;
 }
 
 export interface AuditMetadata {

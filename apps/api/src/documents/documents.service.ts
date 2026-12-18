@@ -39,7 +39,7 @@ import {
   VIA_SIGNING_LINK,
 } from "./signing-link-audit";
 import type { SigningLinkContext } from "./signing-link-audit";
-import { auditSignerRole, canSignField, loginIpForm, signatureCaption, signerRoleLabel, type AssignableSigners } from "./signing-rules";
+import { auditSignerRole, canSignField, signatureCaption, signerRoleLabel, type AssignableSigners } from "./signing-rules";
 import { BillingService } from "../billing/billing.service";
 import { planFeatureMessage } from "../common/helpers/plan-feature";
 
@@ -720,15 +720,13 @@ export class DocumentsService {
    * Staff of the workspace who signed in from this IP in the last 30 days. A link
    * signature from one of their addresses may have been made by them, not the client.
    */
-  private async findStaffLoginsFromIp(orgId: string, ipAddress: string): Promise<string[]> {
+  private async findStaffLoginsFromIp(orgId: string, loginIp: string): Promise<string[]> {
     try {
       const staff = await this.prisma.member.findMany({
         where: { organizationId: orgId, role: { in: [ROLES.OWNER, ROLES.ADMIN] } },
         select: { userId: true },
       });
       if (staff.length === 0) return [];
-      const loginIp: string | null = loginIpForm(ipAddress);
-      if (!loginIp) return [];
       const since = new Date(Date.now() - STAFF_IP_MATCH_WINDOW_MS);
       const sessions = await this.prisma.session.findMany({
         // createdAt: logins record their IP only when the session starts.
@@ -1004,8 +1002,8 @@ export class DocumentsService {
 
     await this.updateDocumentStatus(id);
 
-    const staffIpMatchIds: string[] = signingLink && ipAddress
-      ? await this.findStaffLoginsFromIp(orgId, ipAddress)
+    const staffIpMatchIds: string[] = signingLink?.loginIp
+      ? await this.findStaffLoginsFromIp(orgId, signingLink.loginIp)
       : [];
 
     // Signing audit is critical for compliance — log synchronously (not fire-and-forget)

@@ -48,6 +48,7 @@ import {
   setUserContentHeaders,
   Public,
 } from "../common";
+import { loginIpOf } from "../auth/client-ip";
 
 @Controller("documents")
 @UseGuards(AuthGuard, RolesGuard)
@@ -420,7 +421,7 @@ export class DocumentsController {
       file || null,
       req.ip,
       req.headers["user-agent"],
-      signingLink,
+      { ...signingLink, loginIp: loginIpOf(req.headers) },
     );
   }
 

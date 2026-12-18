@@ -169,7 +169,7 @@ interface DocumentRecord {
   requiresApproval: boolean;
   signedFileId?: string;
   signedFile?: { id: string; filename: string; sizeBytes: number };
-  signatureFields?: { id: string }[];
+  signatureFields?: { id: string; assignedTo?: string | null }[];
   file: { id: string; filename: string; mimeType: string; sizeBytes: number; type?: "UPLOAD" | "LINK"; url?: string | null };
   currentVersion?: number;
   requestNote?: string | null;
@@ -1527,7 +1527,10 @@ export default function PortalProjectDetailPage() {
                         .map((r) => r.fieldId);
                       const allFieldsSigned = needsSigning &&
                         doc.signatureFields!.every((f) => signedFieldIds.includes(f.id));
-                      const hasUnsignedFields = needsSigning && !allFieldsSigned && !isReadOnly;
+                      // A client signs unassigned fields and fields assigned to them, not staff countersignatures.
+                      const hasUnsignedFields = needsSigning && !isReadOnly && doc.signatureFields!.some(
+                        (f) => (!f.assignedTo || f.assignedTo === currentUserId) && !signedFieldIds.includes(f.id),
+                      );
 
                       // Options — format: "question|choice1,choice2" or "choice1,choice2"
                       const hasQuestionSep = doc.options?.includes("|");

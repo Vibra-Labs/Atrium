@@ -102,7 +102,7 @@ interface DocumentRecord {
   signedFileId?: string;
   signedFile?: DocumentFile;
   file: DocumentFile;
-  signatureFields?: { id: string }[];
+  signatureFields?: { id: string; assignedTo?: string | null }[];
   responses: DocumentResponse[];
   versions?: DocumentVersion[];
   currentVersion?: number;
@@ -166,7 +166,8 @@ export function FilesSection({
   const [docsPage, setDocsPage] = useState(1);
   const [docsTotalPages, setDocsTotalPages] = useState(1);
   const [expandedDocId, setExpandedDocId] = useState<string | null>(null);
-  const uploadDisabled: string | null = uploadDisabledReason(useSession().isDemo);
+  const session = useSession();
+  const uploadDisabled: string | null = uploadDisabledReason(session.isDemo);
   const [showDocUpload, setShowDocUpload] = useState(false);
   const [versionDoc, setVersionDoc] = useState<DocumentRecord | null>(null);
   const [docUploading, setDocUploading] = useState(false);
@@ -653,7 +654,10 @@ export function FilesSection({
             const isVoidable = doc.status === "draft" || doc.status === "pending" || (doc.type === "deliverable" && doc.status === "declined");
             const needsSigning = doc.requiresSignature && doc.signatureFields && doc.signatureFields.length > 0;
             const signedFieldIds = doc.responses.filter((r) => r.action === "signed" && r.fieldId).map((r) => r.fieldId);
-            const hasUnsignedFields = needsSigning && !doc.signatureFields!.every((f) => signedFieldIds.includes(f.id));
+            // Staff sign only fields assigned to them (a countersignature); the rest are the client's.
+            const hasMyUnsignedFields = needsSigning && doc.signatureFields!.some(
+              (f) => f.assignedTo === session.userId && !signedFieldIds.includes(f.id),
+            );
 
             return (
               <div key={doc.id} className="border border-[var(--border)] rounded-lg">
@@ -720,7 +724,7 @@ export function FilesSection({
                           Send to Client
                         </button>
                       )}
-                      {hasUnsignedFields && !isArchived && doc.status !== "draft" && (
+                      {hasMyUnsignedFields && !isArchived && doc.status !== "draft" && (
                         <button
                           onClick={() => setSigningDocId(doc.id)}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[var(--primary)] text-white text-xs font-medium rounded-md hover:opacity-90 transition-opacity"

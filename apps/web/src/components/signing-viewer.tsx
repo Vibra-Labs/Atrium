@@ -28,6 +28,8 @@ interface SigningInfo {
   requiresSignature: boolean;
   signatureFields: SignatureField[];
   signedFieldIds: string[];
+  /** Unsigned fields this user may sign; the rest are someone else's. */
+  signableFieldIds: string[];
   signedFileId: string | null;
   signingOrderEnabled?: boolean;
   status?: string;
@@ -162,6 +164,7 @@ export function SigningViewer({
   const handleFieldClick = (field: SignatureField) => {
     if (preview) return;
     if (signingInfo?.signedFieldIds.includes(field.id)) return;
+    if (!signingInfo?.signableFieldIds.includes(field.id)) return;
     if (isFieldLocked(field)) return;
 
     setActiveFieldId(field.id);
@@ -318,6 +321,7 @@ export function SigningViewer({
                         .filter((f) => f.pageNumber === pageNumber - 1)
                         .map((field) => {
                           const isSigned = signingInfo.signedFieldIds.includes(field.id);
+                          const forSomeoneElse = !isSigned && !signingInfo.signableFieldIds.includes(field.id);
                           const locked = isFieldLocked(field);
                           const fieldType = field.type || "signature";
                           const Icon = fieldTypeIcons[fieldType] || PenLine;
@@ -329,7 +333,7 @@ export function SigningViewer({
                               className={`absolute flex items-center justify-center rounded border-2 transition-colors ${
                                 isSigned
                                   ? "border-green-500 bg-green-50/60"
-                                  : locked
+                                  : locked || forSomeoneElse
                                     ? "border-gray-300 bg-gray-50/60 cursor-not-allowed"
                                     : "border-amber-400 bg-amber-50/70 cursor-pointer hover:bg-amber-100/80"
                               }`}
@@ -344,6 +348,10 @@ export function SigningViewer({
                               {isSigned ? (
                                 <span className="flex items-center gap-1 text-xs text-green-700 font-medium">
                                   <Check size={14} /> Done
+                                </span>
+                              ) : forSomeoneElse ? (
+                                <span className="text-xs text-gray-400 font-medium">
+                                  {field.assignedTo ? "Another signer" : "For the client"}
                                 </span>
                               ) : locked ? (
                                 <span className="text-xs text-gray-400 font-medium">

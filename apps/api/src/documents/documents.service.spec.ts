@@ -2423,7 +2423,7 @@ describe("DocumentsService", () => {
       );
 
       expect(signedAuditMetadata()).toEqual({
-        fieldId: FIELD_ID, via: "signing_link", accessTokenId: "tok-1", linkIssuedById: ADMIN_USER,
+        fieldId: FIELD_ID, signerRole: "client", via: "signing_link", accessTokenId: "tok-1", linkIssuedById: ADMIN_USER,
       });
     });
 
@@ -2432,7 +2432,46 @@ describe("DocumentsService", () => {
 
       await service.sign(DOC_ID, CLIENT_USER, ORG, "member", { method: "draw", fieldId: FIELD_ID }, null);
 
-      expect(signedAuditMetadata()).toEqual({ fieldId: FIELD_ID });
+      expect(signedAuditMetadata()).toEqual({ fieldId: FIELD_ID, signerRole: "client" });
+    });
+
+    it("records a staff countersignature as staff on the audit event", async () => {
+      await setupDateFieldSign();
+      mockPrisma.document.findFirst.mockReturnValue(Promise.resolve(makeDoc({
+        status: "pending",
+        requiresSignature: true,
+        signatureFields: [makeField({ id: FIELD_ID, type: "date", assignedTo: ADMIN_USER })],
+      })));
+      mockPrisma.projectClient.findFirst.mockReturnValue(Promise.resolve(null));
+
+      await service.sign(DOC_ID, ADMIN_USER, ORG, "admin", { method: "draw", fieldId: FIELD_ID }, null);
+
+      expect(signedAuditMetadata()).toEqual({ fieldId: FIELD_ID, signerRole: "admin" });
+    });
+
+    it("prints a certificate for staff and older signatures, with or without a recorded role", async () => {
+      mockPrisma.document.findFirst.mockReturnValue(Promise.resolve(makeDoc({
+        status: "signed",
+        responses: [
+          {
+            userId: CLIENT_USER, fieldId: FIELD_ID, action: "signed", signatureMethod: "draw", ipAddress: "1.2.3.4",
+            signedAt: new Date(), createdAt: new Date(), user: { id: CLIENT_USER, name: "Test Client", email: "c@test.com" },
+          },
+          {
+            userId: ADMIN_USER, fieldId: "field-2", action: "signed", signatureMethod: "type", ipAddress: null,
+            signedAt: new Date(), createdAt: new Date(), user: { id: ADMIN_USER, name: "Ada Admin", email: "a@test.com" },
+          },
+        ],
+      })));
+      mockPrisma.documentAuditEvent.findMany.mockReturnValue(Promise.resolve([
+        { id: "a1", action: "signed", userId: CLIENT_USER, createdAt: new Date(), metadata: JSON.stringify({ fieldId: FIELD_ID }) },
+        { id: "a2", action: "signed", userId: ADMIN_USER, createdAt: new Date(), metadata: JSON.stringify({ fieldId: "field-2", signerRole: "admin" }) },
+      ]));
+      mockPrisma.user.findMany.mockReturnValue(Promise.resolve([]));
+
+      const result = await service.generateCertificate(DOC_ID, ADMIN_USER, ORG, "admin");
+
+      expect(result.buffer.length).toBeGreaterThan(0);
     });
 
     it("names the issuing staff member on the completion certificate", async () => {

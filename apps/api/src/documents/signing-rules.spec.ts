@@ -1,5 +1,5 @@
 import { describe, test, expect } from "bun:test";
-import { canSignField } from "./signing-rules";
+import { auditSignerRole, canSignField, signatureCaption, signerRoleLabel } from "./signing-rules";
 
 const STAFF = "staff-1";
 const CLIENT = "client-1";
@@ -31,5 +31,37 @@ describe("canSignField", () => {
 
   test("a member who is not on the project cannot sign an unassigned field", () => {
     expect(canSignField({ assignedTo: null }, { userId: CLIENT, isStaff: false, isProjectClient: false })).toBe(false);
+  });
+});
+
+describe("signerRoleLabel", () => {
+  test("labels clients and staff, and returns null when the role was not recorded", () => {
+    expect(signerRoleLabel("client")).toBe("Client");
+    expect(signerRoleLabel("owner")).toBe("Staff (Owner)");
+    expect(signerRoleLabel("admin")).toBe("Staff (Admin)");
+    expect(signerRoleLabel(undefined)).toBeNull();
+    expect(signerRoleLabel("something-else")).toBeNull();
+  });
+});
+
+describe("signatureCaption", () => {
+  test("marks a staff signature on the PDF", () => {
+    expect(signatureCaption("signature", "Olive Owner", "owner", "May 1, 2026"))
+      .toBe("Signed by Olive Owner (staff, Owner) on May 1, 2026");
+    expect(signatureCaption("initials", "Ada Admin", "admin", "May 1, 2026"))
+      .toBe("Initialed by Ada Admin (staff, Admin) on May 1, 2026");
+  });
+
+  test("leaves a client signature caption as it was", () => {
+    expect(signatureCaption("signature", "Test Client", "member", "May 1, 2026"))
+      .toBe("Signed by Test Client on May 1, 2026");
+  });
+});
+
+describe("auditSignerRole", () => {
+  test("records owners and admins by role and everyone else as a client", () => {
+    expect(auditSignerRole("owner")).toBe("owner");
+    expect(auditSignerRole("admin")).toBe("admin");
+    expect(auditSignerRole("member")).toBe("client");
   });
 });

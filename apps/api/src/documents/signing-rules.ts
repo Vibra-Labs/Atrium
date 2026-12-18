@@ -33,3 +33,27 @@ export interface AssignableSigners {
   clients: AssignableSigner[];
   staff: AssignableSigner[];
 }
+
+/** How a signer is recorded on the "signed" audit event, as of signing. */
+export type AuditSignerRole = "client" | "owner" | "admin";
+
+export function auditSignerRole(role: string): AuditSignerRole {
+  return role === "owner" || role === "admin" ? role : "client";
+}
+
+const STAFF_ROLE_NAMES: Record<string, string> = { owner: "Owner", admin: "Admin" };
+
+/** The certificate's role label for a recorded signer role; null for signatures made before roles were recorded. */
+export function signerRoleLabel(role: string | undefined): string | null {
+  if (role === "client") return "Client";
+  const staffRole: string | undefined = role ? STAFF_ROLE_NAMES[role] : undefined;
+  return staffRole ? `Staff (${staffRole})` : null;
+}
+
+/** The caption drawn under a signature or initials on the PDF. Staff signatures say so. */
+export function signatureCaption(fieldType: string, signerName: string, role: string, formattedDate: string): string {
+  const verb: string = fieldType === "initials" ? "Initialed" : "Signed";
+  const staffRole: string | undefined = STAFF_ROLE_NAMES[role];
+  const who: string = staffRole ? `${signerName} (staff, ${staffRole})` : signerName;
+  return `${verb} by ${who} on ${formattedDate}`;
+}

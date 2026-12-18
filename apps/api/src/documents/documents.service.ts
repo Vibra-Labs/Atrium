@@ -39,7 +39,7 @@ import {
   VIA_SIGNING_LINK,
 } from "./signing-link-audit";
 import type { SigningLinkContext } from "./signing-link-audit";
-import { canSignField, type AssignableSigners } from "./signing-rules";
+import { auditSignerRole, canSignField, signatureCaption, signerRoleLabel, type AssignableSigners } from "./signing-rules";
 import { BillingService } from "../billing/billing.service";
 import { planFeatureMessage } from "../common/helpers/plan-feature";
 
@@ -921,9 +921,7 @@ export class DocumentsService {
         try { dateOpts.timeZone = dto.timezone; } catch { /* ignore invalid tz */ }
       }
       const formattedDate = signedDate.toLocaleDateString("en-US", dateOpts);
-      const annotText = field.type === "initials"
-        ? `Initialed by ${signerName} on ${formattedDate}`
-        : `Signed by ${signerName} on ${formattedDate}`;
+      const annotText: string = signatureCaption(field.type, signerName, role, formattedDate);
       page.drawText(annotText, {
         x: drawX,
         y: annotY,
@@ -988,6 +986,7 @@ export class DocumentsService {
         userAgent,
         metadata: JSON.stringify({
           fieldId: dto.fieldId,
+          signerRole: auditSignerRole(role),
           ...(signingLink
             ? { via: VIA_SIGNING_LINK, accessTokenId: signingLink.accessTokenId, linkIssuedById: signingLink.issuedById }
             : {}),
@@ -1762,11 +1761,19 @@ export class DocumentsService {
 
     // How each signature was made, keyed by signer and field.
     const signingLinkNotes = new Map<string, string>();
+    // Client or staff, as recorded when each signature was made.
+    const signerRoleLabels = new Map<string, string>();
     for (const event of auditEvents) {
       const metadata = metadataById.get(event.id) ?? null;
       const note: string | null = signingLinkDetail(event.action, metadata, nameOf);
       if (event.action === "signed" && note && event.userId) {
         signingLinkNotes.set(`${event.userId}:${String(metadata?.fieldId ?? "")}`, note);
+      }
+      const roleLabel: string | null = signerRoleLabel(
+        typeof metadata?.signerRole === "string" ? metadata.signerRole : undefined,
+      );
+      if (event.action === "signed" && roleLabel && event.userId) {
+        signerRoleLabels.set(`${event.userId}:${String(metadata?.fieldId ?? "")}`, roleLabel);
       }
     }
 
@@ -1833,6 +1840,15 @@ export class DocumentsService {
         x: leftMargin + 10, y, size: 8, font, color: gray,
       });
       y -= 12;
+      const roleLabel: string | undefined = signerRoleLabels.get(`${resp.userId}:${resp.fieldId ?? ""}`);
+      const signerDetail: string = [
+        roleLabel ? `Role: ${roleLabel}` : null,
+        resp.ipAddress ? `IP: ${resp.ipAddress}` : null,
+      ].filter(Boolean).join("  |  ");
+      if (signerDetail) {
+        page.drawText(signerDetail, { x: leftMargin + 10, y, size: 8, font, color: gray });
+        y -= 12;
+      }
       const linkNote: string | undefined = signingLinkNotes.get(`${resp.userId}:${resp.fieldId ?? ""}`);
       if (linkNote) {
         page.drawText(linkNote, { x: leftMargin + 10, y, size: 8, font: boldFont, color: black });

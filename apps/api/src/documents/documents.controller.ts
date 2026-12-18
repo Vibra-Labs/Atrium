@@ -380,8 +380,9 @@ export class DocumentsController {
   @Throttle({ default: { limit: 10, ttl: 60000 } })
   async signViaToken(
     @Param("token") token: string,
+    @CurrentUser("id") viewerUserId: string | undefined,
   ) {
-    const { document, userId } = await this.documentsService.validateAccessToken(token);
+    const { document, userId } = await this.documentsService.validateAccessToken(token, viewerUserId);
     // Only expose fields needed by the signing UI — no internal IDs
     return {
       documentId: document.id,
@@ -407,8 +408,9 @@ export class DocumentsController {
     @UploadedFile() file: UploadedFileType | undefined,
     @Body() dto: SignDocumentDto,
     @Req() req: Request,
+    @CurrentUser("id") viewerUserId: string | undefined,
   ) {
-    const { userId, document, signingLink, signerRole } = await this.documentsService.validateAccessToken(token);
+    const { userId, document, signingLink, signerRole } = await this.documentsService.validateAccessToken(token, viewerUserId);
     return this.documentsService.sign(
       document.id,
       userId,
@@ -427,8 +429,9 @@ export class DocumentsController {
   @Throttle({ default: { limit: 10, ttl: 60000 } })
   async signingInfoViaToken(
     @Param("token") token: string,
+    @CurrentUser("id") viewerUserId: string | undefined,
   ) {
-    const { userId, document, signerRole } = await this.documentsService.validateAccessToken(token);
+    const { userId, document, signerRole } = await this.documentsService.validateAccessToken(token, viewerUserId);
     // Track view for token-based access
     this.documentsService.trackView(document.id, userId, document.organizationId, signerRole).catch(() => {});
     return this.documentsService.getSigningInfo(document.id, userId, document.organizationId, signerRole);
@@ -440,8 +443,9 @@ export class DocumentsController {
   async viewViaToken(
     @Param("token") token: string,
     @Res() res: Response,
+    @CurrentUser("id") viewerUserId: string | undefined,
   ) {
-    const { userId, document } = await this.documentsService.validateAccessToken(token);
+    const { userId, document } = await this.documentsService.validateAccessToken(token, viewerUserId);
     const result = await this.documentsService.getViewStream(document.id, userId, document.organizationId, "member");
     if (result.kind === "link") {
       res.json({ url: result.url });

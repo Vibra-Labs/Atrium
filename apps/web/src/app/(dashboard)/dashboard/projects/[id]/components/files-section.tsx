@@ -5,7 +5,6 @@ import { uploadDisabledReason } from "@/lib/demo";
 import { useSession } from "@/lib/session-context";
 import { apiFetch } from "@/lib/api";
 import { formatBytes, formatRelativeTime } from "@/lib/utils";
-import { copyToClipboard } from "@/lib/clipboard";
 import { useConfirm } from "@/components/confirm-modal";
 import { useToast } from "@/components/toast";
 import { Pagination } from "@/components/pagination";
@@ -26,7 +25,6 @@ import {
   FilePlus,
   RotateCcw,
   Link2,
-  Copy,
   XCircle,
   ExternalLink,
   LinkIcon,
@@ -188,7 +186,6 @@ export function FilesSection({
     isActive: boolean;
   }[]>([]);
   const [projectClients, setProjectClients] = useState<{ userId: string; user: { id: string; name: string; email: string } }[]>([]);
-  const [newLinkToken, setNewLinkToken] = useState<string | null>(null);
   const [placerDocId, setPlacerDocId] = useState<string | null>(null);
 
   // Add Link modal state
@@ -548,7 +545,6 @@ export function FilesSection({
 
   const openSigningLinks = async (docId: string) => {
     setSigningLinksDocId(docId);
-    setNewLinkToken(null);
     setProjectClients(projectClientsProp);
     try {
       const tokens = await apiFetch<typeof signingLinks>(`/documents/${docId}/access-tokens`);
@@ -560,15 +556,19 @@ export function FilesSection({
 
   const generateSigningLink = async (docId: string, userId: string) => {
     try {
-      const res = await apiFetch<{ token: string; expiresAt: string }>(`/documents/${docId}/generate-access-token`, {
+      const res = await apiFetch<{ expiresAt: string; emailed: boolean }>(`/documents/${docId}/generate-access-token`, {
         method: "POST",
         body: JSON.stringify({ userId }),
       });
-      setNewLinkToken(res.token);
+      const clientName: string = projectClients.find((c) => c.userId === userId)?.user.name ?? "the client";
       // Refresh the list
       const tokens = await apiFetch<typeof signingLinks>(`/documents/${docId}/access-tokens`);
       setSigningLinks(tokens);
-      success("Signing link created");
+      if (res.emailed) {
+        success(`Signing link emailed to ${clientName}`);
+      } else {
+        showError(`The link was created but the email to ${clientName} couldn't be sent. Check your email settings, then revoke it and send a new one.`);
+      }
     } catch (err) {
       showError(err instanceof Error ? err.message : "Failed to create signing link");
     }
@@ -1403,7 +1403,7 @@ export function FilesSection({
 
             {/* Generate new link */}
             <div className="space-y-2">
-              <p className="text-sm text-[var(--muted-foreground)]">Generate a direct signing link for a client. They can sign without logging into the portal.</p>
+              <p className="text-sm text-[var(--muted-foreground)]">Email a client a direct signing link. They can sign without logging into the portal. The link goes only to the client's inbox.</p>
               {projectClients.length > 0 ? (
                 <div className="flex flex-wrap gap-2">
                   {projectClients.map((c) => {
@@ -1414,7 +1414,7 @@ export function FilesSection({
                         onClick={() => generateSigningLink(signingLinksDocId, c.userId)}
                         disabled={hasActiveLink}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[var(--border)] rounded-md text-xs hover:bg-[var(--muted)] transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                        title={hasActiveLink ? "Active link already exists" : `Generate link for ${c.user.name}`}
+                        title={hasActiveLink ? "Active link already exists" : `Email a signing link to ${c.user.name}`}
                       >
                         <Link2 size={12} />
                         {c.user.name}
@@ -1426,36 +1426,6 @@ export function FilesSection({
                 <p className="text-xs text-[var(--muted-foreground)]">No clients assigned to this project.</p>
               )}
             </div>
-
-            {/* Newly generated link — copy box */}
-            {newLinkToken && (
-              <div className="p-3 border border-green-200 bg-green-50 rounded-lg space-y-2">
-                <p className="text-xs font-medium text-green-800">Link created! Copy and share with the client:</p>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    readOnly
-                    value={`${window.location.origin}/portal/sign/${newLinkToken}`}
-                    className="flex-1 px-3 py-1.5 bg-white border border-green-300 rounded text-xs font-mono"
-                    onFocus={(e) => e.target.select()}
-                  />
-                  <button
-                    onClick={async () => {
-                      const link = `${window.location.origin}/portal/sign/${newLinkToken}`;
-                      if (await copyToClipboard(link)) {
-                        success("Link copied!");
-                      } else {
-                        showError("Could not copy link");
-                      }
-                    }}
-                    className="p-1.5 rounded hover:bg-green-100 text-green-700 transition-colors"
-                    title="Copy link"
-                  >
-                    <Copy size={14} />
-                  </button>
-                </div>
-              </div>
-            )}
 
             {/* Active links */}
             {signingLinks.length > 0 && (

@@ -15,6 +15,7 @@ import {
   DocumentRespondedEmail,
   DocumentReminderEmail,
   DocumentSigningTurnEmail,
+  SigningLinkEmail,
 } from "@atrium/email";
 import { MailService } from "../mail/mail.service";
 import { PrismaService } from "../prisma/prisma.service";
@@ -1205,6 +1206,43 @@ export class NotificationsService {
    * Notify a specific user that it's their turn to sign a document.
    * Fire-and-forget.
    */
+  /**
+   * Email a direct signing link to the client it was made for. The link only
+   * ever goes to the client's inbox, so staff never see it.
+   * @returns whether the email was handed to the mail provider.
+   */
+  async sendSigningLinkEmail(documentId: string, userId: string, rawToken: string, expiresAt: Date): Promise<boolean> {
+    try {
+      const doc = await this.prisma.document.findUnique({
+        where: { id: documentId },
+        select: { title: true, type: true, organizationId: true, project: { select: { name: true } } },
+      });
+      const [user, org] = await Promise.all([
+        this.prisma.user.findUnique({ where: { id: userId }, select: { name: true, email: true } }),
+        doc ? this.prisma.organization.findUnique({ where: { id: doc.organizationId }, select: { name: true } }) : null,
+      ]);
+      if (!doc || !user) return false;
+
+      const html = await render(
+        SigningLinkEmail({
+          clientName: user.name,
+          senderName: org?.name ?? "Your service provider",
+          projectName: doc.project.name,
+          documentTitle: doc.title,
+          documentType: doc.type,
+          signUrl: `${this.webUrl}/portal/sign/${rawToken}`,
+          expiresOn: expiresAt.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" }),
+        }),
+      );
+      const result = await this.mail.send(user.email, `Please sign: ${doc.title}`, html, doc.organizationId);
+      return result.sent;
+    } catch (err) {
+      Sentry.captureException(err);
+      this.logger.error({ err, documentId, userId }, "Failed to send signing link email");
+      return false;
+    }
+  }
+
   notifyDocumentSigningTurn(documentId: string, userId: string): void {
     this.sendDocumentSigningTurnEmail(documentId, userId).catch((err) => {
       this.logger.error(

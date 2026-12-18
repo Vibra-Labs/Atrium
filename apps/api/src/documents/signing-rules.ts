@@ -1,3 +1,5 @@
+import { isIPv4, isIPv6 } from "node:net";
+
 /** Who is trying to sign, as far as the signing rule cares. */
 export interface Signer {
   userId: string;
@@ -56,4 +58,23 @@ export function signatureCaption(fieldType: string, signerName: string, role: st
   const staffRole: string | undefined = STAFF_ROLE_NAMES[role];
   const who: string = staffRole ? `${signerName} (staff, ${staffRole})` : signerName;
   return `${verb} by ${who} on ${formattedDate}`;
+}
+
+/**
+ * An IP in the form logins store it (Better Auth's normalization): IPv4 as is,
+ * IPv4-mapped IPv6 as IPv4, IPv6 expanded and cut to its /64 network. Loopback
+ * becomes 127.0.0.1, which is what local logins record. Null for anything else.
+ */
+export function loginIpForm(ip: string): string | null {
+  const trimmed: string = ip.trim().toLowerCase();
+  if (isIPv4(trimmed)) return trimmed;
+  if (!isIPv6(trimmed)) return null;
+  if (trimmed === "::1") return "127.0.0.1";
+  const mapped: RegExpMatchArray | null = trimmed.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+  if (mapped && isIPv4(mapped[1]!)) return mapped[1]!;
+  const [left, right] = trimmed.includes("::") ? trimmed.split("::") : [trimmed, undefined];
+  const head: string[] = left ? left.split(":") : [];
+  const tail: string[] = right !== undefined && right !== "" ? right.split(":") : [];
+  const groups: string[] = [...head, ...Array<string>(8 - head.length - tail.length).fill("0"), ...tail];
+  return groups.map((g, i) => (i < 4 ? g.padStart(4, "0") : "0000")).join(":");
 }

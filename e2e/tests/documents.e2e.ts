@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from "node:crypto";
 import { test, expect } from "@playwright/test";
 import type { Browser, BrowserContext, Page } from "@playwright/test";
 import {
@@ -8,6 +9,7 @@ import {
   getPlanFeatures,
   markEmailVerified,
   openProjectTab,
+  withDb,
 } from "./helpers";
 import type { PortalClientProject } from "./helpers";
 
@@ -1287,7 +1289,39 @@ test.describe.serial("Direct signing links are attributed in the audit trail", (
       headers: ownerHeaders,
     });
     expect(linkRes.ok()).toBeTruthy();
-    token = ((await linkRes.json()) as { token: string }).token;
+    // The link goes only to the client's inbox: staff never get it back.
+    expect(await linkRes.json()).not.toHaveProperty("token");
+    token = await replaceLinkToken(documentId, clientUserId!);
+  });
+
+  /**
+   * Stand in for reading the client's inbox: swap the stored hash for one whose
+   * raw token the test knows, as the email would have carried.
+   */
+  async function replaceLinkToken(docId: string, userId: string): Promise<string> {
+    const raw: string = randomBytes(32).toString("hex");
+    const hash: string = createHash("sha256").update(raw).digest("hex");
+    await withDb((prisma) =>
+      prisma.documentAccessToken.updateMany({ where: { documentId: docId, userId, revokedAt: null }, data: { token: hash } }),
+    );
+    return raw;
+  }
+
+  test("staff can't make a signing link for themselves", async () => {
+    const signersRes = await portal.owner.request.get(`${API}/documents/${documentId}/signers`);
+    const ownerId: string = ((await signersRes.json()) as { staff: { userId: string; role: string }[] })
+      .staff.find((m) => m.role === "owner")!.userId;
+    const res = await portal.owner.request.post(`${API}/documents/${documentId}/generate-access-token`, {
+      data: { userId: ownerId },
+      headers: portal.ownerHeaders,
+    });
+    expect(res.status()).toBe(400);
+  });
+
+  test("a browser signed in as staff can't open the client's link", async () => {
+    const res = await portal.owner.request.get(`${API}/documents/sign-via-token/${token}`);
+    expect(res.status()).toBe(403);
+    expect(await res.text()).toContain("signed in as staff");
   });
 
   test.afterAll(async () => {
@@ -1328,7 +1362,9 @@ test.describe.serial("Direct signing links are attributed in the audit trail", (
     }
 
     const signed: AuditEventRow | undefined = (await auditTrail()).find((e) => e.action === "signed");
-    expect(signed?.detail).toMatch(/^Signed through a link issued by .+, not from the signer's own login$/);
+    expect(signed?.detail).toMatch(/^Signed through a link issued by .+, not from the signer's own login/);
+    // The test signs from the machine the owner signed in from, so the IPs match.
+    expect(signed?.detail).toMatch(/Signed from the same IP address as a recent login by staff: .+$/);
   });
 
   test("the dashboard audit trail shows the signing-link notes", async () => {

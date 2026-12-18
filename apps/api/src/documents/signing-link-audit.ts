@@ -16,6 +16,8 @@ export interface AuditMetadata {
   signerId?: string;
   via?: string;
   linkIssuedById?: string | null;
+  /** Staff whose recent login came from the IP a link signature was made from. */
+  staffIpMatchIds?: string[];
   [key: string]: unknown;
 }
 
@@ -32,7 +34,8 @@ export function parseAuditMetadata(raw: string | null): AuditMetadata | null {
 /** Users named in an event's metadata (the signer a link was for, the staff member who issued it). */
 export function auditMetadataUserIds(metadata: AuditMetadata | null): string[] {
   if (!metadata) return [];
-  return [metadata.signerId, metadata.linkIssuedById].filter((id): id is string => typeof id === "string");
+  const ipMatches: unknown[] = Array.isArray(metadata.staffIpMatchIds) ? metadata.staffIpMatchIds : [];
+  return [metadata.signerId, metadata.linkIssuedById, ...ipMatches].filter((id): id is string => typeof id === "string");
 }
 
 /**
@@ -51,9 +54,15 @@ export function signingLinkDetail(
     return metadata?.signerId ? `Signing link for ${nameOf(metadata.signerId)} revoked` : "Signing link revoked";
   }
   if (action === "signed" && metadata?.via === VIA_SIGNING_LINK) {
-    return metadata.linkIssuedById
+    const base: string = metadata.linkIssuedById
       ? `Signed through a link issued by ${nameOf(metadata.linkIssuedById)}, not from the signer's own login`
       : "Signed through a direct signing link (issuer not recorded), not from the signer's own login";
+    const ipMatches: string[] = Array.isArray(metadata.staffIpMatchIds)
+      ? metadata.staffIpMatchIds.filter((id): id is string => typeof id === "string")
+      : [];
+    return ipMatches.length > 0
+      ? `${base}. Signed from the same IP address as a recent login by staff: ${ipMatches.map(nameOf).join(", ")}`
+      : base;
   }
   return null;
 }

@@ -39,7 +39,7 @@ import {
   VIA_SIGNING_LINK,
 } from "./signing-link-audit";
 import type { SigningLinkContext } from "./signing-link-audit";
-import { auditSignerRole, canSignField, signatureCaption, signerRoleLabel, type AssignableSigners } from "./signing-rules";
+import { auditSignerRole, canSignField, loginIpForm, signatureCaption, signerRoleLabel, type AssignableSigners } from "./signing-rules";
 import { BillingService } from "../billing/billing.service";
 import { planFeatureMessage } from "../common/helpers/plan-feature";
 
@@ -74,6 +74,8 @@ const RESPOND_BLOCKED_STATUSES = new Set(["draft", "voided", "expired", "accepte
 /** Deliverables can be re-decided; only these block a decision. */
 const DELIVERABLE_RESPOND_BLOCKED_STATUSES = new Set(["draft", "voided", "expired"]);
 const SIGN_BLOCKED_STATUSES = new Set(["draft", "voided", "expired", "signed"]);
+/** How far back a staff login counts when flagging a link signature made from the same IP. */
+const STAFF_IP_MATCH_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** Shared include shape for document queries that need full details. */
 const DOCUMENT_FULL_INCLUDE = {
@@ -714,6 +716,31 @@ export class DocumentsService {
     });
   }
 
+  /**
+   * Staff of the workspace who signed in from this IP in the last 30 days. A link
+   * signature from one of their addresses may have been made by them, not the client.
+   */
+  private async findStaffLoginsFromIp(orgId: string, ipAddress: string): Promise<string[]> {
+    try {
+      const staff = await this.prisma.member.findMany({
+        where: { organizationId: orgId, role: { in: [ROLES.OWNER, ROLES.ADMIN] } },
+        select: { userId: true },
+      });
+      if (staff.length === 0) return [];
+      const loginIp: string | null = loginIpForm(ipAddress);
+      if (!loginIp) return [];
+      const since = new Date(Date.now() - STAFF_IP_MATCH_WINDOW_MS);
+      const sessions = await this.prisma.session.findMany({
+        where: { ipAddress: loginIp, userId: { in: staff.map((m) => m.userId) }, updatedAt: { gte: since } },
+        select: { userId: true },
+      });
+      return [...new Set(sessions.map((sess) => sess.userId))];
+    } catch (err) {
+      this.logger.error({ err }, "Failed to compare a link signature's IP with staff logins");
+      return [];
+    }
+  }
+
   /** Who a signature field can be assigned to: the project's clients, or staff to countersign. */
   async listAssignableSigners(docId: string, orgId: string): Promise<AssignableSigners> {
     const doc = await this.prisma.document.findFirst({
@@ -976,6 +1003,10 @@ export class DocumentsService {
 
     await this.updateDocumentStatus(id);
 
+    const staffIpMatchIds: string[] = signingLink && ipAddress
+      ? await this.findStaffLoginsFromIp(orgId, ipAddress)
+      : [];
+
     // Signing audit is critical for compliance — log synchronously (not fire-and-forget)
     await this.prisma.documentAuditEvent.create({
       data: {
@@ -990,6 +1021,7 @@ export class DocumentsService {
           ...(signingLink
             ? { via: VIA_SIGNING_LINK, accessTokenId: signingLink.accessTokenId, linkIssuedById: signingLink.issuedById }
             : {}),
+          ...(staffIpMatchIds.length > 0 ? { staffIpMatchIds } : {}),
         }),
       },
     }).catch((err) => this.logger.error({ err }, "Failed to log signing audit event"));
@@ -1620,6 +1652,13 @@ export class DocumentsService {
     if (!assignment) {
       throw new BadRequestException("User is not a client on this project");
     }
+    const membership = await this.prisma.member.findFirst({
+      where: { organizationId: orgId, userId },
+      select: { role: true },
+    });
+    if (isPrivilegedRole(membership?.role)) {
+      throw new BadRequestException("Signing links are for clients, not staff");
+    }
 
     const rawToken = randomBytes(32).toString("hex");
     const tokenHash = this.hashToken(rawToken);
@@ -1642,8 +1681,10 @@ export class DocumentsService {
       });
     });
 
-    // Return the raw token only once — it's not stored
-    return { token: rawToken, expiresAt };
+    // The raw token goes only to the client's inbox: staff never see it, so they
+    // can't open the link and sign as the client. It isn't stored either.
+    const emailed: boolean = await this.notifications.sendSigningLinkEmail(documentId, userId, rawToken, expiresAt);
+    return { expiresAt, emailed };
   }
 
   async revokeAccessToken(documentId: string, tokenId: string, orgId: string, revokedById: string) {
@@ -1664,7 +1705,11 @@ export class DocumentsService {
     return revoked;
   }
 
-  async validateAccessToken(rawToken: string) {
+  /**
+   * @param viewerUserId Whoever is signed in to Atrium in the browser opening the link, if anyone.
+   *   Staff of the document's workspace are refused: a link is only for its client.
+   */
+  async validateAccessToken(rawToken: string, viewerUserId?: string) {
     const tokenHash = this.hashToken(rawToken);
     const record = await this.prisma.documentAccessToken.findUnique({
       where: { token: tokenHash },
@@ -1698,6 +1743,18 @@ export class DocumentsService {
         where: { id: record.id },
         data: { usedAt: new Date() },
       });
+    }
+
+    if (viewerUserId && viewerUserId !== record.userId) {
+      const viewer = await this.prisma.member.findFirst({
+        where: { organizationId: record.document.organizationId, userId: viewerUserId },
+        select: { role: true },
+      });
+      if (isPrivilegedRole(viewer?.role)) {
+        throw new ForbiddenException(
+          "You're signed in as staff of this workspace. Signing links are only for the client they were sent to.",
+        );
+      }
     }
 
     // Use the link holder's real role: a link must never let staff sign as a client.

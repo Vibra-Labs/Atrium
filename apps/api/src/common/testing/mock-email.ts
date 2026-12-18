@@ -30,6 +30,7 @@ const TEMPLATES: string[] = [
   "DocumentRespondedEmail",
   "DocumentReminderEmail",
   "DocumentSigningTurnEmail",
+  "SigningLinkEmail",
   "TrialEndingEmail",
   "TrialEndedEmail",
   "WeeklyUpdateReminderEmail",

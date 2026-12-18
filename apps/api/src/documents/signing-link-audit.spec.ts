@@ -50,3 +50,17 @@ describe("audit metadata helpers", () => {
     expect(auditMetadataUserIds({ linkIssuedById: null })).toEqual([]);
   });
 });
+
+describe("signing-link IP matches", () => {
+  const names: Record<string, string> = { "u-staff": "Ada Admin", "u-issuer": "Olive Owner" };
+  const nameOf = (id: string): string => names[id] ?? "Unknown";
+
+  test("says whose recent login shares the signer's IP", () => {
+    expect(signingLinkDetail("signed", { via: "signing_link", linkIssuedById: "u-issuer", staffIpMatchIds: ["u-staff"] }, nameOf))
+      .toBe("Signed through a link issued by Olive Owner, not from the signer's own login. Signed from the same IP address as a recent login by staff: Ada Admin");
+  });
+
+  test("names the matched staff so the certificate can print them", () => {
+    expect(auditMetadataUserIds({ linkIssuedById: "u-issuer", staffIpMatchIds: ["u-staff"] }).sort()).toEqual(["u-issuer", "u-staff"]);
+  });
+});

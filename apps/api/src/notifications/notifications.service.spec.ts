@@ -1110,3 +1110,39 @@ describe("form request notifications", () => {
     expect(mail.send).not.toHaveBeenCalled();
   });
 });
+
+describe("signing link email", () => {
+  const OVERRIDES = {
+    document: {
+      findUnique: mock((): Promise<unknown> => Promise.resolve({
+        title: "MSA", type: "contract", organizationId: "org-1", project: { name: "Test Project" },
+      })),
+    },
+    user: { findUnique: mock((): Promise<unknown> => Promise.resolve({ name: "Alice", email: "alice@example.com" })) },
+    organization: { findUnique: mock((): Promise<unknown> => Promise.resolve({ name: "Acme Studio" })) },
+  };
+
+  test("emails the link only to the client it was made for", async () => {
+    const { mail, service } = build(OVERRIDES);
+    mail.send.mockImplementation(() => Promise.resolve({ sent: true, viaOrgConfig: false }));
+
+    const sent: boolean = await service.sendSigningLinkEmail("doc-1", "user-1", "a".repeat(64), new Date("2027-01-31T00:00:00Z"));
+
+    expect(sent).toBe(true);
+    expect(mail.send).toHaveBeenCalledTimes(1);
+    expect(mail.send).toHaveBeenCalledWith("alice@example.com", "Please sign: MSA", expect.any(String), "org-1");
+    expect(emailProps<Record<string, unknown>>()).toEqual(expect.objectContaining({
+      clientName: "Alice",
+      senderName: "Acme Studio",
+      signUrl: `http://localhost:3000/portal/sign/${"a".repeat(64)}`,
+      expiresOn: "January 31, 2027",
+    }));
+  });
+
+  test("reports a failed send", async () => {
+    const { mail, service } = build(OVERRIDES);
+    mail.send.mockImplementation(() => Promise.reject(new Error("SMTP down")));
+
+    expect(await service.sendSigningLinkEmail("doc-1", "user-1", "a".repeat(64), new Date())).toBe(false);
+  });
+});

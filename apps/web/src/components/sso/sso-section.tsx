@@ -207,7 +207,7 @@ export function SsoSection(): React.ReactElement | null {
           </label>
           <div className="flex gap-2">
             <button type="submit" className={BUTTON_CLASS} disabled={busy}>
-              {busy ? "Checking the provider..." : "Save"}
+              {busy ? "Checking the provider..." : "Save provider"}
             </button>
             {provider && (
               <button type="button" className={SECONDARY_BUTTON_CLASS} onClick={() => {

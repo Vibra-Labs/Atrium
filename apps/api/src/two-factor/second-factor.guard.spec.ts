@@ -13,6 +13,8 @@ interface FakeRequest {
   previewMode?: boolean;
   workspaceRequiresTwoFactor?: boolean;
   staffInRequiringWorkspace?: boolean;
+  ssoOwed?: boolean;
+  ssoOwedElsewhere?: boolean;
   sessionLookupFailed?: boolean;
 }
 
@@ -178,5 +180,36 @@ describe("SecondFactorGuard", () => {
       session: { secondFactor: null },
     };
     expect(guard.canActivate(context(req, true))).toBe(true);
+  });
+
+  describe("SSO required", () => {
+    const admin = { id: "u1" };
+
+    it("refuses an admin who owes an SSO sign-in in the active workspace", () => {
+      const req: FakeRequest = { originalUrl: "/api/projects", user: admin, session: {}, member: { role: "admin" }, ssoOwed: true };
+      expect(refusalCode(() => guard.canActivate(context(req)))).toBe("SSO_REQUIRED");
+    });
+
+    it("lets them start an SSO sign-in and switch workspace through the proxy", () => {
+      for (const url of ["/api/auth/sign-in/sso", "/api/auth/organization/set-active", "/api/auth/sign-out"]) {
+        const req: FakeRequest = { originalUrl: url, user: admin, session: {}, member: { role: "admin" }, ssoOwed: true };
+        expect(guard.canActivate(context(req, true))).toBe(true);
+      }
+    });
+
+    it("holds them on organization routes when they owe SSO in any workspace", () => {
+      const req: FakeRequest = {
+        originalUrl: "/api/auth/organization/invite-member",
+        user: admin,
+        session: {},
+        ssoOwedElsewhere: true,
+      };
+      expect(refusalCode(() => guard.canActivate(context(req, true)))).toBe("SSO_REQUIRED");
+    });
+
+    it("does not hold them on Atrium routes of another workspace", () => {
+      const req: FakeRequest = { originalUrl: "/api/projects", user: admin, session: {}, member: { role: "admin" }, ssoOwedElsewhere: true };
+      expect(guard.canActivate(context(req))).toBe(true);
+    });
   });
 });

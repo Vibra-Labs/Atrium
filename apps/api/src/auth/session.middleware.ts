@@ -10,6 +10,7 @@ import { SessionCache } from "./session-cache";
 import type { CachedSession } from "./session-cache";
 import { hasSecondFactor } from "../two-factor/second-factor";
 import { isStaffInRequiringWorkspace } from "../two-factor/staff-requirement";
+import { adminInSsoRequiringWorkspace, owesSso } from "../sso/sso-requirement";
 import { isPrivilegedRole } from "../common/helpers/privileged-role";
 import { PrismaService } from "../prisma/prisma.service";
 import { bearerToken, isMcpPath, mcpOAuthEnabled, ORG_MEMBER_FIELDS, RateLimiter } from "../common";
@@ -47,6 +48,8 @@ type AuthReq = Partial<
     | "authRateLimited"
     | "workspaceRequiresTwoFactor"
     | "staffInRequiringWorkspace"
+    | "ssoOwed"
+    | "ssoOwedElsewhere"
     | "sessionLookupFailed"
   >
 > &
@@ -168,6 +171,7 @@ export class SessionMiddleware implements NestMiddleware {
   private isGated(authReq: AuthReq): boolean {
     const user: AuthUser | undefined = authReq.user;
     if (!user) return false;
+    if (authReq.ssoOwed === true) return true;
     if (hasSecondFactor(user)) return !authReq.session?.secondFactor;
     return authReq.workspaceRequiresTwoFactor === true && isPrivilegedRole(authReq.member?.role);
   }
@@ -256,7 +260,7 @@ export class SessionMiddleware implements NestMiddleware {
           }),
           this.prisma.systemSettings.findUnique({
             where: { organizationId: activeOrgId },
-            select: { requireTwoFactor: true },
+            select: { requireTwoFactor: true, requireSso: true },
           }),
         ]);
         // Organization only alongside a membership, as before: AuthGuard reads
@@ -265,6 +269,15 @@ export class SessionMiddleware implements NestMiddleware {
           authReq.organization = organization;
           authReq.member = member;
           authReq.workspaceRequiresTwoFactor = settings?.requireTwoFactor === true;
+          // The plan is only looked up for an admin the setting would hold to it.
+          authReq.ssoOwed =
+            owesSso({
+              role: member.role,
+              requireSso: settings?.requireSso === true,
+              planAllowsSso: true,
+              organizationId: activeOrgId,
+              ssoWorkspaceId: authReq.session?.ssoWorkspaceId,
+            }) && (await this.authService.ssoOnPlan(activeOrgId));
           // Cookie sessions only: an API key or MCP client is not a person visiting.
           void this.lastSeen.touch(member.id);
         }
@@ -274,6 +287,14 @@ export class SessionMiddleware implements NestMiddleware {
       // routes the gate also needs to know whether 2FA setup is owed anywhere.
       if (isAuthRoute && session && authReq.user && !hasSecondFactor(authReq.user)) {
         authReq.staffInRequiringWorkspace = await isStaffInRequiringWorkspace(this.prisma, session.user.id);
+      }
+      if (isAuthRoute && session) {
+        authReq.ssoOwedElsewhere = await adminInSsoRequiringWorkspace(
+          this.prisma,
+          (orgId: string) => this.authService.ssoOnPlan(orgId),
+          session.user.id,
+          authReq.session?.ssoWorkspaceId ?? null,
+        );
       }
 
       // Cache the resolved session. Not on auth routes: they may change it.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { ForbiddenException } from "@nestjs/common";
+import { ForbiddenException, NotFoundException } from "@nestjs/common";
 import type { Request, Response } from "express";
 import { AuthController } from "./auth.controller";
 
@@ -312,6 +312,31 @@ describe("AuthController", () => {
         expect(error).toBeUndefined();
         expect(forwarded).toBe(true);
       }
+    });
+  });
+
+  describe("SSO routes", () => {
+    async function call(url: string): Promise<{ forwarded: boolean; error: unknown }> {
+      const { controller, captured, sent } = build();
+      const req = { method: "POST", originalUrl: url, headers: {}, body: {} } as unknown as Request;
+      let error: unknown;
+      try {
+        await controller.handleAuth(req, expressRes(sent));
+      } catch (err) {
+        error = err;
+      }
+      return { forwarded: captured.request !== undefined, error };
+    }
+
+    it("refuses the plugin's own provider management as not found", async () => {
+      const { forwarded, error } = await call("/api/auth/sso/register");
+      expect(forwarded).toBe(false);
+      expect(error).toBeInstanceOf(NotFoundException);
+    });
+
+    it("forwards starting and finishing an SSO sign-in", async () => {
+      expect((await call("/api/auth/sign-in/sso")).forwarded).toBe(true);
+      expect((await call("/api/auth/sso/callback/ws-1?code=c&state=s")).forwarded).toBe(true);
     });
   });
 });

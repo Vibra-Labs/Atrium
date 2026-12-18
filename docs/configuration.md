@@ -105,6 +105,20 @@ Optional. To offer "Continue with Google" on the login, signup and invitation pa
 
 A new Google user names their workspace in one step and gets the same setup as an email signup. With `ALLOW_SIGNUPS=false`, only invited addresses can sign up with Google, and an invitation is accepted only by the Google account with the invited email. Google signs a user in to an existing account only when the account's email was already confirmed and Google vouches for the address: a Gmail address, or an account in a Google Workspace. A personal Google account made on another domain (say `alice@agency.com`) can outlive the mailbox, so it never links to an existing account, and a new account made with it starts with its email unconfirmed. A user with two-factor still enters their code after signing in with Google. Atrium asks Google only who the user is. It keeps one thing from Google, the refresh token, encrypted with the auth secret, and uses it once a day only to ask whether the Google account still stands: when Google says it was deleted or suspended, or the user removed Atrium's access, that user is signed out everywhere and the Google link is removed (their other sign-in methods still work). Removing the Google link also revokes Atrium's access at Google.
 
+### Single sign-on (OIDC)
+
+Owners and admins can sign in with their company's identity provider (Okta, Microsoft Entra ID, Google Workspace, Authentik, Keycloak, or any OpenID Connect provider). No environment variables are needed. On hosted Atrium it's a Pro feature; a self-hosted install always has it. The workspace owner sets it up in **Settings → Security → Single sign-on**:
+
+1. At the identity provider, create an OIDC web app and add the redirect URI the settings page shows (`<API_URL>/api/auth/sso/callback/ws-<workspace id>`).
+2. Enter the issuer URL, client ID, client secret and the company's email domain, and save. Atrium checks the provider's discovery document.
+3. Add the TXT record shown (`_atrium-verify.<domain>`) at your DNS provider and click **Check record**. Nobody can sign in with SSO until the domain is verified.
+
+A domain belongs to one workspace at a time. If another workspace already uses it, saving shows the TXT record to add; once it's in DNS, saving again moves the domain to your workspace (the other workspace's SSO setup is removed).
+
+People sign in at `/sso` (linked from the login page) with their work email. SSO signs in only existing owners and admins whose address is on the verified domain; clients keep their usual sign-in. A sign-in is refused when the provider says it hasn't verified the address (`email_verified: false`). After someone's first SSO sign-in, their Atrium account answers only to that same person at the identity provider (its `sub`), even if someone else there takes over the address. Optionally, name a group (and the ID-token claim that lists groups, `groups` by default): people in it become admins the first time they sign in (unless an Atrium account with that address never confirmed its email), and an admin added this way loses access at their next SSO sign-in after leaving the group; remove them from the team to cut them off at once. **Require admins to sign in with SSO** sends admins who signed in another way, or through another workspace's SSO, to `/sso`. Admins whose address isn't on the domain can't meet it; owners can always use their password, so the workspace can't be locked out.
+
+Limits: the identity provider must be reachable on a public address. The client secret is stored in the database unencrypted, like other provider settings. Removing someone at the identity provider doesn't end an Atrium session they already have; remove them from the team in Atrium too. SSO isn't offered on a workspace's custom domain, and it doesn't count as Atrium's second factor. SAML isn't supported yet.
+
 ### Required for split deployments
 
 The Docker image runs the web app and API in one container and sets these for you. If you run them separately (`docker/web.Dockerfile` and `docker/api.Dockerfile`, or on different servers), set all three:

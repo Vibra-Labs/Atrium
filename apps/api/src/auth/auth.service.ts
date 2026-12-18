@@ -18,6 +18,7 @@ import { decryptOAuthToken } from "better-auth/oauth2";
 import { organization, magicLink, twoFactor } from "better-auth/plugins";
 import { mcp } from "@better-auth/mcp";
 import { passkey } from "@better-auth/passkey";
+import { sso } from "@better-auth/sso";
 import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { seedDefaultPipelines } from "../projects/pursuit-stages.service";
 import { PrismaService } from "../prisma/prisma.service";
@@ -76,6 +77,8 @@ import type { SecurityAlert } from "../two-factor/security-alerts";
 import { EmailRenderer } from "../mail/email-renderer";
 import type { AuthHookContext, PasswordCheck, TwoFactorHookDeps } from "../two-factor/two-factor-hooks";
 import type { SecondFactor } from "../two-factor/second-factor";
+import { SsoAccessResolver } from "../sso/sso-access.service";
+import { ssoWorkspaceFor } from "../sso/sso-session";
 
 /** The context Better Auth passes to a before/after hook. */
 type AuthHookCtx = Parameters<Parameters<typeof createAuthMiddleware>[0]>[0];
@@ -83,7 +86,10 @@ type AuthHookCtx = Parameters<Parameters<typeof createAuthMiddleware>[0]>[0];
 /** The parts of Better Auth's endpoint context the session.create hook reads. */
 interface SessionCreateContext {
   path?: string;
-  context?: { session?: { session?: { secondFactor?: string | null }; user?: { id?: string } } | null };
+  params?: { providerId?: string };
+  context?: {
+    session?: { session?: { secondFactor?: string | null; ssoWorkspaceId?: string | null }; user?: { id?: string } } | null;
+  };
 }
 
 interface AdminResetContext {
@@ -175,6 +181,8 @@ export class AuthService {
   private readonly firstEmailProof = new AsyncLocalStorage<FirstEmailProof>();
   private readonly emailRenderer = new EmailRenderer();
   private readonly magicLinkEmails = new SendLimiter(MAGIC_LINK_EMAILS_PER_WINDOW, MAGIC_LINK_EMAIL_WINDOW_MS);
+  /** Decides who a workspace's SSO provider signs in; see SsoAccessResolver. */
+  private readonly ssoAccess: SsoAccessResolver;
 
   constructor(
     private config: ConfigService,
@@ -189,6 +197,7 @@ export class AuthService {
   ) {
     const webUrl = this.config.get("WEB_URL", "http://localhost:3000");
     const apiUrl: string = publicApiUrl(this.config);
+    this.ssoAccess = new SsoAccessResolver(this.prisma, this.billingService, this.sessionCache);
     const betterAuthSecret: string = this.config.getOrThrow("BETTER_AUTH_SECRET");
     // Lets MCP clients sign in instead of pasting an API key. Opt-out only,
     // and off on plain-HTTP installs, where the plugin cannot work.
@@ -373,7 +382,8 @@ export class AuthService {
     // instance no longer assigns to the default-typed field.
     const google: GoogleCredentials | null = googleCredentials(this.config);
     this.auth = betterAuth({
-      database: prismaAdapter(this.prisma, { provider: "postgresql" }),
+      // Transactions: the SSO plugin resolves and links a user in one (see SsoAccessResolver).
+      database: prismaAdapter(this.prisma, { provider: "postgresql", transaction: true }),
       secret: betterAuthSecret,
       baseURL: apiUrl,
       basePath: "/api/auth",
@@ -386,6 +396,8 @@ export class AuthService {
         additionalFields: {
           secondFactor: { type: "string", required: false, input: false },
           passkeyVerifiedAt: { type: "date", required: false, input: false },
+          // The workspace whose SSO provider signed the session in; see ssoWorkspaceFor.
+          ssoWorkspaceId: { type: "string", required: false, input: false },
         },
       },
       // Only when the operator configured their own Google OAuth client. Linking to an
@@ -467,15 +479,28 @@ export class AuthService {
             before: async (session, ctx) => {
               const activeOrganizationId =
                 await this.getPreferredActiveOrgForUserId(session.userId);
-              const secondFactor: SecondFactor | null = await this.secondFactorForNewSession(
-                session.userId,
-                ctx as SessionCreateContext | null | undefined,
-              );
+              const createCtx = ctx as SessionCreateContext | null | undefined;
+              const secondFactor: SecondFactor | null = await this.secondFactorForNewSession(session.userId, createCtx);
+              const ssoWorkspaceId: string | null = createCtx?.path
+                ? ssoWorkspaceFor({
+                    path: createCtx.path,
+                    providerId: createCtx.params?.providerId ?? null,
+                    currentSsoWorkspaceId: createCtx.context?.session?.session?.ssoWorkspaceId ?? null,
+                    sameUser: createCtx.context?.session?.user?.id === session.userId,
+                  })
+                : null;
+              // An SSO sign-in lands in the workspace whose provider it came through.
+              const ssoLanding: string | null = createCtx?.path?.startsWith("/sso/callback/") ? ssoWorkspaceId : null;
               return {
                 data: {
                   ...session,
-                  ...(activeOrganizationId ? { activeOrganizationId } : {}),
+                  ...(ssoLanding
+                    ? { activeOrganizationId: ssoLanding }
+                    : activeOrganizationId
+                      ? { activeOrganizationId }
+                      : {}),
                   secondFactor,
+                  ssoWorkspaceId,
                 },
               };
             },
@@ -642,6 +667,14 @@ export class AuthService {
         organization({
           allowUserToCreateOrganization: (user: { id: string }) =>
             this.mayCreateOrganization(user.id),
+          // Written only by SsoAccessResolver, for an admin its group rule added.
+          schema: {
+            member: {
+              additionalFields: {
+                ssoProvisioned: { type: "boolean", required: false, input: false, defaultValue: false },
+              },
+            },
+          },
           // Better Auth's default is 48 hours, which a client who reads email
           // on Monday misses for an invite sent on Friday.
           invitationExpiresIn: INVITATION_EXPIRES_IN_SECONDS,
@@ -781,6 +814,14 @@ export class AuthService {
               }),
             ]
           : []),
+        // Per-workspace OIDC sign-in for owners and admins. Providers are written by
+        // SsoService only (the plugin's own management routes are closed at the proxy),
+        // and every sign-in goes through SsoAccessResolver.
+        sso({
+          domainVerification: { enabled: true },
+          organizationProvisioning: { disabled: true },
+          resolveUser: (input, context) => this.ssoAccess.resolve(input, context),
+        }),
         magicLink({
           expiresIn: MAGIC_LINK_EXPIRES_IN_SECONDS,
           sendMagicLink: ({ email, url }) => this.deliverMagicLink(email, url),
@@ -935,8 +976,21 @@ export class AuthService {
     return stampFor({ path, currentSecondFactor, userHasTotp, sameUser });
   }
 
+  /** Whether any workspace can sign in with SSO yet: its provider's domain is verified. */
+  async ssoSignInAvailable(): Promise<boolean> {
+    return (await this.prisma.ssoProvider.count({ where: { domainVerified: true } })) > 0;
+  }
+
+  /** Whether the workspace's plan includes SSO (always, with billing off). */
+  async ssoOnPlan(organizationId: string): Promise<boolean> {
+    return this.billingService.hasFeature(organizationId, "sso");
+  }
+
   async handleRequest(request: Request) {
-    return this.firstEmailProof.run({ unprovenUserId: null, resetToken: null }, () => this.auth.handler(request));
+    return this.ssoAccess.around(
+      () => this.firstEmailProof.run({ unprovenUserId: null, resetToken: null }, () => this.auth.handler(request)),
+      new URL(request.url).pathname,
+    );
   }
 
   /** Refuses adding a passkey, authenticator app or API key until the email is confirmed. See needsEmailProof. */

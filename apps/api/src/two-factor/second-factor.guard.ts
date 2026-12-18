@@ -14,6 +14,7 @@ const AUTH_PREFIX: string = "/api/auth";
 const MESSAGES: Record<GateRefusal, string> = {
   SECOND_FACTOR_REQUIRED: "Confirm it's you with your second factor to continue.",
   TWO_FACTOR_REQUIRED: "Your workspace requires two-factor authentication. Set it up to continue.",
+  SSO_REQUIRED: "Your workspace requires you to sign in with single sign-on (SSO).",
 };
 
 type GateRequest = Partial<
@@ -26,6 +27,8 @@ type GateRequest = Partial<
     | "previewMode"
     | "workspaceRequiresTwoFactor"
     | "staffInRequiringWorkspace"
+    | "ssoOwed"
+    | "ssoOwedElsewhere"
     | "sessionLookupFailed"
   >
 > &
@@ -80,6 +83,7 @@ export class SecondFactorGuard implements CanActivate {
           // Better Auth's organization routes accept any organizationId, so
           // owing setup in any workspace counts there, whichever is active.
           (isCrossWorkspaceRoute(route) && req.staffInRequiringWorkspace === true)),
+      ssoOwed: req.ssoOwed === true || (isCrossWorkspaceRoute(route) && req.ssoOwedElsewhere === true),
     });
     if (refusal) throw new ForbiddenException({ code: refusal, message: MESSAGES[refusal] });
     return true;

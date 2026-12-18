@@ -1,10 +1,12 @@
-/** Where the web app sends a user whose request the API refused for second-factor reasons. */
-export type GatePage = "/login/2fa" | "/2fa/setup";
+/** Where the web app sends a user whose request the API refused for second-factor or SSO reasons. */
+export type GatePage = "/login/2fa" | "/2fa/setup" | "/sso";
 
 /** Maps the `code` of an API 403 to the page that resolves it, or null for any other 403. */
 export function redirectForGateCode(code: string | undefined): GatePage | null {
   if (code === "SECOND_FACTOR_REQUIRED") return "/login/2fa";
   if (code === "TWO_FACTOR_REQUIRED") return "/2fa/setup";
+  // The workspace requires its admins to sign in with SSO.
+  if (code === "SSO_REQUIRED") return "/sso";
   return null;
 }
 

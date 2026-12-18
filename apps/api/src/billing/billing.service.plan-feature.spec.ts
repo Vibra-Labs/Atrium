@@ -18,6 +18,7 @@ describe("BillingService.getFeatures", () => {
       e_signatures: true,
       integrations: true,
       online_payments: true,
+      sso: true,
       white_label: true,
     });
     expect(service.getSubscription).not.toHaveBeenCalled();

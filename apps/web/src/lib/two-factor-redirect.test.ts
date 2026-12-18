@@ -10,6 +10,10 @@ describe("redirectForGateCode", () => {
     expect(redirectForGateCode("TWO_FACTOR_REQUIRED")).toBe("/2fa/setup");
   });
 
+  it("sends an admin who must use SSO to the SSO sign-in", () => {
+    expect(redirectForGateCode("SSO_REQUIRED")).toBe("/sso");
+  });
+
   it("ignores anything else", () => {
     expect(redirectForGateCode("CSRF")).toBeNull();
     expect(redirectForGateCode(undefined)).toBeNull();

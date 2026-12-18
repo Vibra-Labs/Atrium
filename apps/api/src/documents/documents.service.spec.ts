@@ -1533,6 +1533,10 @@ describe("DocumentsService", () => {
       const result = await service.generateAccessToken(DOC_ID, CLIENT_USER, ORG, ADMIN_USER);
 
       expect(result.emailed).toBe(false);
+      // A link that never arrived is revoked, so a new one can be sent.
+      expect(mockPrisma.documentAccessToken.update).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: "tok-1" }, data: { revokedAt: expect.any(Date) } }),
+      );
       mockNotifications.sendSigningLinkEmail.mockReturnValue(Promise.resolve(true));
     });
 
@@ -1720,6 +1724,8 @@ describe("DocumentsService", () => {
       });
 
       await expect(service.validateAccessToken(RAW_TOKEN, ADMIN_USER)).rejects.toThrow("signed in as staff");
+      // A refused visit doesn't mark the link as used.
+      expect(mockPrisma.documentAccessToken.update).not.toHaveBeenCalled();
       // The client themselves, signed in or not, is let through.
       await expect(service.validateAccessToken(RAW_TOKEN, CLIENT_USER)).resolves.toBeDefined();
       await expect(service.validateAccessToken(RAW_TOKEN)).resolves.toBeDefined();
@@ -2475,8 +2481,11 @@ describe("DocumentsService", () => {
       );
 
       expect(signedAuditMetadata()).toMatchObject({ via: "signing_link", staffIpMatchIds: [ADMIN_USER] });
-      const sessionQuery = mockPrisma.session.findMany.mock.calls[0]![0] as { where: { ipAddress: string; userId: { in: string[] } } };
+      const sessionQuery = mockPrisma.session.findMany.mock.calls[0]![0] as {
+        where: { ipAddress: string; userId: { in: string[] }; createdAt: { gte: Date } };
+      };
       expect(sessionQuery.where.ipAddress).toBe("1.2.3.4");
+      expect(sessionQuery.where.createdAt.gte).toBeInstanceOf(Date);
       expect(sessionQuery.where.userId.in).toEqual([ADMIN_USER]);
       mockPrisma.member.findMany.mockReturnValue(Promise.resolve([]));
       mockPrisma.session.findMany.mockReturnValue(Promise.resolve([]));

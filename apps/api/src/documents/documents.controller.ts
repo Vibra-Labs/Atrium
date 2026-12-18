@@ -477,6 +477,8 @@ export class DocumentsController {
 
   @Post(":id/generate-access-token")
   @Roles("owner", "admin")
+  // Each call emails the client: cap it so a client's inbox can't be flooded.
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
   generateAccessToken(
     @Param("id") id: string,
     @Body() body: { userId: string },

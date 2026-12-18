@@ -76,5 +76,11 @@ export function loginIpForm(ip: string): string | null {
   const head: string[] = left ? left.split(":") : [];
   const tail: string[] = right !== undefined && right !== "" ? right.split(":") : [];
   const groups: string[] = [...head, ...Array<string>(8 - head.length - tail.length).fill("0"), ...tail];
-  return groups.map((g, i) => (i < 4 ? g.padStart(4, "0") : "0000")).join(":");
+  const full: string[] = groups.map((g) => g.padStart(4, "0"));
+  // IPv4-mapped written in hex, such as ::ffff:c000:201.
+  if (full.slice(0, 5).every((g) => g === "0000") && full[5] === "ffff") {
+    const bytes: number[] = [full[6]!, full[7]!].flatMap((g) => [parseInt(g.slice(0, 2), 16), parseInt(g.slice(2), 16)]);
+    return bytes.join(".");
+  }
+  return full.map((g, i) => (i < 4 ? g : "0000")).join(":");
 }

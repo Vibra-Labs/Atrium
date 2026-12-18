@@ -3,6 +3,7 @@ import {
   auditMetadataUserIds,
   parseAuditMetadata,
   signingLinkDetail,
+  staffIpMatchNote,
   SIGNING_LINK_GENERATED,
   SIGNING_LINK_REVOKED,
   VIA_SIGNING_LINK,
@@ -54,13 +55,21 @@ describe("audit metadata helpers", () => {
 describe("signing-link IP matches", () => {
   const names: Record<string, string> = { "u-staff": "Ada Admin", "u-issuer": "Olive Owner" };
   const nameOf = (id: string): string => names[id] ?? "Unknown";
+  const metadata = { via: "signing_link", linkIssuedById: "u-issuer", staffIpMatchIds: ["u-staff"] };
 
-  test("says whose recent login shares the signer's IP", () => {
-    expect(signingLinkDetail("signed", { via: "signing_link", linkIssuedById: "u-issuer", staffIpMatchIds: ["u-staff"] }, nameOf))
-      .toBe("Signed through a link issued by Olive Owner, not from the signer's own login. Signed from the same IP address as a recent login by staff: Ada Admin");
+  test("keeps the IP match off the certificate line", () => {
+    expect(signingLinkDetail("signed", metadata, nameOf))
+      .toBe("Signed through a link issued by Olive Owner, not from the signer's own login");
   });
 
-  test("names the matched staff so the certificate can print them", () => {
+  test("words the staff-only note as something to check", () => {
+    expect(staffIpMatchNote(metadata, nameOf)).toBe(
+      "Check this signature: its IP address was also used to sign in by staff (Ada Admin). Shared networks such as an office, VPN or mobile carrier can also cause this.",
+    );
+    expect(staffIpMatchNote({ via: "signing_link" }, nameOf)).toBeNull();
+  });
+
+  test("names the matched staff so the audit trail can print them", () => {
     expect(auditMetadataUserIds({ linkIssuedById: "u-issuer", staffIpMatchIds: ["u-staff"] }).sort()).toEqual(["u-issuer", "u-staff"]);
   });
 });

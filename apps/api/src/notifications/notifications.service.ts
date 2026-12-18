@@ -1203,10 +1203,6 @@ export class NotificationsService {
   }
 
   /**
-   * Notify a specific user that it's their turn to sign a document.
-   * Fire-and-forget.
-   */
-  /**
    * Email a direct signing link to the client it was made for. The link only
    * ever goes to the client's inbox, so staff never see it.
    * @returns whether the email was handed to the mail provider.
@@ -1229,12 +1225,14 @@ export class NotificationsService {
           senderName: org?.name ?? "Your service provider",
           projectName: doc.project.name,
           documentTitle: doc.title,
-          documentType: doc.type,
+          documentType: doc.type === "other" ? "document" : doc.type,
           signUrl: `${this.webUrl}/portal/sign/${rawToken}`,
           expiresOn: expiresAt.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" }),
         }),
       );
-      const result = await this.mail.send(user.email, `Please sign: ${doc.title}`, html, doc.organizationId);
+      // The link signs as the client, so it goes like a magic link: never through a
+      // workspace's own mail settings, whose provider or server its admins can read.
+      const result = await this.mail.sendAuthEmail(user.email, `Please review: ${doc.title}`, html);
       return result.sent;
     } catch (err) {
       Sentry.captureException(err);
@@ -1243,6 +1241,10 @@ export class NotificationsService {
     }
   }
 
+  /**
+   * Notify a specific user that it's their turn to sign a document.
+   * Fire-and-forget.
+   */
   notifyDocumentSigningTurn(documentId: string, userId: string): void {
     this.sendDocumentSigningTurnEmail(documentId, userId).catch((err) => {
       this.logger.error(

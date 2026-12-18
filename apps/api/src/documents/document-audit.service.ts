@@ -2,7 +2,7 @@ import { Injectable } from "@nestjs/common";
 import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
 import { PrismaService } from "../prisma/prisma.service";
 import { paginationArgs, paginatedResponse } from "../common";
-import { auditMetadataUserIds, parseAuditMetadata, signingLinkDetail } from "./signing-link-audit";
+import { auditMetadataUserIds, parseAuditMetadata, signingLinkDetail, staffIpMatchNote } from "./signing-link-audit";
 import type { AuditMetadata } from "./signing-link-audit";
 
 @Injectable()
@@ -76,7 +76,10 @@ export class DocumentAuditService {
       ...event,
       metadata: metadataList[i],
       user: event.userId ? userMap.get(event.userId) || null : null,
-      detail: signingLinkDetail(event.action, metadataList[i], nameOf),
+      detail: [
+        signingLinkDetail(event.action, metadataList[i], nameOf),
+        event.action === "signed" ? staffIpMatchNote(metadataList[i], nameOf) : null,
+      ].filter(Boolean).join(". ") || null,
     }));
 
     return paginatedResponse(enriched, total, page, limit);

@@ -1124,13 +1124,15 @@ describe("signing link email", () => {
 
   test("emails the link only to the client it was made for", async () => {
     const { mail, service } = build(OVERRIDES);
-    mail.send.mockImplementation(() => Promise.resolve({ sent: true, viaOrgConfig: false }));
+    const sendAuthEmail = mock((_to: string, _subject: string, _html: string) => Promise.resolve({ sent: true, viaOrgConfig: false }));
+    (mail as unknown as { sendAuthEmail: typeof sendAuthEmail }).sendAuthEmail = sendAuthEmail;
 
     const sent: boolean = await service.sendSigningLinkEmail("doc-1", "user-1", "a".repeat(64), new Date("2027-01-31T00:00:00Z"));
 
     expect(sent).toBe(true);
-    expect(mail.send).toHaveBeenCalledTimes(1);
-    expect(mail.send).toHaveBeenCalledWith("alice@example.com", "Please sign: MSA", expect.any(String), "org-1");
+    // Only the instance's trusted channel, never the workspace's own mail settings.
+    expect(sendAuthEmail).toHaveBeenCalledWith("alice@example.com", "Please review: MSA", expect.any(String));
+    expect(mail.send).not.toHaveBeenCalled();
     expect(emailProps<Record<string, unknown>>()).toEqual(expect.objectContaining({
       clientName: "Alice",
       senderName: "Acme Studio",
@@ -1141,7 +1143,7 @@ describe("signing link email", () => {
 
   test("reports a failed send", async () => {
     const { mail, service } = build(OVERRIDES);
-    mail.send.mockImplementation(() => Promise.reject(new Error("SMTP down")));
+    (mail as unknown as { sendAuthEmail: unknown }).sendAuthEmail = mock(() => Promise.reject(new Error("SMTP down")));
 
     expect(await service.sendSigningLinkEmail("doc-1", "user-1", "a".repeat(64), new Date())).toBe(false);
   });

@@ -54,15 +54,23 @@ export function signingLinkDetail(
     return metadata?.signerId ? `Signing link for ${nameOf(metadata.signerId)} revoked` : "Signing link revoked";
   }
   if (action === "signed" && metadata?.via === VIA_SIGNING_LINK) {
-    const base: string = metadata.linkIssuedById
+    return metadata.linkIssuedById
       ? `Signed through a link issued by ${nameOf(metadata.linkIssuedById)}, not from the signer's own login`
       : "Signed through a direct signing link (issuer not recorded), not from the signer's own login";
-    const ipMatches: string[] = Array.isArray(metadata.staffIpMatchIds)
-      ? metadata.staffIpMatchIds.filter((id): id is string => typeof id === "string")
-      : [];
-    return ipMatches.length > 0
-      ? `${base}. Signed from the same IP address as a recent login by staff: ${ipMatches.map(nameOf).join(", ")}`
-      : base;
   }
   return null;
+}
+
+/**
+ * Staff-only note on a link signature whose IP was also on a recent staff login.
+ * A weak signal (offices, VPNs and mobile carriers share addresses), so it is
+ * worded as a fact to check, shown only in the staff audit trail and never on
+ * the certificate the client can download. Null when there was no match.
+ */
+export function staffIpMatchNote(metadata: AuditMetadata | null, nameOf: (userId: string) => string): string | null {
+  const ids: string[] = Array.isArray(metadata?.staffIpMatchIds)
+    ? metadata.staffIpMatchIds.filter((id): id is string => typeof id === "string")
+    : [];
+  if (ids.length === 0) return null;
+  return `Check this signature: its IP address was also used to sign in by staff (${ids.map(nameOf).join(", ")}). Shared networks such as an office, VPN or mobile carrier can also cause this.`;
 }

@@ -32,16 +32,16 @@ export function SigningLinkEmail({
   return (
     <Html>
       <Head />
-      <Preview>Please sign: {documentTitle}</Preview>
+      <Preview>Please review: {documentTitle}</Preview>
       <Body style={{ fontFamily: "sans-serif", padding: "40px 0" }}>
         <Container style={{ maxWidth: "480px", margin: "0 auto" }}>
           <Heading style={{ fontSize: "24px", marginBottom: "24px" }}>
-            A document is ready for your signature
+            A document is ready for you
           </Heading>
           <Text style={{ fontSize: "16px", lineHeight: "24px" }}>
             {clientName}, {senderName} sent you the {documentType}{" "}
-            <strong>{documentTitle}</strong> on {projectName} to sign. You can
-            sign it from this link without logging in.
+            <strong>{documentTitle}</strong> on {projectName}. You can review
+            and sign it from this link without logging in.
           </Text>
           <Link
             href={signUrl}
@@ -56,7 +56,7 @@ export function SigningLinkEmail({
               marginTop: "16px",
             }}
           >
-            Review and Sign
+            Open Document
           </Link>
           <Text style={{ fontSize: "14px", color: "#374151", marginTop: "24px" }}>
             This link is for you only and works until {expiresOn}. Please don't

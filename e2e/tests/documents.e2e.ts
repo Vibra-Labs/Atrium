@@ -1295,15 +1295,22 @@ test.describe.serial("Direct signing links are attributed in the audit trail", (
   });
 
   /**
-   * Stand in for reading the client's inbox: swap the stored hash for one whose
-   * raw token the test knows, as the email would have carried.
+   * Stand in for reading the client's inbox. Test addresses (@test.local) can't
+   * receive mail, so the server revokes the link as undelivered; this restores it
+   * with a stored hash whose raw token the test knows, as a delivered email would.
    */
   async function replaceLinkToken(docId: string, userId: string): Promise<string> {
     const raw: string = randomBytes(32).toString("hex");
     const hash: string = createHash("sha256").update(raw).digest("hex");
-    await withDb((prisma) =>
-      prisma.documentAccessToken.updateMany({ where: { documentId: docId, userId, revokedAt: null }, data: { token: hash } }),
-    );
+    await withDb(async (prisma) => {
+      const latest = await prisma.documentAccessToken.findFirst({
+        where: { documentId: docId, userId },
+        orderBy: { createdAt: "desc" },
+        select: { id: true },
+      });
+      if (!latest) throw new Error("No signing link to restore");
+      await prisma.documentAccessToken.update({ where: { id: latest.id }, data: { token: hash, revokedAt: null } });
+    });
     return raw;
   }
 
@@ -1364,7 +1371,7 @@ test.describe.serial("Direct signing links are attributed in the audit trail", (
     const signed: AuditEventRow | undefined = (await auditTrail()).find((e) => e.action === "signed");
     expect(signed?.detail).toMatch(/^Signed through a link issued by .+, not from the signer's own login/);
     // The test signs from the machine the owner signed in from, so the IPs match.
-    expect(signed?.detail).toMatch(/Signed from the same IP address as a recent login by staff: .+$/);
+    expect(signed?.detail).toMatch(/Check this signature: its IP address was also used to sign in by staff \(.+\)/);
   });
 
   test("the dashboard audit trail shows the signing-link notes", async () => {

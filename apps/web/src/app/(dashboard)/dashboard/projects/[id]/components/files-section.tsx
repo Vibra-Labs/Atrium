@@ -567,7 +567,7 @@ export function FilesSection({
       if (res.emailed) {
         success(`Signing link emailed to ${clientName}`);
       } else {
-        showError(`The link was created but the email to ${clientName} couldn't be sent. Check your email settings, then revoke it and send a new one.`);
+        showError(`The signing link couldn't be emailed to ${clientName}, so it was cancelled. Signing links need the server's email provider to be set up.`);
       }
     } catch (err) {
       showError(err instanceof Error ? err.message : "Failed to create signing link");

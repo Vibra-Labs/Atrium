@@ -59,7 +59,7 @@ Turn the portal into the system of record for client work.
 
 Enterprise auth, automation, and analytics.
 
-- [ ] **SAML/SSO** -- Enterprise single sign-on for teams and clients
+- [x] **SSO (OIDC)** -- Single sign-on for owners and admins through the company's identity provider, with an optional SSO requirement and group-based admin access (SAML still planned)
 - [ ] **2FA/MFA** -- TOTP and passkey support via Better Auth plugins
 - [ ] **Granular permissions** -- Per-project and per-section access control beyond owner/admin/member roles
 - [x] **Activity log** -- Records document responses and decision votes (org-wide audit log still planned)

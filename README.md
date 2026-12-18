@@ -157,7 +157,7 @@ two-factor (which also removes passkeys) from the team page. If you run the serv
 
 ## Roadmap
 
-Recurring invoices, SAML/SSO, webhooks, workflow automations, and more. See the full [Roadmap](docs/roadmap.md).
+Recurring invoices, SAML, webhooks, workflow automations, and more. See the full [Roadmap](docs/roadmap.md).
 
 ## Contributing
 

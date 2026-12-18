@@ -173,3 +173,35 @@ describe("passkeys in the rules", () => {
     expect(passkeyProofIsRecent({ passkeyVerifiedAt: new Date(now - 3 * 60 * 60_000) }, now)).toBe(false);
   });
 });
+
+describe("gateDecision with SSO owed", () => {
+  const ssoOwed = { hasFactor: false, secondFactor: null, enrollmentOwed: false, ssoOwed: true };
+
+  it("refuses Atrium and Better Auth routes", () => {
+    expect(gateDecision({ ...ssoOwed, route: "/api/projects" })).toBe("SSO_REQUIRED");
+    expect(gateDecision({ ...ssoOwed, route: "auth:/organization/invite-member" })).toBe("SSO_REQUIRED");
+  });
+
+  it("lets the session start an SSO sign-in, finish it, read itself and sign out", () => {
+    expect(gateDecision({ ...ssoOwed, route: "auth:/sign-in/sso" })).toBeNull();
+    expect(gateDecision({ ...ssoOwed, route: "auth:/sso/callback/ws-1" })).toBeNull();
+    expect(gateDecision({ ...ssoOwed, route: "auth:/get-session" })).toBeNull();
+    expect(gateDecision({ ...ssoOwed, route: "auth:/sign-out" })).toBeNull();
+  });
+
+  it("lets the session switch to another workspace", () => {
+    expect(gateDecision({ ...ssoOwed, route: "auth:/organization/list" })).toBeNull();
+    expect(gateDecision({ ...ssoOwed, route: "auth:/organization/set-active" })).toBeNull();
+  });
+
+  it("asks for SSO before a second factor the session has not passed", () => {
+    expect(gateDecision({ ...ssoOwed, hasFactor: true, route: "/api/projects" })).toBe("SSO_REQUIRED");
+    expect(gateDecision({ ...ssoOwed, hasFactor: true, route: "auth:/two-factor/verify-totp" })).toBe("SSO_REQUIRED");
+  });
+
+  it("lets a pending session finish an SSO sign-in", () => {
+    expect(
+      gateDecision({ hasFactor: true, secondFactor: null, enrollmentOwed: false, route: "auth:/sso/callback/ws-1" }),
+    ).toBeNull();
+  });
+});

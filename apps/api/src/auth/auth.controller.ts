@@ -1,4 +1,4 @@
-import { All, Controller, ForbiddenException, Logger, Req, Res } from "@nestjs/common";
+import { All, Controller, ForbiddenException, Logger, NotFoundException, Req, Res } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { ROLES } from "@atrium/shared";
 import { AuthService } from "./auth.service";
@@ -8,6 +8,7 @@ import type { Request, Response } from "express";
 import { publicApiUrl } from "../common/helpers/public-api-url";
 import { redactUrl } from "../common/helpers/redact-url";
 import { isStaffOnlyOrgRoute, parseOriginalUrl } from "./staff-only-org-routes";
+import { isBlockedSsoRoute } from "../sso/sso-routes";
 
 /**
  * Request headers that must not be forwarded: the proxy re-serializes the
@@ -77,6 +78,7 @@ export class AuthController {
 
   @All("*path")
   async handleAuth(@Req() req: Request, @Res() res: Response) {
+    if (isBlockedSsoRoute(parseOriginalUrl(req.originalUrl))) throw new NotFoundException();
     assertMayReadOrg(req);
     const url = `${this.publicOrigin}${req.originalUrl}`;
 

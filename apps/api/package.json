@@ -23,6 +23,7 @@
     "@better-auth/mcp": "1.7.18",
     "@better-auth/oauth-provider": "1.7.18",
     "@better-auth/passkey": "1.7.18",
+    "@better-auth/sso": "1.7.18",
     "@modelcontextprotocol/node": "2.1.2",
     "@modelcontextprotocol/server": "2.4.0",
     "@nestjs/common": "^11.2.7",

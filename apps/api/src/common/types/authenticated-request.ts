@@ -25,6 +25,8 @@ export interface AuthSession {
   activeOrganizationId: string | null;
   /** Which second factor this session passed: "totp", "backup_code", "trusted_device", or null. */
   secondFactor?: string | null;
+  /** "sso" when the session came from the workspace's SSO provider. */
+  signInMethod?: string | null;
   /** When this session's passkey ceremony happened, if it came from a passkey sign-in. */
   passkeyVerifiedAt?: Date | string | null;
 }
@@ -70,6 +72,10 @@ export interface AuthenticatedRequest extends Request {
   workspaceRequiresTwoFactor?: boolean;
   /** Auth routes only: staff of any workspace that requires 2FA. Set only when the user has no factor. */
   staffInRequiringWorkspace?: boolean;
+  /** An admin of the active workspace, which requires SSO, on a session that did not come from SSO. */
+  ssoOwed?: boolean;
+  /** Auth routes only: admin of any workspace that requires SSO. Set only for a non-SSO session. */
+  ssoOwedElsewhere?: boolean;
   /** Auth routes only: a session cookie was sent but could not be resolved. */
   sessionLookupFailed?: boolean;
 }

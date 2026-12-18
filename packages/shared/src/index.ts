@@ -188,6 +188,7 @@ export const PLAN_FEATURES = [
   "e_signatures",
   "integrations",
   "online_payments",
+  "sso",
   "white_label",
 ] as const;
 
@@ -198,6 +199,7 @@ export const PLAN_FEATURE_LABELS: Record<PlanFeature, string> = {
   e_signatures: "E-signatures",
   integrations: "Integrations",
   online_payments: "Online invoice payments",
+  sso: "Single sign-on",
   white_label: "White-label portals",
 };
 

@@ -58,6 +58,8 @@ model Session {
   secondFactor         String?
   /// When this session's passkey ceremony happened (passkey sign-in only). Proof for "confirm with your passkey".
   passkeyVerifiedAt    DateTime?
+  /// "sso" when the session came from the workspace's single sign-on provider, otherwise null.
+  signInMethod         String?
 
   oauthRefreshTokens OauthRefreshToken[]
   oauthAccessTokens  OauthAccessToken[]
@@ -159,6 +161,7 @@ model Organization {
   members          Member[]
   invitations      Invitation[]
   systemSettings   SystemSettings?
+  ssoProvider      SsoProvider?
   subscription     Subscription?
   planOffer        PlanOffer?
   labels           Label[]
@@ -191,6 +194,10 @@ model Member {
   mcpGrants    McpGrant[]
 
   hourlyRateCents Int?
+
+  // Added by the workspace's SSO group rule (SystemSettings.ssoAdminGroup), not by an invite.
+  // Only these memberships are removed when the person leaves the group.
+  ssoProvisioned Boolean @default(false)
 
   // Owner/admin emails, each switchable in Account settings:
   // Friday "send your clients an update" reminder, and the Monday to-do digest.
@@ -798,6 +805,13 @@ model SystemSettings {
 
   // Owners and admins of this workspace must have a second factor.
   requireTwoFactor Boolean @default(false)
+
+  // Admins must sign in through the workspace's SSO provider. Owners are exempt (break-glass).
+  requireSso    Boolean @default(false)
+  // People in this identity-provider group become admins on their first SSO sign-in.
+  ssoAdminGroup String?
+  // The ID token / UserInfo claim that lists the person's groups.
+  ssoGroupClaim String  @default("groups")
 
   // Email settings
   emailProvider String? // "resend" | "smtp" | null (disabled)
@@ -1627,4 +1641,24 @@ model FormTemplate {
 
   @@index([organizationId])
   @@map("form_template")
+}
+
+/// Better Auth SSO plugin (@better-auth/sso). One OIDC provider per workspace, managed by SsoService.
+model SsoProvider {
+  id             String  @id
+  issuer         String
+  /// JSON written by the plugin's config shape, client secret included.
+  oidcConfig     String?
+  samlConfig     String?
+  /// The owner who set it up. Not a relation: SSO must survive that person deleting their account.
+  userId         String
+  providerId     String  @unique
+  organizationId String? @unique
+  /// Email domain whose addresses this provider signs in, e.g. "example.com".
+  domain         String
+  domainVerified Boolean @default(false)
+
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@map("ssoProvider")
 }

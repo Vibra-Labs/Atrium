@@ -41,7 +41,7 @@ export function stampFor(input: StampInput): SecondFactor | null {
 }
 
 /** Why the gate refused a request. Sent as `code` in the 403 body. */
-export type GateRefusal = "SECOND_FACTOR_REQUIRED" | "TWO_FACTOR_REQUIRED";
+export type GateRefusal = "SECOND_FACTOR_REQUIRED" | "TWO_FACTOR_REQUIRED" | "SSO_REQUIRED";
 
 export interface GateInput {
   /**
@@ -55,6 +55,8 @@ export interface GateInput {
   secondFactor: string | null;
   /** Staff in a workspace that requires 2FA, with no factor yet. */
   enrollmentOwed: boolean;
+  /** An admin of a workspace that requires SSO, on a session that did not come from it. */
+  ssoOwed?: boolean;
 }
 
 /** Open in any state: reading yourself, signing out, and starting a new sign-in. */
@@ -73,11 +75,16 @@ const OPEN_ROUTES: readonly string[] = [
   // pending session steps up.
   "auth:/passkey/generate-authenticate-options",
   "auth:/passkey/verify-authentication",
+  // Finishing an SSO sign-in is a new sign-in too.
+  "auth:/sso/callback/*",
   "/api/two-factor/status",
 ];
 
 /** Open to a pending session: proving the second factor. */
 const STEP_UP_ROUTES: readonly string[] = ["auth:/two-factor/verify-totp", "auth:/two-factor/verify-backup-code"];
+
+/** Open to an admin who must sign in with SSO: going to another workspace. */
+const SSO_OWED_ROUTES: readonly string[] = ["auth:/organization/list", "auth:/organization/set-active"];
 
 /** Open to staff who owe enrollment: setting up a factor, or going to another workspace. */
 const ENROLL_ROUTES: readonly string[] = [
@@ -135,10 +142,15 @@ export function passkeyProofIsRecent(
 /**
  * The core rule: a session whose user has a second factor, but which never
  * passed one, may only step up, read itself or sign out. Staff who owe
- * enrollment may only enroll or switch workspace.
+ * enrollment may only enroll or switch workspace. An admin who owes an SSO
+ * sign-in may only start one, sign out or switch workspace.
  */
 export function gateDecision(input: GateInput): GateRefusal | null {
   const { route } = input;
+  // First: stepping up or enrolling on this session is pointless when it must be replaced by an SSO one.
+  if (input.ssoOwed) {
+    return matches(route, OPEN_ROUTES) || matches(route, SSO_OWED_ROUTES) ? null : "SSO_REQUIRED";
+  }
   if (input.hasFactor && input.secondFactor === null) {
     return matches(route, OPEN_ROUTES) || matches(route, STEP_UP_ROUTES) ? null : "SECOND_FACTOR_REQUIRED";
   }

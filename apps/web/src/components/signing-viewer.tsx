@@ -30,6 +30,8 @@ interface SigningInfo {
   signedFieldIds: string[];
   /** Unsigned fields this user may sign; the rest are someone else's. */
   signableFieldIds: string[];
+  /** Names of the people fields are assigned to, by user id. */
+  signerNames?: Record<string, string>;
   signedFileId: string | null;
   signingOrderEnabled?: boolean;
   status?: string;
@@ -360,7 +362,9 @@ export function SigningViewer({
                                 </span>
                               ) : forSomeoneElse ? (
                                 <span className="text-xs text-gray-400 font-medium">
-                                  {field.assignedTo ? "Another signer" : "For the client"}
+                                  {field.assignedTo
+                                    ? `For ${signingInfo.signerNames?.[field.assignedTo] ?? "another signer"}`
+                                    : "For the client"}
                                 </span>
                               ) : locked ? (
                                 <span className="text-xs text-gray-400 font-medium">

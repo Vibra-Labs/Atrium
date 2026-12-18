@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { PdfViewer } from "./pdf-viewer";
 import { apiFetch } from "@/lib/api";
@@ -105,6 +105,26 @@ export function SignatureFieldPlacer({
     },
     [signers],
   );
+
+  const signerOptions: ReactNode = (
+    <>
+      <option value={ANY_CLIENT}>Any client</option>
+      {signers.clients.map((c) => (
+        <option key={c.userId} value={c.userId}>{c.name}</option>
+      ))}
+      {signers.staff.length > 0 && (
+        <optgroup label="Staff (countersign)">
+          {signers.staff.map((s) => (
+            <option key={s.userId} value={s.userId}>{s.name}</option>
+          ))}
+        </optgroup>
+      )}
+    </>
+  );
+
+  const setFieldSigner = (fieldId: string, signer: string): void => {
+    setFields((prev) => prev.map((f) => (f.id === fieldId ? { ...f, assignedTo: signer || undefined } : f)));
+  };
 
   // Load existing fields using the admin document endpoint
   useEffect(() => {
@@ -330,17 +350,7 @@ export function SignatureFieldPlacer({
             onChange={(e) => setActiveSigner(e.target.value)}
             className="px-2 py-1 text-xs rounded-md border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]"
           >
-            <option value={ANY_CLIENT}>Any client</option>
-            {signers.clients.map((c) => (
-              <option key={c.userId} value={c.userId}>{c.name}</option>
-            ))}
-            {signers.staff.length > 0 && (
-              <optgroup label="Staff (countersign)">
-                {signers.staff.map((s) => (
-                  <option key={s.userId} value={s.userId}>{s.name}</option>
-                ))}
-              </optgroup>
-            )}
+            {signerOptions}
           </select>
         </label>
       </div>
@@ -458,8 +468,18 @@ export function SignatureFieldPlacer({
                         {field.signerOrder > 0 && (
                           <span className="ml-1 text-[10px] opacity-70">#{field.signerOrder}</span>
                         )}
-                        <span className="ml-1 text-[10px] opacity-70">· {signerLabel(field.assignedTo)}</span>
                       </span>
+                      <select
+                        aria-label="Who signs this field"
+                        title={`Signer: ${signerLabel(field.assignedTo)}`}
+                        value={field.assignedTo ?? ANY_CLIENT}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => setFieldSigner(field.id, e.target.value)}
+                        className={`absolute -bottom-5 left-0 max-w-full text-[10px] rounded border border-[var(--border)] bg-[var(--background)] ${colors.text} cursor-pointer`}
+                      >
+                        {signerOptions}
+                      </select>
                       {/* Edit button for select/text fields to configure label/options */}
                       {(field.type === "select" || field.type === "text") && (
                         <button

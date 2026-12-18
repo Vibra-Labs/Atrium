@@ -1430,6 +1430,17 @@ describe("DocumentsService", () => {
       ));
     }
 
+    it("names the signer of each assigned field", async () => {
+      setupInfo([]);
+      mockPrisma.user.findMany.mockReturnValue(Promise.resolve([{ id: ADMIN_USER, name: "Ada Admin" }]));
+      const info = await service.getSigningInfo(DOC_ID, CLIENT_USER, ORG, "member");
+      expect(info.signerNames).toEqual({ [ADMIN_USER]: "Ada Admin" });
+      expect(mockPrisma.user.findMany).toHaveBeenCalledWith({
+        where: { id: { in: [ADMIN_USER] } }, select: { id: true, name: true },
+      });
+      mockPrisma.user.findMany.mockReturnValue(Promise.resolve([]));
+    });
+
     it("lets staff sign only the unsigned fields assigned to them", async () => {
       setupInfo([]);
       const info = await service.getSigningInfo(DOC_ID, ADMIN_USER, ORG, "admin");

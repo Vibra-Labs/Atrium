@@ -1390,6 +1390,7 @@ test.describe.serial("Staff sign only the fields assigned to them", () => {
   let documentId: string;
   let clientFieldId: string;
   let staffFieldId: string;
+  let ownerUserId: string;
 
   async function signAs(page: Page, headers: Record<string, string>, fieldId: string) {
     return page.request.post(`${API}/documents/${documentId}/sign`, {
@@ -1425,7 +1426,7 @@ test.describe.serial("Staff sign only the fields assigned to them", () => {
       staff: { userId: string; role: string }[];
     };
     expect(signers.clients).toHaveLength(1);
-    const ownerUserId: string | undefined = signers.staff.find((s) => s.role === "owner")?.userId;
+    ownerUserId = signers.staff.find((s) => s.role === "owner")?.userId ?? "";
     expect(ownerUserId).toBeTruthy();
 
     const fieldsRes = await owner.request.put(`${API}/documents/${documentId}/signature-fields`, {
@@ -1469,6 +1470,50 @@ test.describe.serial("Staff sign only the fields assigned to them", () => {
       headers: portal.ownerHeaders,
     });
     expect(res.status()).toBe(400);
+  });
+
+  test("the owner changes who signs a placed field without placing it again", async () => {
+    const { body, boundary } = buildDocumentMultipart(portal.projectId, {
+      type: "contract",
+      title: "Reassign field",
+      filename: "reassign.pdf",
+      content: MINIMAL_PDF,
+      requiresSignature: true,
+    });
+    const createRes = await portal.owner.request.post(`${API}/documents`, {
+      data: body,
+      headers: { "Content-Type": `multipart/form-data; boundary=${boundary}`, ...portal.ownerHeaders },
+    });
+    const draftId: string = ((await createRes.json()) as { id: string }).id;
+    const placeRes = await portal.owner.request.put(`${API}/documents/${draftId}/signature-fields`, {
+      data: { fields: [{ pageNumber: 0, x: 0.1, y: 0.5, width: 0.18, height: 0.035, type: "date" }] },
+      headers: portal.ownerHeaders,
+    });
+    expect(placeRes.ok()).toBeTruthy();
+
+    const page: Page = portal.owner;
+    await openProjectTab(page, portal.projectId, "files");
+    await page.getByText("Reassign field", { exact: true }).click();
+    await page.locator('button[title="Edit signature fields"]').first().click();
+    const fieldSigner = page.getByLabel("Who signs this field");
+    await expect(fieldSigner).toHaveCount(1, { timeout: 15000 });
+    await fieldSigner.selectOption(ownerUserId);
+    // Picking a signer must not start dragging the field or place a new one.
+    await expect(fieldSigner).toHaveCount(1);
+    await page.getByRole("button", { name: "Save Fields" }).click();
+    await expect(page.getByRole("heading", { name: "Place Fields" })).toBeHidden();
+
+    const info = await page.request.get(`${API}/documents/${draftId}/signing-info`);
+    const saved = (await info.json()) as { signatureFields: { assignedTo: string | null; x: number }[] };
+    expect(saved.signatureFields).toHaveLength(1);
+    expect(saved.signatureFields[0]).toMatchObject({ assignedTo: ownerUserId, x: 0.1 });
+  });
+
+  test("the client sees whose a countersign field is", async () => {
+    const info = await portal.client.request.get(`${API}/documents/${documentId}/signing-info`);
+    expect(info.ok()).toBeTruthy();
+    const body = (await info.json()) as { signerNames: Record<string, string> };
+    expect(body.signerNames[ownerUserId]).toBeTruthy();
   });
 
   test("the owner can't sign the client's field", async () => {

@@ -1190,12 +1190,20 @@ export class DocumentsService {
       .filter((f) => !signed.has(f.id) && canSignField(f, { userId, isStaff, isProjectClient: !isStaff }))
       .map((f) => f.id);
 
+    // So the viewer can say whose a field is, rather than "another signer".
+    const assigneeIds: string[] = [...new Set(doc.signatureFields.flatMap((f) => (f.assignedTo ? [f.assignedTo] : [])))];
+    const assignees: { id: string; name: string }[] = assigneeIds.length > 0
+      ? await this.prisma.user.findMany({ where: { id: { in: assigneeIds } }, select: { id: true, name: true } })
+      : [];
+    const signerNames: Record<string, string> = Object.fromEntries(assignees.map((u) => [u.id, u.name]));
+
     return {
       documentId: doc.id,
       requiresSignature: doc.requiresSignature,
       signatureFields: doc.signatureFields,
       signedFieldIds,
       signableFieldIds,
+      signerNames,
       signedFileId: doc.signedFileId,
       signingOrderEnabled: doc.signingOrderEnabled,
       status: doc.status,

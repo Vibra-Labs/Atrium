@@ -1048,7 +1048,7 @@ describe("deliverable notifications", () => {
   test("reminder uses approval wording and a doc deep link", async () => {
     const { mail, service } = build({
       document: {
-        findUnique: mock((): Promise<unknown> => Promise.resolve({ title: "Homepage", type: "deliverable", projectId: "proj-1", organizationId: "org-1", expiresAt: null, responses: [] }),
+        findUnique: mock((): Promise<unknown> => Promise.resolve({ title: "Homepage", type: "deliverable", projectId: "proj-1", organizationId: "org-1", expiresAt: null, responses: [], signatureFields: [] }),
         ),
       },
     });
@@ -1063,6 +1063,24 @@ describe("deliverable notifications", () => {
         portalUrl: "http://localhost:3000/portal/projects/proj-1?tab=files&doc=doc-1",
       }),
     );
+  });
+
+  test("reminds only clients who still have a field to sign", async () => {
+    const { mail, service } = build({
+      document: {
+        findUnique: mock((): Promise<unknown> => Promise.resolve({
+          title: "MSA", type: "contract", projectId: "proj-1", organizationId: "org-1", expiresAt: null,
+          responses: [{ userId: "alice-id", action: "signed", fieldId: "f1" }],
+          signatureFields: [{ id: "f1", assignedTo: null }, { id: "f2", assignedTo: "staff-1" }],
+        })),
+      },
+    });
+
+    service.notifyDocumentReminder("doc-1");
+    await new Promise((r) => setTimeout(r, 10));
+
+    // Only the staff countersign field is open, so no client is reminded.
+    expect(mail.send).not.toHaveBeenCalled();
   });
 
   test("contracts keep the existing wording", async () => {

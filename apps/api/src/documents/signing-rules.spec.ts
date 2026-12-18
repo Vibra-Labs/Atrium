@@ -1,5 +1,5 @@
-import { describe, test, expect } from "bun:test";
-import { auditSignerRole, canSignField, signatureCaption, signerRoleLabel } from "./signing-rules";
+import { describe, test, it, expect } from "bun:test";
+import { auditSignerRole, canSignField, clientsWithFieldsToSign, signatureCaption, signerRoleLabel } from "./signing-rules";
 
 const STAFF = "staff-1";
 const CLIENT = "client-1";
@@ -63,5 +63,29 @@ describe("auditSignerRole", () => {
     expect(auditSignerRole("owner")).toBe("owner");
     expect(auditSignerRole("admin")).toBe("admin");
     expect(auditSignerRole("member")).toBe("client");
+  });
+});
+
+describe("clientsWithFieldsToSign", () => {
+  const alice = { id: "alice" };
+  const bob = { id: "bob" };
+
+  it("keeps every client when the document has no signature fields", () => {
+    expect(clientsWithFieldsToSign([], new Set(), [alice, bob])).toEqual([alice, bob]);
+  });
+
+  it("keeps every client while an unassigned field is open", () => {
+    const fields = [{ id: "f1", assignedTo: null }, { id: "f2", assignedTo: null }];
+    expect(clientsWithFieldsToSign(fields, new Set(["f1"]), [alice, bob])).toEqual([alice, bob]);
+  });
+
+  it("keeps only the client an open field is assigned to", () => {
+    const fields = [{ id: "f1", assignedTo: null }, { id: "f2", assignedTo: "bob" }];
+    expect(clientsWithFieldsToSign(fields, new Set(["f1"]), [alice, bob])).toEqual([bob]);
+  });
+
+  it("keeps no one when only a staff field is open", () => {
+    const fields = [{ id: "f1", assignedTo: null }, { id: "f2", assignedTo: "staff-1" }];
+    expect(clientsWithFieldsToSign(fields, new Set(["f1"]), [alice, bob])).toEqual([]);
   });
 });

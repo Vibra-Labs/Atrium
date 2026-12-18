@@ -20,6 +20,22 @@ export function canSignField(field: { assignedTo: string | null }, signer: Signe
   return !signer.isStaff && signer.isProjectClient;
 }
 
+/**
+ * The clients who still have a field they can sign. A document without
+ * signature fields keeps every client, since they respond to it as a whole.
+ */
+export function clientsWithFieldsToSign<T extends { id: string }>(
+  fields: { id: string; assignedTo: string | null }[],
+  signedFieldIds: Set<string>,
+  clients: T[],
+): T[] {
+  if (fields.length === 0) return clients;
+  const open = fields.filter((f) => !signedFieldIds.has(f.id));
+  return clients.filter((c) =>
+    open.some((f) => canSignField(f, { userId: c.id, isStaff: false, isProjectClient: true })),
+  );
+}
+
 /** Someone a signature field can be assigned to. */
 export interface AssignableSigner {
   userId: string;

@@ -25,6 +25,7 @@ import { calculateInvoiceTotal } from "../payments/invoice-total";
 import { IntegrationDispatcher } from "../integrations/integration-dispatcher.service";
 import { getCurrency } from "../common/helpers/currency";
 import { formatMoney } from "@atrium/shared";
+import { clientsWithFieldsToSign } from "../documents/signing-rules";
 
 /**
  * Tab ids on the two project pages in apps/web. These mirror the `tabs` arrays
@@ -1110,7 +1111,8 @@ export class NotificationsService {
         projectId: true,
         organizationId: true,
         expiresAt: true,
-        responses: { select: { userId: true, action: true } },
+        responses: { select: { userId: true, action: true, fieldId: true } },
+        signatureFields: { select: { id: true, assignedTo: true } },
       },
     });
     if (!doc) return;
@@ -1121,12 +1123,16 @@ export class NotificationsService {
     });
     if (!project) return;
 
-    // Only remind clients who haven't responded
-    const respondedUserIds = new Set(doc.responses.map((r) => r.userId));
+    // Remind only clients with something left to do: a field they can still
+    // sign, or, on a document without fields, no response yet.
     const clients = await this.getProjectClients(doc.projectId);
-    const unrespondedClients = clients.filter(
-      (c) => !respondedUserIds.has(c.id),
+    const signedFieldIds = new Set(
+      doc.responses.flatMap((r) => (r.action === "signed" && r.fieldId ? [r.fieldId] : [])),
     );
+    const respondedUserIds = new Set(doc.responses.map((r) => r.userId));
+    const unrespondedClients = doc.signatureFields.length > 0
+      ? clientsWithFieldsToSign(doc.signatureFields, signedFieldIds, clients)
+      : clients.filter((c) => !respondedUserIds.has(c.id));
     if (unrespondedClients.length === 0) return;
 
     this.integrations.dispatch({

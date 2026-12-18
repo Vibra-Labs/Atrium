@@ -4,6 +4,7 @@ import { useCallback, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { SecuritySection } from "@/components/two-factor/security-section";
 import { SessionsSection } from "@/components/sessions-section";
+import { SsoSection } from "@/components/sso/sso-section";
 import type { TwoFactorStatus } from "@/components/two-factor/security-section";
 
 /** Owner-only: "Require 2FA for staff" for the active workspace. */
@@ -62,6 +63,7 @@ export default function SecuritySettingsPage(): React.ReactElement {
     <div className="space-y-6">
       <SecuritySection onChange={onChange} />
       {status?.isOwner && <RequirementToggle key={String(status.enabled)} status={status} />}
+      {status?.isOwner && <SsoSection />}
       <SessionsSection />
     </div>
   );

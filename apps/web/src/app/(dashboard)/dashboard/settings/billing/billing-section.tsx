@@ -16,6 +16,7 @@ import {
   Users,
   Globe,
   PenTool,
+  KeyRound,
 } from "lucide-react";
 
 interface Plan {
@@ -125,6 +126,11 @@ const REASON_BANNER: Record<string, { icon: React.ElementType; text: string; sub
     icon: CreditCard,
     text: "Online invoice payments are a Pro feature.",
     sub: "Upgrade so clients can pay invoices by card or bank transfer.",
+  },
+  sso: {
+    icon: KeyRound,
+    text: "Single sign-on is a Pro feature.",
+    sub: "Upgrade so your team signs in with your company's identity provider.",
   },
 };
 

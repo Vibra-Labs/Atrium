@@ -40,6 +40,7 @@ export function LoginForm({ orgName, logoSrc, hideLogo, onCustomDomain }: LoginF
   // Hidden until the server confirms it can send email, so it never offers a link that can't arrive.
   const [linksAvailable, setLinksAvailable] = useState(false);
   const [passkeysAvailable, setPasskeysAvailable] = useState(false);
+  const [ssoAvailable, setSsoAvailable] = useState<boolean>(false);
   const [passkeyBusy, setPasskeyBusy] = useState(false);
   // Bumped to start passkey autofill again after the "Use a passkey" button replaced it.
   const [autofillRun, setAutofillRun] = useState<number>(0);
@@ -53,9 +54,10 @@ export function LoginForm({ orgName, logoSrc, hideLogo, onCustomDomain }: LoginF
   useEffect(() => {
     fetch(`${API_URL}/api/sign-in-options`)
       .then((res: Response) => (res.ok ? res.json() : { magicLink: false, passkey: false }))
-      .then((options: { magicLink: boolean; passkey?: boolean }) => {
+      .then((options: { magicLink: boolean; passkey?: boolean; sso?: boolean }) => {
         setLinksAvailable(options.magicLink);
         setPasskeysAvailable(options.passkey === true && !onCustomDomain);
+        setSsoAvailable(options.sso === true && !onCustomDomain);
       })
       .catch((err: unknown) => console.error("Could not load sign-in options", err));
   }, [onCustomDomain]);
@@ -390,6 +392,18 @@ export function LoginForm({ orgName, logoSrc, hideLogo, onCustomDomain }: LoginF
               {sendingLink ? "Sending..." : "Email me a sign-in link"}
             </button>
           </>
+        )}
+
+        {ssoAvailable && (
+          <p className="text-center text-sm">
+            <Link
+              href={next ? `/sso?next=${encodeURIComponent(next)}` : "/sso"}
+              className="text-[var(--primary)] hover:underline"
+              data-testid="sso-link"
+            >
+              Sign in with SSO
+            </Link>
+          </p>
         )}
 
         <p className="text-center text-sm text-[var(--muted-foreground)]">

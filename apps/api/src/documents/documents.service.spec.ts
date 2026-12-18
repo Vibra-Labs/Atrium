@@ -1185,46 +1185,64 @@ describe("DocumentsService", () => {
       }
     });
 
-    it("allows admins to sign without a project client assignment", async () => {
+    it("refuses an admin signing an unassigned (client) field", async () => {
       setupSignable();
-      // admin should bypass projectClient check
       mockPrisma.projectClient.findFirst.mockReturnValue(Promise.resolve(null));
-      // Provide a signature file so we don't hit the "no signature file" error
-      // (we stop at PDF manipulation, so we need to prevent the storage.download from running)
-      // Instead test that it reaches BadRequestException about file, not ForbiddenException
-      const sigFile = {
-        buffer: Buffer.from("fake-png"),
-        originalname: "sig.png",
-        mimetype: "image/png",
-        size: 8,
-      };
 
-      try {
-        await service.sign(DOC_ID, ADMIN_USER, ORG, "admin", signDto, sigFile);
-        // May succeed or fail at PDF level — either way no ForbiddenException
-      } catch (e) {
-        // Should not be a ForbiddenException about project assignment
-        if (e instanceof ForbiddenException) {
-          // Fail test only if the message is about project assignment
-          const msg = (e as ForbiddenException).message;
-          expect(msg).not.toContain("Not assigned");
-        }
-      }
+      await expect(
+        service.sign(DOC_ID, ADMIN_USER, ORG, "admin", signDto, null),
+      ).rejects.toThrow("This field is for a client to sign");
     });
 
-    it("throws BadRequestException when the user has already signed this field", async () => {
+    it("refuses an owner signing an unassigned field even when they are also a project client", async () => {
       setupSignable();
-      mockPrisma.documentResponse.findFirst.mockReturnValue(
-        Promise.resolve({ id: "resp-existing", documentId: DOC_ID, userId: CLIENT_USER, fieldId: FIELD_ID }),
+      mockPrisma.projectClient.findFirst.mockReturnValue(
+        Promise.resolve({ id: "pc-2", projectId: PROJECT_ID, userId: ADMIN_USER }),
       );
 
-      try {
-        await service.sign(DOC_ID, CLIENT_USER, ORG, "member", signDto, null);
-        expect(true).toBe(false);
-      } catch (e) {
-        expect(e).toBeInstanceOf(BadRequestException);
-        expect((e as BadRequestException).message).toContain("already signed");
-      }
+      await expect(
+        service.sign(DOC_ID, ADMIN_USER, ORG, "owner", signDto, null),
+      ).rejects.toThrow("This field is for a client to sign");
+    });
+
+    it("refuses an admin signing a field assigned to a client", async () => {
+      setupSignable({ signatureFields: [makeField({ id: FIELD_ID, assignedTo: CLIENT_USER })] });
+
+      await expect(
+        service.sign(DOC_ID, ADMIN_USER, ORG, "admin", signDto, null),
+      ).rejects.toThrow("assigned to another signer");
+    });
+
+    it("lets an admin countersign a field assigned to them without a project client assignment", async () => {
+      setupSignable({ signatureFields: [makeField({ id: FIELD_ID, assignedTo: ADMIN_USER })] });
+      mockPrisma.projectClient.findFirst.mockReturnValue(Promise.resolve(null));
+
+      // Passing every access guard lands on the missing-file check.
+      await expect(
+        service.sign(DOC_ID, ADMIN_USER, ORG, "admin", signDto, null),
+      ).rejects.toThrow("No signature file provided");
+    });
+
+    it("refuses a client signing a field assigned to staff", async () => {
+      setupSignable({ signatureFields: [makeField({ id: FIELD_ID, assignedTo: ADMIN_USER })] });
+
+      await expect(
+        service.sign(DOC_ID, CLIENT_USER, ORG, "member", signDto, null),
+      ).rejects.toThrow("assigned to another signer");
+    });
+
+    it("refuses a field another client already signed", async () => {
+      setupSignable();
+      mockPrisma.documentResponse.findFirst.mockReturnValue(
+        Promise.resolve({ id: "resp-other", documentId: DOC_ID, userId: "client-2", fieldId: FIELD_ID, action: "signed" }),
+      );
+
+      await expect(
+        service.sign(DOC_ID, CLIENT_USER, ORG, "member", signDto, null),
+      ).rejects.toThrow("This field has already been signed");
+      expect(mockPrisma.documentResponse.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { documentId: DOC_ID, fieldId: FIELD_ID, action: "signed" } }),
+      );
     });
 
     it("throws BadRequestException when signing order is enabled and prior fields are not signed", async () => {
@@ -1327,6 +1345,46 @@ describe("DocumentsService", () => {
   // -------------------------------------------------------------------------
   // generateAccessToken()
   // -------------------------------------------------------------------------
+
+  describe("getSigningInfo()", () => {
+    const CLIENT_FIELD = "field-client";
+    const STAFF_FIELD = "field-staff";
+    const OTHER_FIELD = "field-other";
+
+    function setupInfo(signedBy: { userId: string; fieldId: string }[]): void {
+      mockPrisma.document.findFirst.mockReturnValue(Promise.resolve(makeDoc({
+        status: "pending",
+        requiresSignature: true,
+        signatureFields: [
+          makeField({ id: CLIENT_FIELD }),
+          makeField({ id: STAFF_FIELD, assignedTo: ADMIN_USER }),
+          makeField({ id: OTHER_FIELD }),
+        ],
+      })));
+      mockPrisma.projectClient.findFirst.mockReturnValue(
+        Promise.resolve({ id: "pc-1", projectId: PROJECT_ID, userId: CLIENT_USER }),
+      );
+      mockPrisma.documentResponse.findMany.mockReturnValue(Promise.resolve(
+        signedBy.map((r) => ({ ...r, documentId: DOC_ID, action: "signed" })),
+      ));
+    }
+
+    it("lets staff sign only the unsigned fields assigned to them", async () => {
+      setupInfo([]);
+      const info = await service.getSigningInfo(DOC_ID, ADMIN_USER, ORG, "admin");
+      expect(info.signableFieldIds).toEqual([STAFF_FIELD]);
+    });
+
+    it("lets a client sign the unsigned client fields, and shows fields other clients signed", async () => {
+      setupInfo([{ userId: "client-2", fieldId: OTHER_FIELD }]);
+      const info = await service.getSigningInfo(DOC_ID, CLIENT_USER, ORG, "member");
+      expect(info.signableFieldIds).toEqual([CLIENT_FIELD]);
+      expect(info.signedFieldIds).toEqual([OTHER_FIELD]);
+      expect(mockPrisma.documentResponse.findMany).toHaveBeenCalledWith(
+        { where: { documentId: DOC_ID, action: "signed" } },
+      );
+    });
+  });
 
   describe("getViewStream()", () => {
     it("returns the URL for a link deliverable instead of streaming", async () => {

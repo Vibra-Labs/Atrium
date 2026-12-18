@@ -38,6 +38,7 @@ import {
   VIA_SIGNING_LINK,
 } from "./signing-link-audit";
 import type { SigningLinkContext } from "./signing-link-audit";
+import { canSignField } from "./signing-rules";
 import { BillingService } from "../billing/billing.service";
 import { planFeatureMessage } from "../common/helpers/plan-feature";
 
@@ -752,14 +753,21 @@ export class DocumentsService {
         throw new BadRequestException("Signature field not found on this document");
       }
 
-      const isAdmin = isPrivilegedRole(role);
+      const isStaff = isPrivilegedRole(role);
       const [assignment, existingResponse, signer] = await Promise.all([
-        isAdmin ? null : tx.projectClient.findFirst({ where: { projectId: doc.projectId, userId } }),
-        tx.documentResponse.findFirst({ where: { documentId: id, userId, fieldId: dto.fieldId } }),
+        tx.projectClient.findFirst({ where: { projectId: doc.projectId, userId } }),
+        // A field is signed once, by anyone: a second signature would be drawn over the first.
+        tx.documentResponse.findFirst({ where: { documentId: id, fieldId: dto.fieldId, action: "signed" } }),
         tx.user.findUnique({ where: { id: userId }, select: { name: true } }),
       ]);
-      if (!isAdmin && !assignment) throw new ForbiddenException("Not assigned to this project");
-      if (existingResponse) throw new BadRequestException("You have already signed this field");
+      if (!isStaff && !assignment) throw new ForbiddenException("Not assigned to this project");
+      if (field.assignedTo && field.assignedTo !== userId) {
+        throw new ForbiddenException("This field is assigned to another signer");
+      }
+      if (!canSignField(field, { userId, isStaff, isProjectClient: !!assignment })) {
+        throw new ForbiddenException("This field is for a client to sign");
+      }
+      if (existingResponse) throw new BadRequestException("This field has already been signed");
 
       // Check signing order if enabled
       if (doc.signingOrderEnabled && field.signerOrder > 0) {
@@ -777,11 +785,6 @@ export class DocumentsService {
             throw new BadRequestException("Previous signers must complete their fields first");
           }
         }
-      }
-
-      // Check assigned-to constraint
-      if (field.assignedTo && field.assignedTo !== userId) {
-        throw new ForbiddenException("This field is assigned to another signer");
       }
 
       const signerName = signer?.name || "Unknown";
@@ -1100,24 +1103,27 @@ export class DocumentsService {
 
     await assertProjectAccess(this.prisma, doc.projectId, userId, role);
 
-    // For admins, return all signed field IDs across all users.
-    // For clients, return only their own signed fields.
-    const isAdmin = isPrivilegedRole(role);
-    const responseFilter = isAdmin
-      ? { documentId: id, action: "signed" as const }
-      : { documentId: id, userId, action: "signed" as const };
+    // Every caller sees every signed field: a field is signed once, by anyone.
     const responses = await this.prisma.documentResponse.findMany({
-      where: responseFilter,
+      where: { documentId: id, action: "signed" },
     });
     const signedFieldIds = responses
       .filter((r) => r.fieldId)
       .map((r) => r.fieldId!);
+
+    // Clients passed assertProjectAccess, so they are on the project.
+    const isStaff = isPrivilegedRole(role);
+    const signed = new Set(signedFieldIds);
+    const signableFieldIds = doc.signatureFields
+      .filter((f) => !signed.has(f.id) && canSignField(f, { userId, isStaff, isProjectClient: !isStaff }))
+      .map((f) => f.id);
 
     return {
       documentId: doc.id,
       requiresSignature: doc.requiresSignature,
       signatureFields: doc.signatureFields,
       signedFieldIds,
+      signableFieldIds,
       signedFileId: doc.signedFileId,
       signingOrderEnabled: doc.signingOrderEnabled,
       status: doc.status,

@@ -28,7 +28,8 @@ export interface RedditPurchase {
   currency: string;
 }
 
-const API_BASE: string = "https://ads-api.reddit.com/api/v2.0/conversions/events";
+/** Conversions API v3: https://ads-api.reddit.com/docs/v3/operations/Post%20Conversion%20Events */
+const API_BASE: string = "https://ads-api.reddit.com/api/v3/pixels";
 const TIMEOUT_MS: number = 10_000;
 
 /**
@@ -75,10 +76,11 @@ export class RedditConversionsService {
     if (signup.userAgent) user.user_agent = signup.userAgent;
 
     const event: Record<string, unknown> = {
-      event_at: new Date().toISOString(),
-      event_type: { tracking_type: "SignUp" },
+      event_at: Date.now(),
+      action_source: "WEBSITE",
+      type: { tracking_type: "SIGN_UP" },
       click_id: signup.attribution?.rdt_cid,
-      event_metadata: { conversion_id: signup.conversionId },
+      metadata: { conversion_id: signup.conversionId },
       user,
     };
 
@@ -88,12 +90,13 @@ export class RedditConversionsService {
   /** Reports a paid plan bought by a workspace whose signup followed a Reddit ad click. */
   async sendPurchase(purchase: RedditPurchase): Promise<void> {
     const event: Record<string, unknown> = {
-      event_at: new Date().toISOString(),
-      event_type: { tracking_type: "Purchase" },
+      event_at: Date.now(),
+      action_source: "WEBSITE",
+      type: { tracking_type: "PURCHASE" },
       click_id: purchase.clickId,
-      event_metadata: {
+      metadata: {
         conversion_id: purchase.conversionId,
-        value_decimal: purchase.value,
+        value: purchase.value,
         currency: purchase.currency.toUpperCase(),
         item_count: 1,
       },
@@ -104,23 +107,21 @@ export class RedditConversionsService {
   }
 
   private async send(event: Record<string, unknown>, kind: "signup" | "purchase"): Promise<void> {
-    const accountId: string | undefined = this.config.get("REDDIT_ADS_ACCOUNT_ID");
+    const pixelId: string | undefined = this.config.get("REDDIT_ADS_ACCOUNT_ID");
     const token: string | undefined = this.config.get("REDDIT_CONVERSIONS_TOKEN");
-    if (!accountId || !token) return;
+    if (!pixelId || !token) return;
     if (this.config.get("DEMO_MODE") === "true") return;
 
     try {
-      const res: Response = await this.fetchFn(`${API_BASE}/${encodeURIComponent(accountId)}`, {
+      const testId: string | undefined = this.config.get("REDDIT_CONVERSIONS_TEST_ID") || undefined;
+      const res: Response = await this.fetchFn(`${API_BASE}/${encodeURIComponent(pixelId)}/conversion_events`, {
         method: "POST",
         signal: AbortSignal.timeout(TIMEOUT_MS),
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({
-          test_mode: this.config.get("REDDIT_CONVERSIONS_TEST_MODE") === "true",
-          events: [event],
-        }),
+        body: JSON.stringify({ data: { ...(testId ? { test_id: testId } : {}), events: [event] } }),
       });
       if (!res.ok) {
         const detail: string = await res.text().catch(() => "");

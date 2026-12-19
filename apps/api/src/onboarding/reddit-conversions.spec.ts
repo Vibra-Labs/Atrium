@@ -50,35 +50,38 @@ describe("RedditConversionsService.sendSignup", () => {
 
     expect(fetchFn).toHaveBeenCalledTimes(1);
     const [url, init] = fetchFn.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe("https://ads-api.reddit.com/api/v2.0/conversions/events/a2_test123");
+    expect(url).toBe("https://ads-api.reddit.com/api/v3/pixels/a2_test123/conversion_events");
     expect((init.headers as Record<string, string>).Authorization).toBe("Bearer secret-token");
 
     const sent = JSON.parse(init.body as string) as {
-      test_mode: boolean;
-      events: Array<Record<string, unknown>>;
+      data: { test_id?: string; events: Array<Record<string, unknown>> };
     };
-    expect(sent.test_mode).toBe(false);
-    const event = sent.events[0];
-    expect(event.event_type).toEqual({ tracking_type: "SignUp" });
+    expect(sent.data.test_id).toBeUndefined();
+    const event = sent.data.events[0];
+    expect(event.type).toEqual({ tracking_type: "SIGN_UP" });
+    expect(event.action_source).toBe("WEBSITE");
     expect(event.click_id).toBe("click-abc");
-    expect(event.event_metadata).toEqual({ conversion_id: "org-1" });
+    expect(event.metadata).toEqual({ conversion_id: "org-1" });
     expect(event.user).toEqual({
       email: createHash("sha256").update("pat@example.com").digest("hex"),
       user_agent: "Mozilla/5.0",
     });
-    expect(typeof event.event_at).toBe("string");
+    // v3 wants Unix epoch milliseconds.
+    expect(typeof event.event_at).toBe("number");
+    expect(Math.abs((event.event_at as number) - Date.now())).toBeLessThan(60_000);
   });
 
-  it("sets test mode when asked", async () => {
+  // Sends the events to Reddit's Event testing panel instead of counting them.
+  it("sends the test id when one is set", async () => {
     const fetchFn = okFetch();
     const service = new RedditConversionsService(
-      makeConfig({ ...CONFIGURED, REDDIT_CONVERSIONS_TEST_MODE: "true" }),
+      makeConfig({ ...CONFIGURED, REDDIT_CONVERSIONS_TEST_ID: "t2_testid" }),
       makeLogger(),
       fetchFn as unknown as FetchFn,
     );
     await service.sendSignup(signup);
     const [, init] = fetchFn.mock.calls[0] as [string, RequestInit];
-    expect((JSON.parse(init.body as string) as { test_mode: boolean }).test_mode).toBe(true);
+    expect((JSON.parse(init.body as string) as { data: { test_id: string } }).data.test_id).toBe("t2_testid");
   });
 
   it("does nothing for an organic Reddit signup with no ad click id", async () => {
@@ -155,12 +158,14 @@ describe("RedditConversionsService.sendPurchase", () => {
 
     expect(fetchFn).toHaveBeenCalledTimes(1);
     const [, init] = fetchFn.mock.calls[0] as [string, RequestInit];
-    const event = (JSON.parse(init.body as string) as { events: Array<Record<string, unknown>> }).events[0];
-    expect(event.event_type).toEqual({ tracking_type: "Purchase" });
+    const event = (JSON.parse(init.body as string) as { data: { events: Array<Record<string, unknown>> } }).data
+      .events[0];
+    expect(event.type).toEqual({ tracking_type: "PURCHASE" });
+    expect(event.action_source).toBe("WEBSITE");
     expect(event.click_id).toBe("click-abc");
-    expect(event.event_metadata).toEqual({
+    expect(event.metadata).toEqual({
       conversion_id: "cs_test_1",
-      value_decimal: 49,
+      value: 49,
       currency: "USD",
       item_count: 1,
     });
@@ -172,7 +177,8 @@ describe("RedditConversionsService.sendPurchase", () => {
     const service = new RedditConversionsService(makeConfig(CONFIGURED), makeLogger(), fetchFn as unknown as FetchFn);
     await service.sendPurchase({ ...purchase, email: undefined });
     const [, init] = fetchFn.mock.calls[0] as [string, RequestInit];
-    const event = (JSON.parse(init.body as string) as { events: Array<Record<string, unknown>> }).events[0];
+    const event = (JSON.parse(init.body as string) as { data: { events: Array<Record<string, unknown>> } }).data
+      .events[0];
     expect(event.user).toBeUndefined();
   });
 

@@ -15,6 +15,7 @@ import { startPreview } from "@/lib/preview-mode";
 import { LabelBadge } from "@/components/label-badge";
 import { LabelPicker } from "@/components/label-picker";
 import { StatusPipeline } from "./components/status-pipeline";
+import { ProjectTitle } from "./components/project-title";
 import { ClientAssignment } from "./components/client-assignment";
 import { TasksSection } from "./components/tasks-section";
 import { UpdatesSection } from "./components/updates-section";
@@ -642,9 +643,14 @@ export default function ProjectDetailPage() {
       {/* Header */}
       <div className="flex items-start justify-between gap-4 flex-wrap">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--foreground)]">
-            {project.name}
-          </h1>
+          <ProjectTitle
+            key={project.id}
+            projectId={project.id}
+            name={project.name}
+            editable={!isArchived && (currentRole === "owner" || currentRole === "admin")}
+            onSaved={(name) => setProject((current) =>
+              current?.id === project.id ? { ...current, name } : current)}
+          />
           <p className="text-xs sm:text-sm text-[var(--muted-foreground)] mt-1">
             {assignedClients.length > 0 && (
               <span>{assignedClients.map((c) => c.user.name).join(", ")} &middot; </span>

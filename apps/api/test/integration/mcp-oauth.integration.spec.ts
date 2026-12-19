@@ -19,6 +19,7 @@ import { McpConsentController } from "../../src/mcp-auth/mcp-grants.controller";
 import { OAuthCleanupTask } from "../../src/mcp-auth/oauth-cleanup.task";
 import { promoteGrantOnConsent, readSignedConsentRequest } from "../../src/mcp-auth/consent-hooks";
 import { ClientsService } from "../../src/clients/clients.service";
+import { ContactSyncService } from "../../src/contact-sync/contact-sync.service";
 import { hashOAuthToken } from "../../src/common";
 import type { AuthenticatedRequest } from "../../src/common";
 import { oauthResumeUrl } from "../../../web/src/lib/oauth-resume";
@@ -732,7 +733,7 @@ describe("OAuth token → MCP actor", () => {
 
   it("stays dead after the user is removed and re-added, and after demote then re-promote", async () => {
     const mcpAuth = mcpAuthService();
-    const clients = new ClientsService(prisma, {} as never, {} as never, {} as never, {} as never);
+    const clients = new ClientsService(prisma, {} as never, new ContactSyncService(prisma, config), {} as never, {} as never);
     const clientId = await registerClient("IT Client Revive");
     const tokens = await authorizeAndExchange(clientId);
     const revive = await addWorkspace("revive", "admin");

@@ -800,4 +800,50 @@ describe("ProjectsService", () => {
       expect(where.OR).toEqual([{ pursuit: { is: null } }, { pursuit: { is: { outcome: "won" } } }]);
     });
   });
+
+  describe("update on a project archived mid-edit", () => {
+    const active = { id: "p1", organizationId: "org-1", archivedAt: null };
+    const archived = { ...active, archivedAt: new Date() };
+
+    it("only writes while the project is still active", async () => {
+      mockPrisma.project.findFirst.mockReturnValueOnce(Promise.resolve(active));
+
+      await service.update("p1", { name: "New" }, "org-1");
+
+      expect(mockPrisma.project.updateMany).toHaveBeenCalledWith({
+        where: { id: "p1", organizationId: "org-1", archivedAt: null },
+        data: { name: "New" },
+      });
+    });
+
+    it("refuses the edit when the project was archived after the first check", async () => {
+      mockPrisma.project.findFirst
+        .mockReturnValueOnce(Promise.resolve(active))
+        .mockReturnValueOnce(Promise.resolve(archived));
+      mockPrisma.project.updateMany.mockReturnValueOnce(Promise.resolve({ count: 0 }));
+
+      await expect(service.update("p1", { name: "New" }, "org-1")).rejects.toThrow("Cannot update an archived project");
+    });
+
+    it("still answers not found when the project was deleted after the first check", async () => {
+      mockPrisma.project.findFirst
+        .mockReturnValueOnce(Promise.resolve(active))
+        .mockReturnValueOnce(Promise.resolve(null));
+      mockPrisma.project.updateMany.mockReturnValueOnce(Promise.resolve({ count: 0 }));
+
+      await expect(service.update("p1", { name: "New" }, "org-1")).rejects.toThrow("Project not found");
+    });
+
+    it("re-checks after locking when clients change, and writes nothing if archived", async () => {
+      mockPrisma.project.findFirst
+        .mockReturnValueOnce(Promise.resolve(active))
+        .mockReturnValueOnce(Promise.resolve(archived));
+      mockPrisma.member.count.mockReturnValueOnce(Promise.resolve(1));
+
+      await expect(service.update("p1", { clientUserIds: ["u1"] }, "org-1")).rejects.toThrow("Cannot update an archived project");
+      expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(1);
+      expect(mockPrisma.project.update).not.toHaveBeenCalled();
+      expect(mockContactSync.linkProjectClients).not.toHaveBeenCalled();
+    });
+  });
 });

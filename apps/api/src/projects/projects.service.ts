@@ -428,6 +428,12 @@ export class ProjectsService implements OnApplicationBootstrap {
     return created;
   }
 
+  private async assertActive(db: Prisma.TransactionClient, id: string, organizationId: string): Promise<void> {
+    const project = await db.project.findFirst({ where: { id, organizationId }, select: { archivedAt: true } });
+    if (!project) throw new NotFoundException("Project not found");
+    if (project.archivedAt) throw new BadRequestException("Cannot update an archived project");
+  }
+
   async update(id: string, data: UpdateProjectDto, organizationId: string) {
     const existing = await this.prisma.project.findFirst({
       where: { id, organizationId },
@@ -460,6 +466,8 @@ export class ProjectsService implements OnApplicationBootstrap {
         if (rest.status) await this.assertStatus(tx, rest.status, organizationId);
         // Locked so a concurrent edit can't change the clients between reading and replacing them.
         const previous: string[] = await lockProjectClients(tx, id);
+        // Re-checked under the row lock, so an archive that landed after the first check wins.
+        await this.assertActive(tx, id, organizationId);
         const removed: string[] = previous.filter((u) => !clientUserIds.includes(u));
 
         await tx.projectClient.deleteMany({ where: { projectId: id } });
@@ -483,9 +491,13 @@ export class ProjectsService implements OnApplicationBootstrap {
 
     const result = await this.prisma.$transaction(async (tx) => {
       if (rest.status) await this.assertStatus(tx, rest.status, organizationId);
-      return tx.project.updateMany({ where: { id, organizationId }, data: { ...rest, ...dateFields } });
+      return tx.project.updateMany({ where: { id, organizationId, archivedAt: null }, data: { ...rest, ...dateFields } });
     });
-    if (result.count === 0) throw new NotFoundException("Project not found");
+    // Nothing written: report why (archived or deleted since the first check).
+    if (result.count === 0) {
+      await this.assertActive(this.prisma, id, organizationId);
+      throw new NotFoundException("Project not found");
+    }
     return this.prisma.project.findUnique({
       where: { id },
       include: { clients: { select: { userId: true } } },

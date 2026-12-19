@@ -617,10 +617,16 @@ export class PaymentsService {
       }
     }
 
+    // Don't overwrite a session a concurrent checkout saved. A null is fine to replace: the
+    // checkout.session.expired webhook for the session replaced above can clear it first, and
+    // losing the new id would let the next Pay click open a second payable session.
     await this.prisma.invoice.updateMany({
       where: {
         id: invoice.id,
-        stripeCheckoutSessionId: invoice.stripeCheckoutSessionId,
+        OR: [
+          { stripeCheckoutSessionId: invoice.stripeCheckoutSessionId },
+          { stripeCheckoutSessionId: null },
+        ],
       },
       data: { stripeCheckoutSessionId: session.id },
     });

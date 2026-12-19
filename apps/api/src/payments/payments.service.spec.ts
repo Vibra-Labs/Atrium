@@ -7,6 +7,7 @@ import type { StripeService } from "../billing/stripe.service";
 import type { SettingsService } from "../settings/settings.service";
 import type { NotificationsService } from "../notifications/notifications.service";
 import type { ContactSyncService } from "../contact-sync/contact-sync.service";
+import type Stripe from "stripe";
 
 interface InvoiceWhere {
   id: string;
@@ -29,6 +30,23 @@ interface InvoiceOverrides {
   lineItems?: { description: string; quantity: number; unitPrice: number }[];
 }
 
+interface InvoiceUpdateWhere {
+  id?: string;
+  stripeCheckoutSessionId?: string | null;
+  OR?: InvoiceUpdateWhere[];
+}
+
+// An updateMany that honours its conditions, so races between checkout and webhooks show.
+function matchesInvoice(invoice: { id: string; stripeCheckoutSessionId: string | null }, where: InvoiceUpdateWhere): boolean {
+  if (where.id !== undefined && where.id !== invoice.id) return false;
+  if ("stripeCheckoutSessionId" in where && where.stripeCheckoutSessionId !== invoice.stripeCheckoutSessionId) return false;
+  if (where.OR && !where.OR.some((w: InvoiceUpdateWhere) => matchesInvoice(invoice, w))) return false;
+  return true;
+}
+
+/** The invoice row behind the last service makeService built. */
+let currentInvoice: { stripeCheckoutSessionId: string | null } = { stripeCheckoutSessionId: null };
+
 function makeService(
   status: string,
   existingSessionId: string | null = null,
@@ -49,12 +67,17 @@ function makeService(
     lineItems: [],
     ...overrides,
   };
+  currentInvoice = invoice;
   const prisma = {
     invoice: {
       findFirst: mock(({ where }: { where: InvoiceWhere }) =>
-        Promise.resolve(where.status?.notIn?.includes(invoice.status) ? null : invoice),
+        Promise.resolve(where.status?.notIn?.includes(invoice.status) ? null : { ...invoice }),
       ),
-      updateMany: mock(() => Promise.resolve({ count: 1 })),
+      updateMany: mock(({ where, data }: { where: InvoiceUpdateWhere; data: Record<string, unknown> }) => {
+        if (!matchesInvoice(invoice, where)) return Promise.resolve({ count: 0 });
+        Object.assign(invoice, data);
+        return Promise.resolve({ count: 1 });
+      }),
     },
     systemSettings: {
       findUnique: mock(() =>
@@ -161,6 +184,35 @@ describe("PaymentsService.createCheckoutSession — existing Stripe session", ()
     expect(expire).toHaveBeenCalled();
     expect(expire.mock.calls[0][0]).toBe("cs_old");
     expect(result).toEqual({ url: "https://checkout.stripe.com/new" });
+  });
+
+  test("a replacement session is saved even when the expired webhook clears the old one first", async () => {
+    const create = mock(() => Promise.resolve({ id: "cs_new", url: "https://checkout.stripe.com/new" }));
+    const retrieve = (): Promise<unknown> =>
+      Promise.resolve({ id: "cs_old", status: "open", url: "https://checkout.stripe.com/old", amount_total: 1, currency: "usd" });
+    // Stripe delivers checkout.session.expired before the new session is stored.
+    const expire = mock((id: string) =>
+      service.handleWebhookEvent({
+        type: "checkout.session.expired",
+        data: { object: { id, metadata: { invoiceId: "inv-1" } } },
+      } as unknown as Stripe.Event),
+    );
+    const service: PaymentsService = makeService("sent", "cs_old", { retrieve, create, expire });
+    await service.createCheckoutSession("inv-1", "user-1", "org-1", returnUrl, returnUrl);
+    expect(currentInvoice.stripeCheckoutSessionId).toBe("cs_new");
+  });
+
+  test("a replacement session does not overwrite one a concurrent checkout saved", async () => {
+    const create = mock(() => Promise.resolve({ id: "cs_new", url: "https://checkout.stripe.com/new" }));
+    const retrieve = (): Promise<unknown> => Promise.resolve({ status: "expired", url: null });
+    const service: PaymentsService = makeService("sent", "cs_old", { retrieve, create });
+    // Another Pay click replaced cs_old while this one was talking to Stripe.
+    create.mockImplementation(() => {
+      currentInvoice.stripeCheckoutSessionId = "cs_other";
+      return Promise.resolve({ id: "cs_new", url: "https://checkout.stripe.com/new" });
+    });
+    await service.createCheckoutSession("inv-1", "user-1", "org-1", returnUrl, returnUrl);
+    expect(currentInvoice.stripeCheckoutSessionId).toBe("cs_other");
   });
 
   test("a mispriced open session that can't be expired is not replaced", async () => {

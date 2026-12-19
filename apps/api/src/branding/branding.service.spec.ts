@@ -3,6 +3,7 @@ import { NotFoundException } from "@nestjs/common";
 import { BrandingService } from "./branding.service";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { ConfigService } from "@nestjs/config";
+import { DEFAULT_BRANDING } from "@atrium/shared";
 
 const mockPrisma = {
   branding: {
@@ -192,6 +193,27 @@ describe("BrandingService", () => {
 
       expect(await service.findInstanceBranding({ requireLogo: false })).toBeNull();
     });
+
+    // Every workspace is created with a branding row holding the default color, so a row
+    // with only a default color is still "never set branding".
+    for (const defaultColor of [DEFAULT_BRANDING.primaryColor, "#2563EB"]) {
+      it(`returns nothing for the installed app when the only color is the default ${defaultColor}`, async () => {
+        mockPrisma.organization.findMany.mockReturnValue(
+          Promise.resolve([{ id: "org-1", name: "Solo Corp" }]),
+        );
+        mockPrisma.branding.findUnique.mockReturnValue(
+          Promise.resolve({
+            organizationId: "org-1",
+            primaryColor: defaultColor,
+            logoKey: null,
+            logoUrl: null,
+            hideLogo: false,
+          }),
+        );
+
+        expect(await service.findInstanceBranding({ requireLogo: false })).toBeNull();
+      });
+    }
 
     it("returns branding when single org has a logo", async () => {
       mockPrisma.organization.findMany.mockReturnValue(

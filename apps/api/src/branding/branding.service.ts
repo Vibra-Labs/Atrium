@@ -3,6 +3,7 @@ import { ConfigService } from "@nestjs/config";
 import { PrismaService } from "../prisma/prisma.service";
 import { UpdateBrandingDto } from "./branding.dto";
 import { publicApiUrl } from "../common/helpers/public-api-url";
+import { isCustomPrimaryColor } from "./custom-color";
 
 @Injectable()
 export class BrandingService {
@@ -53,7 +54,8 @@ export class BrandingService {
    * The single workspace's branding for the whole instance. Branding is opt-in: nothing,
    * not even the name, is shown to signed-out visitors until the workspace sets some.
    * The login page needs a logo; the installed app (manifest, icon, page title) passes
-   * requireLogo: false and also takes a brand color alone.
+   * requireLogo: false and also takes a brand color alone, if it isn't the default one
+   * every workspace is created with.
    */
   async findInstanceBranding(options: { requireLogo: boolean } = { requireLogo: true }) {
     // Take 2 so we can determine "exactly one org" in a single query
@@ -63,7 +65,7 @@ export class BrandingService {
     const org = orgs[0];
     const branding = await this.findByOrg(org.id);
     const hasLogo: boolean = Boolean(branding.logoKey || branding.logoUrl);
-    if (!hasLogo && (options.requireLogo || !branding.primaryColor)) return null;
+    if (!hasLogo && (options.requireLogo || !isCustomPrimaryColor(branding.primaryColor))) return null;
     return this.buildBrandingShape(org, branding);
   }
 

@@ -205,14 +205,51 @@ describe("PaymentsService.createCheckoutSession — existing Stripe session", ()
   test("a replacement session does not overwrite one a concurrent checkout saved", async () => {
     const create = mock(() => Promise.resolve({ id: "cs_new", url: "https://checkout.stripe.com/new" }));
     const retrieve = (): Promise<unknown> => Promise.resolve({ status: "expired", url: null });
-    const service: PaymentsService = makeService("sent", "cs_old", { retrieve, create });
+    const expire = mock(() => Promise.resolve({}));
+    const service: PaymentsService = makeService("sent", "cs_old", { retrieve, create, expire });
     // Another Pay click replaced cs_old while this one was talking to Stripe.
     create.mockImplementation(() => {
       currentInvoice.stripeCheckoutSessionId = "cs_other";
       return Promise.resolve({ id: "cs_new", url: "https://checkout.stripe.com/new" });
     });
-    await service.createCheckoutSession("inv-1", "user-1", "org-1", returnUrl, returnUrl);
+    // cs_other isn't open here either, so the client is asked to try again rather than given cs_new.
+    await expect(service.createCheckoutSession("inv-1", "user-1", "org-1", returnUrl, returnUrl)).rejects.toThrow(
+      ServiceUnavailableException,
+    );
     expect(currentInvoice.stripeCheckoutSessionId).toBe("cs_other");
+  });
+
+  test("losing to a concurrent checkout cancels this session and returns the saved one", async () => {
+    const sessions: Record<string, unknown> = {
+      cs_old: { id: "cs_old", status: "expired", url: null },
+      cs_other: { id: "cs_other", status: "open", url: "https://checkout.stripe.com/other", amount_total: 1, currency: "usd" },
+    };
+    const retrieve = mock((id: string): Promise<unknown> => Promise.resolve(sessions[id]));
+    const expire = mock(() => Promise.resolve({}));
+    const create = mock(() => {
+      // Another Pay click saved its session while this one was talking to Stripe.
+      currentInvoice.stripeCheckoutSessionId = "cs_other";
+      return Promise.resolve({ id: "cs_new", url: "https://checkout.stripe.com/new" });
+    });
+    const service: PaymentsService = makeService("sent", "cs_old", { retrieve, create, expire });
+    const result = await service.createCheckoutSession("inv-1", "user-1", "org-1", returnUrl, returnUrl);
+    // The unsaved session could still be paid, so it is cancelled and never handed out.
+    expect(expire.mock.calls.map((c: unknown[]) => c[0])).toContain("cs_new");
+    expect(result).toEqual({ url: "https://checkout.stripe.com/other" });
+    expect(currentInvoice.stripeCheckoutSessionId).toBe("cs_other");
+  });
+
+  test("losing to a concurrent checkout never returns this session's link if it can't be cancelled", async () => {
+    const retrieve = (): Promise<unknown> => Promise.resolve({ status: "expired", url: null });
+    const expire = mock(() => Promise.reject(new Error("socket hang up")));
+    const create = mock(() => {
+      currentInvoice.stripeCheckoutSessionId = "cs_other";
+      return Promise.resolve({ id: "cs_new", url: "https://checkout.stripe.com/new" });
+    });
+    const service: PaymentsService = makeService("sent", "cs_old", { retrieve, create, expire });
+    await expect(service.createCheckoutSession("inv-1", "user-1", "org-1", returnUrl, returnUrl)).rejects.toThrow(
+      ServiceUnavailableException,
+    );
   });
 
   test("a mispriced open session that can't be expired is not replaced", async () => {

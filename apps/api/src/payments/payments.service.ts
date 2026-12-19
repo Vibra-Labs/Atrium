@@ -620,7 +620,7 @@ export class PaymentsService {
     // Don't overwrite a session a concurrent checkout saved. A null is fine to replace: the
     // checkout.session.expired webhook for the session replaced above can clear it first, and
     // losing the new id would let the next Pay click open a second payable session.
-    await this.prisma.invoice.updateMany({
+    const saved: { count: number } = await this.prisma.invoice.updateMany({
       where: {
         id: invoice.id,
         OR: [
@@ -630,8 +630,45 @@ export class PaymentsService {
       },
       data: { stripeCheckoutSessionId: session.id },
     });
+    if (saved.count === 0) return this.useSavedSession(config, invoice.id, session.id);
 
     return { url: session.url };
+  }
+
+  /**
+   * A concurrent checkout saved its session first. This one was never handed out, but it
+   * could still be paid, so cancel it and send the client to the saved one instead.
+   */
+  private async useSavedSession(
+    config: StripeConfig,
+    invoiceId: string,
+    unsavedSessionId: string,
+  ): Promise<{ url: string | null }> {
+    const options: Stripe.RequestOptions | undefined = config.stripeAccount
+      ? { stripeAccount: config.stripeAccount }
+      : undefined;
+    try {
+      await config.stripe.checkout.sessions.expire(unsavedSessionId, options);
+    } catch (err) {
+      this.logger.error(`Could not expire unsaved checkout session ${unsavedSessionId} for invoice ${invoiceId}`, err);
+      throw new ServiceUnavailableException("Could not update this invoice's payment link. Try again shortly.");
+    }
+    const current: { stripeCheckoutSessionId: string | null } | null = await this.prisma.invoice.findFirst({
+      where: { id: invoiceId },
+      select: { stripeCheckoutSessionId: true },
+    });
+    if (current?.stripeCheckoutSessionId) {
+      try {
+        const savedSession: Stripe.Checkout.Session = await config.stripe.checkout.sessions.retrieve(
+          current.stripeCheckoutSessionId,
+          options,
+        );
+        if (savedSession.status === "open" && savedSession.url) return { url: savedSession.url };
+      } catch (err) {
+        this.logger.error(`Could not retrieve saved checkout session for invoice ${invoiceId}`, err);
+      }
+    }
+    throw new ServiceUnavailableException("This invoice's payment link just changed. Try again.");
   }
 
   // ── Webhook handling (mode-agnostic) ──

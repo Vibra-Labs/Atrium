@@ -2,6 +2,7 @@ import { describe, expect, it, mock, beforeEach } from "bun:test";
 import { ProjectsService } from "./projects.service";
 import { BadRequestException, NotFoundException } from "@nestjs/common";
 import type { PrismaService } from "../prisma/prisma.service";
+import { SAMPLE_INVOICE_NUMBER } from "../onboarding/sample-project";
 
 interface PrismaArgs {
   where?: Record<string, unknown>;
@@ -429,11 +430,17 @@ describe("ProjectsService", () => {
     });
   });
 
-  it("remove also deletes a sample's invoices, which can never have been sent", async () => {
+  it("remove also deletes only the sample's seeded draft invoice", async () => {
     await service.remove("1", "org-1");
-    // A real project's invoices are kept (their project is just cleared).
+    // A real project's invoices, and the owner's own ones on the sample, are kept.
     expect(mockPrisma.invoice.deleteMany).toHaveBeenCalledWith({
-      where: { organizationId: "org-1", projectId: "1", project: { isSample: true } },
+      where: {
+        organizationId: "org-1",
+        projectId: "1",
+        invoiceNumber: SAMPLE_INVOICE_NUMBER,
+        status: "draft",
+        project: { isSample: true },
+      },
     });
   });
 

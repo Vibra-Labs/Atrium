@@ -17,6 +17,7 @@ import { CreateProjectDto, UpdateProjectDto, DuplicateProjectDto } from "./proje
 import { ContactSyncService } from "../contact-sync/contact-sync.service";
 import { lockProjectClients } from "../contact-sync/project-links";
 import { paginationArgs, paginatedResponse, SIGNED_PROJECT } from "../common";
+import { SAMPLE_INVOICE_NUMBER } from "../onboarding/sample-project";
 
 interface ProjectWhereInput {
   organizationId?: string;
@@ -622,8 +623,16 @@ export class ProjectsService implements OnApplicationBootstrap {
   async remove(id: string, organizationId: string) {
     await this.prisma.$transaction(async (tx) => {
       // Invoices outlive their project, except the sample's seeded draft, which nobody has used.
+      // The owner's own invoices on a still-sample project (drafts, or ones marked paid without
+      // being sent) are kept.
       await tx.invoice.deleteMany({
-        where: { organizationId, projectId: id, project: { isSample: true } },
+        where: {
+          organizationId,
+          projectId: id,
+          invoiceNumber: SAMPLE_INVOICE_NUMBER,
+          status: "draft",
+          project: { isSample: true },
+        },
       });
       const result: { count: number } = await tx.project.deleteMany({
         where: { id, organizationId },

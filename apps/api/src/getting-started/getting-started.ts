@@ -1,14 +1,12 @@
 import type { Prisma } from "@atrium/database";
-import { DEFAULT_BRANDING, type GettingStarted } from "@atrium/shared";
+import type { GettingStarted } from "@atrium/shared";
 import type { PrismaService } from "../prisma/prisma.service";
 import { PORTAL_INVITATION_ROLE } from "../clients/invitations";
 import { DAY_MS } from "../common/helpers/local-time";
+import { isCustomPrimaryColor } from "../branding/custom-color";
 
 /** Older workspaces were set up before the checklist existed; it would only nag them. */
 const NEW_WORKSPACE_DAYS = 30;
-
-/** Colours a workspace has without choosing one: the current default and the schema's old one. */
-const DEFAULT_COLORS: string[] = [DEFAULT_BRANDING.primaryColor, "#2563eb"].map((c) => c.toLowerCase());
 
 /** A client was invited (pending, accepted or expired; a null role is a portal invite too) or has joined. */
 export function clientInvitedWhere(): Prisma.OrganizationWhereInput {
@@ -30,8 +28,7 @@ export async function gettingStarted(prisma: PrismaService, orgId: string, now: 
       select: { logoKey: true, logoUrl: true, primaryColor: true },
     }),
   ]);
-  const customColor: boolean =
-    !!branding?.primaryColor && !DEFAULT_COLORS.includes(branding.primaryColor.toLowerCase());
+  const customColor: boolean = isCustomPrimaryColor(branding?.primaryColor);
   return {
     project: projects > 0,
     client: clients > 0,

@@ -84,6 +84,7 @@ const prisma = {
 const revenue = {
   forContact: mock((): Promise<unknown> => Promise.resolve({ paidCents: 0, outstandingCents: 0, monthly: [] })),
   paidTotals: mock((): Promise<unknown> => Promise.resolve(new Map<string, number>())),
+  currencyFor: mock((): Promise<string> => Promise.resolve("usd")),
   paidPerContactSql: mock(() => Prisma.sql`SELECT 1`),
 };
 
@@ -1613,13 +1614,13 @@ describe("ContactsService", () => {
       const csv = await service.exportCsv("org-1", {});
       const [header, line] = csv.split("\r\n");
       expect(header).toBe(
-        "Name,First name,Last name,Email,Phone,All phones,Company,Job title,Department,Website,Address,Status,Rating,Source,Tags,Social links,Next follow-up,Follow-up repeats (days),Paid all time,About,Referred by,Company annual revenue,Company employees,Portal access",
+        "Name,First name,Last name,Email,Phone,All phones,Company,Job title,Department,Website,Address,Status,Rating,Source,Tags,Social links,Next follow-up,Follow-up repeats (days),Paid all time,Currency,About,Referred by,Company annual revenue,Company employees,Portal access",
       );
       expect(line.startsWith(`"'=HYPERLINK(""x"")"`)).toBe(true);
       // A leading "+" is neutralised like any formula character.
       expect(line).toContain(",Ann,Lee,a@x.com,'+1 555,Mobile: +1 555; Work: +1 777,Acme,CTO,Eng,");
       expect(line).toContain(
-        ",Lead,Warm,Web,vip; hot,https://linkedin.com/in/ann https://x.com/ann,2026-11-01,30,1234.56,Bakery,bo@x.com,500000,12,Yes",
+        ",Lead,Warm,Web,vip; hot,https://linkedin.com/in/ann https://x.com/ann,2026-11-01,30,1234.56,USD,Bakery,bo@x.com,500000,12,Yes",
       );
     });
 

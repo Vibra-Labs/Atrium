@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Download, ExternalLink, Plus, Sparkles, Upload } from "lucide-react";
 import { apiFetch } from "@/lib/api";
-import { useAppConfig } from "@/lib/app-config";
+import { useAppConfig, useCurrency } from "@/lib/app-config";
 import { downloadCsv } from "@/lib/download";
 import { formatCurrency } from "@/lib/format";
 import { useToast } from "@/components/toast";
@@ -30,6 +30,7 @@ import {
 } from "./list-state";
 import type { Filters, ListState, TabId } from "./list-state";
 import { useSearchParams } from "next/navigation";
+import { useEmailClickTracking } from "@/lib/email-click";
 import { invalidate, loadSubscription, useCachedApi } from "@/lib/cached";
 
 interface ContactRow {
@@ -42,6 +43,7 @@ interface ContactRow {
   followUpAt: string | null;
   followUpEveryDays: number | null;
   paidCents: number;
+  currency?: string;
   labels: { id: string; name: string; color: string }[];
   hasLogin: boolean;
   portalAccess: "portal" | "pending" | null;
@@ -52,6 +54,7 @@ interface CompanyRow {
   name: string;
   _count: { contacts: number };
   paidCents: number;
+  currency?: string;
 }
 
 interface Option {
@@ -126,12 +129,14 @@ function FollowUp({ at, everyDays }: { at: string | null; everyDays: number | nu
 export default function ContactsPage() {
   const { error: showError } = useToast();
   const config = useAppConfig();
+  const currency: string = useCurrency();
   const [clientLimit, setClientLimit] = useState<ClientLimit | null>(null);
   const rowLink = useRowLink();
   // Sort, filters, search, tab and page live in the address: Back from a contact (and deep links
   // such as /dashboard/clients -> ?access=portal, or a company page -> ?tab=companies) restore them.
   // Read while rendering, so nothing typed before the page finishes loading gets overwritten.
   const searchParams = useSearchParams();
+  useEmailClickTracking();
   const [initial] = useState<ListState>(() => readListState(`?${searchParams.toString()}`));
   const [tab, setTab] = useState<TabId>(initial.tab);
   const [search, setSearch] = useState<string>(initial.search);
@@ -397,7 +402,7 @@ export default function ContactsPage() {
                     </td>
                     <td className="px-4 py-3">{c._count.contacts}</td>
                     <td className="px-4 py-3 text-right">
-                      {c.paidCents > 0 ? formatCurrency(c.paidCents, config?.currency) : "—"}
+                      {c.paidCents > 0 ? formatCurrency(c.paidCents, c.currency ?? currency) : "—"}
                     </td>
                   </tr>
                 ))}
@@ -473,7 +478,7 @@ export default function ContactsPage() {
                     <FollowUp at={c.followUpAt} everyDays={c.followUpEveryDays} />
                   </td>
                   <td className="px-4 py-3 text-right">
-                    {c.paidCents > 0 ? formatCurrency(c.paidCents, config?.currency) : "—"}
+                    {c.paidCents > 0 ? formatCurrency(c.paidCents, c.currency ?? currency) : "—"}
                   </td>
                 </tr>
               ))}

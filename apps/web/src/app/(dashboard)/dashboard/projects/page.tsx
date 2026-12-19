@@ -35,6 +35,7 @@ interface Project {
   createdAt: string;
   labels?: { label: LabelRecord }[];
   pursuit?: Pursuit | null;
+  isSample?: boolean;
 }
 
 interface PaginatedResponse<T> {
@@ -349,6 +350,15 @@ export default function ProjectsPage() {
                         >
                           <Target size={12} />
                           Potential contract
+                        </span>
+                      )}
+                      {project.isSample && (
+                        <span
+                          data-testid="sample-tag"
+                          className="flex items-center gap-1 text-xs px-2 py-0.5 border border-[var(--primary)]/40 text-[var(--primary)] rounded-full"
+                        >
+                          <Sparkles size={12} />
+                          Sample
                         </span>
                       )}
                       {project.archivedAt && (

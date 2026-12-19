@@ -37,6 +37,7 @@ describe("OnboardingController signup gate", () => {
       {} as never,
       {} as never,
       {} as never,
+      {} as never,
     );
 
     await expect(controller.signup(body, makeRes())).rejects.toBeInstanceOf(
@@ -61,6 +62,7 @@ describe("OnboardingController signup gate", () => {
       makeConfig(), // ALLOW_SIGNUPS unset -> defaults to enabled
       {} as MailService,
       makeLogger(),
+      {} as never,
       {} as never,
       {} as never,
       {} as never,
@@ -98,6 +100,7 @@ describe("OnboardingController checkout from the pricing page", () => {
       planOffers as never,
       {} as never,
       {} as never,
+      {} as never,
     );
 
     const result = await controller.signup({ ...body, planSlug: "pro" } as SignupDto, makeRes());
@@ -131,11 +134,18 @@ describe("OnboardingController signup attribution", () => {
       {} as never,
       { organization: { update } } as never,
       reddit as never,
+      {} as never,
     );
     return { controller, update, reddit };
   }
 
-  const attribution = { utm_source: "reddit", rdt_cid: "click-abc", ref: "hero" };
+  const attribution = {
+    utm_source: "reddit",
+    rdt_cid: "click-abc",
+    ref: "hero",
+    plan: "pro",
+    referrer: "https://atrium.vibralabs.co",
+  };
 
   it("saves where the signup came from on the new workspace", async () => {
     const { controller, update } = setup();
@@ -168,5 +178,58 @@ describe("OnboardingController signup attribution", () => {
     update.mockImplementation(() => Promise.reject(new Error("db down")));
     const result = await controller.signup({ ...body, attribution } as SignupDto, makeRes(), "Mozilla/5.0");
     expect(result).toEqual({ success: true });
+  });
+});
+
+describe("OnboardingController sample project", () => {
+  function okResponse(json: unknown): Response {
+    return {
+      ok: true,
+      status: 200,
+      json: async () => json,
+      headers: { getSetCookie: () => ["session=abc; Path=/"] },
+    } as unknown as Response;
+  }
+
+  function setup(orgJson: unknown = { id: "org-1" }) {
+    const handler = mock((req: Request) => {
+      if (req.url.endsWith("/sign-up/email")) return Promise.resolve(okResponse({ user: { id: "user-1" } }));
+      if (req.url.endsWith("/organization/create")) return Promise.resolve(okResponse(orgJson));
+      return Promise.resolve(okResponse({}));
+    });
+    const sample = { seed: mock((): Promise<void> => Promise.resolve()) };
+    const logger = makeLogger();
+    const controller = new OnboardingController(
+      { auth: { handler } } as unknown as AuthService,
+      {} as BillingService,
+      makeConfig(),
+      { send: mock(() => Promise.resolve({ sent: true })) } as unknown as MailService,
+      logger,
+      {} as never,
+      {} as never,
+      {} as never,
+      sample as never,
+    );
+    return { controller, sample, logger };
+  }
+
+  it("seeds the sample project into the new workspace for its owner", async () => {
+    const { controller, sample } = setup();
+    await controller.signup(body, makeRes());
+    expect(sample.seed).toHaveBeenCalledWith("org-1", "user-1");
+  });
+
+  it("still completes the signup when seeding fails", async () => {
+    const { controller, sample, logger } = setup();
+    sample.seed.mockImplementation(() => Promise.reject(new Error("db down")));
+    const result = await controller.signup(body, makeRes());
+    expect(result).toEqual({ success: true });
+    expect((logger as unknown as { error: ReturnType<typeof mock> }).error).toHaveBeenCalled();
+  });
+
+  it("seeds nothing when the workspace was not created", async () => {
+    const { controller, sample } = setup(null);
+    await controller.signup(body, makeRes());
+    expect(sample.seed).not.toHaveBeenCalled();
   });
 });

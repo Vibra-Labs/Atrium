@@ -122,6 +122,8 @@ export default defineConfig({
         // is organization-scoped, so every other test's workspace is unaffected
         // and only demo.e2e.ts sees the banner.
         DEMO_APP_URL: "http://localhost:3000",
+        // The middleware treats any other Host as a custom domain (web-app.e2e.ts).
+        WEB_URL: "http://localhost:3000",
       },
     },
   ],

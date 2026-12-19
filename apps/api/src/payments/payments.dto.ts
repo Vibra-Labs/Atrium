@@ -35,6 +35,13 @@ const ALLOWED_METHODS = [
   "klarna", "afterpay_clearpay", "affirm", "cashapp",
 ] as const;
 
+export class SaveCurrencyDto {
+  @IsString()
+  @MinLength(3)
+  @MaxLength(3)
+  currency!: string;
+}
+
 export class SavePaymentMethodsDto {
   @IsArray()
   @ArrayMinSize(1)

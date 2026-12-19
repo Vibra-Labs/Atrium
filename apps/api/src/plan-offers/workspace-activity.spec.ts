@@ -13,6 +13,6 @@ describe("workspaceActivity", () => {
     expect(result).toEqual({ sharedProjects: 2, clients: 5, updates: 7 });
     expect(prisma.project.count).toHaveBeenCalledWith({ where: { organizationId: "org-1", clients: { some: {} } } });
     expect(prisma.member.count).toHaveBeenCalledWith({ where: { organizationId: "org-1", role: "member" } });
-    expect(prisma.projectUpdate.count).toHaveBeenCalledWith({ where: { organizationId: "org-1" } });
+    expect(prisma.projectUpdate.count).toHaveBeenCalledWith({ where: { organizationId: "org-1", project: { isSample: false } } });
   });
 });

@@ -69,6 +69,27 @@ A failed test email says only what kind of failure it was (could not connect, lo
 | `REDDIT_CONVERSIONS_TOKEN` | -- | Reddit Conversions API access token |
 | `REDDIT_CONVERSIONS_TEST_MODE` | `false` | Set to `true` to send Reddit conversions as test events |
 | `LOG_LEVEL` | `info` | Pino log level |
+| `TRUSTED_PROXIES` | -- | Docker image only. Proxies in front of the container whose `X-Forwarded-For` Caddy should believe: space-separated CIDRs, or `private_ranges`. See [Client IP addresses](#client-ip-addresses) |
+| `TRUST_PROXY` | `1` | How many proxies directly in front of the API to trust (a number), or a comma-separated list of their addresses. Leave at `1` in the Docker image. See [Client IP addresses](#client-ip-addresses) |
+
+#### Client IP addresses
+
+Per-IP rate limits (sign-in, failed API keys, magic links, OAuth client registration) need the real client address. Atrium only believes `X-Forwarded-For` from proxies you name, so a client can't pick its own address to dodge them.
+
+**Docker image.** Caddy in the image is the API's only proxy, so `TRUST_PROXY` stays at `1`. Tell Caddy which proxies sit in front of the container with `TRUSTED_PROXIES`:
+
+| Setup | `TRUSTED_PROXIES` |
+|---|---|
+| Container reached directly | Leave unset |
+| A reverse proxy or tunnel on the same Docker network (Coolify, Traefik, Nginx Proxy Manager, `cloudflared`) | That network's subnet, e.g. `172.18.0.0/16` (`docker network inspect <network>` shows it) |
+| Cloudflare proxying straight to the container | [Cloudflare's IP ranges](https://www.cloudflare.com/ips/), space-separated |
+| Cloudflare in front of a reverse proxy | The proxy's subnet plus Cloudflare's ranges, and have the reverse proxy trust Cloudflare too (Traefik: `forwardedHeaders.trustedIPs`) |
+
+Unset, every request appears to come from whatever connected to the container. Behind a proxy that means all visitors share one rate-limit bucket.
+
+Trust only addresses that can't be reached by the public directly. Connections to a published port can arrive from the Docker bridge gateway (Docker Desktop, rootless Docker, IPv6), so trusting that subnet or `private_ranges` lets anyone who reaches the port choose their own address. Behind a proxy, publish the port on loopback only (`"127.0.0.1:8080:8080"`) or not at all.
+
+**Split deployment** (`api.Dockerfile`, no Caddy). Set `TRUST_PROXY` to the number of proxies in front of the API: `1` for one reverse proxy, `2` for Cloudflare plus a reverse proxy. Or list their addresses (`TRUST_PROXY="loopback, 10.0.0.0/8"`). `TRUST_PROXY=true`, the old behaviour, trusts any `X-Forwarded-For` a client sends.
 
 > **Upgrading from v1.3 or earlier?** `BETTER_AUTH_URL` has been renamed to `API_URL`. The old name still works as a fallback but will be removed in a future release.
 

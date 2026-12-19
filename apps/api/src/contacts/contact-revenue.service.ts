@@ -1,10 +1,14 @@
 import { Injectable } from "@nestjs/common";
 import { Prisma } from "@atrium/database";
 import { PrismaService } from "../prisma/prisma.service";
+import { ConfigService } from "@nestjs/config";
+import { inWorkspaceCurrencySql, workspaceCurrency } from "../common/helpers/currency";
 
 export interface Revenue {
   paidCents: number;
   outstandingCents: number;
+  /** The workspace currency all amounts are in; invoices in other currencies aren't counted. */
+  currency: string;
   monthly: { month: string; paidCents: number }[];
 }
 
@@ -42,7 +46,15 @@ function monthKey(d: Date): string {
 
 @Injectable()
 export class ContactRevenueService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly config: ConfigService,
+  ) {}
+
+  /** The currency revenue totals are in: the workspace's. */
+  currencyFor(orgId: string): Promise<string> {
+    return workspaceCurrency(this.prisma, orgId, this.config);
+  }
 
   forContact(contactId: string, orgId: string, now: Date): Promise<Revenue> {
     return this.compute(Prisma.sql`pc."contactId" = ${contactId}`, orgId, now);
@@ -150,6 +162,7 @@ export class ContactRevenueService {
         SELECT CASE WHEN i.type = 'uploaded' THEN COALESCE(i.amount, 0) ELSE COALESCE(li.s, 0) END AS total
       ) x
       WHERE i."organizationId" = ${orgId} AND i."projectId" IS NOT NULL AND ${filter}
+        AND ${inWorkspaceCurrencySql(orgId, this.config)}
     `;
   }
 
@@ -188,6 +201,6 @@ export class ContactRevenueService {
         outstandingCents += Number(r.totalCents);
       }
     }
-    return { paidCents, outstandingCents, monthly };
+    return { paidCents, outstandingCents, monthly, currency: await this.currencyFor(orgId) };
   }
 }

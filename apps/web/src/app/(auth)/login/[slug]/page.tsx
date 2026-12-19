@@ -12,7 +12,7 @@ export async function generateMetadata({
   const { slug } = await params;
   const branding = await getBrandingBySlug(slug).catch(() => null);
   if (!branding) return {};
-  return { title: `Sign in to ${branding.orgName}` };
+  return { title: { absolute: `Sign in to ${branding.orgName}` } };
 }
 
 export default async function BrandedLoginPage({

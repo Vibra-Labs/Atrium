@@ -2,21 +2,61 @@
 
 All notable changes to Atrium will be documented in this file.
 
-## [Unreleased]
+## [1.18.0] — 2026-12-19
 
 ### Added
 
-- **Who did it, in webhook payloads** — `actor` gains a `role` (`owner`, `admin` or `client`; portal clients are reported as `client`). The actor is now filled in for `project.update_posted`, `task.created`, `task.status_changed`, `task.assigned` and `client_request.created`, so Slack and Discord messages name who posted an update or moved a task. Changes made through the MCP server or an API key are attributed to the key's owner. ([#130](https://github.com/Vibra-Labs/Atrium/issues/130))
-- **Record ids in webhook payloads** — `project.update_posted` carries `data.updateId`; `comment.created` carries `data.commentId` and `data.targetId`; `task.created`, `task.assigned` and `client_request.created` carry `data.taskId`. Nothing existing is renamed or removed.
+- **Who did it, in webhook payloads** — `actor` now has a `role` (`owner`, `admin` or `client`) and is filled in for update, task and client request events, so Slack and Discord messages name who did it. Changes made through MCP or an API key are credited to the key's owner. ([#130](https://github.com/Vibra-Labs/Atrium/issues/130))
+- **Record ids in webhook payloads** — Update, comment, task and client request events now include the id of the record. Nothing existing is renamed or removed.
+- **Active sessions** — Staff and clients can see where they're signed in and sign out other browsers.
+- **Install Atrium as an app** — Add Atrium to a Home Screen or desktop. On a workspace's own domain, the app icon uses the workspace's logo or initial. A single-workspace instance keeps its name private from signed-out visitors until it sets a logo or brand color.
+- **Signup plan and referrer** — Signup attribution also records the `plan` from the signup link and the referring site.
+- **Workspace currency** — Owners and admins can set the currency in Settings → Billing, without `STRIPE_CURRENCY`. It applies to new invoices only. Bank transfer (ACH) is offered only on USD invoices.
+- **Rename projects** — Owners and admins can rename an active project with the pencil next to its title. ([#163](https://github.com/Vibra-Labs/Atrium/issues/163))
+- **Sample project** — New workspaces start with a sample project to try View as client. Owners can delete it from its banner; invoices they added to it are kept.
+- **Getting started checklist** — New workspaces get a setup checklist on the dashboard, and owners who haven't invited a client after two days get one reminder email.
 
 ### Changed
 
-- **Versioned database migrations** — The schema is now applied with Prisma Migrate (`prisma migrate deploy`) instead of `prisma db push`, so an upgrade only runs the SQL committed with it and can no longer drop data by inference. See [docs/docker.md](docs/docker.md#database-migrations).
-- **Supabase row-level security is automatic** — Every start now enables row-level security and revokes `anon`/`authenticated` access on every table in the `public` schema whenever the database has Supabase's roles, including tables a release adds. `SUPABASE=true` is no longer needed (setting it still makes a missing role an error).
+- **Demo reset warning** — The public demo counts down 30 seconds before it resets.
+- **Versioned database migrations** — The schema is applied with `prisma migrate deploy` instead of `prisma db push`, so upgrades can no longer drop data by inference. See [docs/docker.md](docs/docker.md#database-migrations).
+- **Automatic Supabase row-level security** — On Supabase, every start enables row-level security on all tables. `SUPABASE=true` is no longer needed.
+- **Sign-in emails use one trusted channel** — Sign-in, confirmation and password reset emails go only through the server's `RESEND_API_KEY` (or, self-hosted without one, the first workspace's mail settings), and always link to `WEB_URL`.
+- **A confirmed email is required for more** — Accepting an invite, adding a passkey or authenticator, and creating an API key need a confirmed email. Confirming an email for the first time removes earlier sign-in methods and sessions on that account.
+- **Stricter admin password resets** — Admins can't reset passwords for people in other workspaces, and reset links are emailed when possible.
+- **Workspace SMTP is limited** — Only ports 25, 465, 587 and 2525, and public hosts unless `SMTP_ALLOW_PRIVATE_HOSTS=true`. Test emails no longer show the mail server's reply.
+- **Custom domains need a DNS TXT record** to be verified.
+- **Hosted email settings** — Hosted Atrium shows email as already set up.
+- **White-label tab title and home page** — On a workspace's own domain, the browser tab shows its name and icon, and the home page goes to sign-in (also when `ALLOW_SIGNUPS=false`). A closed signup page names the workspace. ([#166](https://github.com/Vibra-Labs/Atrium/issues/166))
+- **Project names can't be blank.**
+
+### Fixed
+
+- **Invoices keep their currency** — Changing `STRIPE_CURRENCY` no longer relabels or recharges existing invoices. Upgrade before changing the currency.
+- **Zero- and three-decimal currencies charge the right amount** — Currencies like `jpy` were charged 100 times over, and `kwd` a tenth. Old payment links are replaced when next opened.
+- **One payment link per invoice** — A timing issue could leave two payable links, letting a client pay twice.
+- **Edits to a project archived mid-edit** are now refused.
+
+### Security
+
+- Closed account-takeover paths found in a private security advisory.
+- Uploaded files are served with safe types, `nosniff` and a sandboxing CSP.
+- Fixed an open redirect after a credentials reset.
+- Tokens are kept out of request logs, and less request data is sent to Sentry.
+- Outbound webhook and link-preview requests are pinned to the checked address and time out.
+- The API won't start with the placeholder auth secrets. `BETTER_AUTH_SECRETS` allows rotating them.
+- Bank-debit payments are marked paid only once Stripe confirms them.
+- The bundled Caddyfile no longer rewrites `Origin`.
+- Clients can't fake their IP with `X-Forwarded-For` to dodge rate limits (see `TRUST_PROXY` and `TRUSTED_PROXIES`).
+- The Docker image no longer prints the database password at startup. If you've shared startup logs from an earlier version, change your database password.
 
 ### Upgrading
 
-The first start of this version upgrades an existing database once: data in columns left over from old releases is moved to its new home, the schema is brought up to date without dropping anything that holds data, and the database is marked as migrated. If something would be dropped, the container exits and says what; back up, then pin your previous version or start once with `ATRIUM_ACCEPT_DATA_LOSS=true`. `SKIP_DB_PUSH` is now `SKIP_DB_MIGRATE` (the old name still works); if you apply the schema yourself, see the docs above.
+**Behind a reverse proxy, Cloudflare or a tunnel?** Set `TRUSTED_PROXIES` to your proxy's addresses, or every visitor shares one rate-limit bucket. See [Client IP addresses](docs/configuration.md#client-ip-addresses).
+
+The first start upgrades the database once without dropping anything that holds data. If something would be dropped, the container stops and says what: back up, then pin your previous version or start once with `ATRIUM_ACCEPT_DATA_LOSS=true`. `SKIP_DB_PUSH` is now `SKIP_DB_MIGRATE` (the old name still works).
+
+Workspace SMTP settings on other ports or private hosts stop sending email until changed. Hosted installs need `RESEND_API_KEY` for sign-in emails.
 
 ## [1.17.0] — 2026-12-07
 

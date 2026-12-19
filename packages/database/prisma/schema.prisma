@@ -200,6 +200,8 @@ model Member {
   mondayDigestSentAt      DateTime?
   // Set when Atrium switched both emails off for inactivity; cleared when either is turned back on.
   scheduledEmailsPausedAt DateTime?
+  // Set when the one-time "invite your first client" email went to this owner.
+  inviteNudgeSentAt       DateTime?
 
   // Last authenticated request in this workspace, written at most hourly. Lets
   // owners see which clients are actually using the portal.
@@ -495,6 +497,8 @@ model Project {
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
   archivedAt     DateTime?
+  // The example project seeded at signup. Cleared once it is used for real (a client added or its invoice sent).
+  isSample       Boolean   @default(false)
 
   hourlyRateCents Int?
 
@@ -694,6 +698,7 @@ model Invoice {
   dueDate        DateTime?
   notes          String?
   amount         Int? // Total in cents, used for uploaded invoices
+  currency       String? // ISO 4217, lowercase, stamped at creation; null = the instance currency (STRIPE_CURRENCY)
   uploadedFileId String?
   projectId      String?
   organizationId String
@@ -817,6 +822,7 @@ model SystemSettings {
   stripeConnectEnabled   Boolean  @default(false) // true when payments are configured (either mode)
   stripeConnectLivemode  Boolean  @default(false)
   stripePaymentMethods   String[] @default([])
+  currency               String? // ISO 4217, lowercase, for new invoices; null = the instance currency (STRIPE_CURRENCY)
 
   // File settings
   maxFileSizeMb Int @default(50)

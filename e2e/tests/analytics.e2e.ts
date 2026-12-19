@@ -178,12 +178,14 @@ test.describe("Analytics instrumentation", () => {
     await page.waitForURL(/\/setup/, { timeout: 20000 });
 
     const pushes = await dataLayerPushes(page);
-    // Exactly one: signup_started fired on the same submit and must NOT be here.
-    expect(pushes).toHaveLength(1);
-    expect(pushes[0].event).toBe("signup_completed");
-    // The allowlist, asserted as a whole -- any extra key is a field that
-    // started reaching Google without anyone deciding it should.
-    expect(Object.keys(pushes[0]).sort()).toEqual(["event", "plan"]);
+    // The attempt, then the conversion.
+    expect(pushes.map((p) => p.event)).toEqual(["signup_started", "signup_completed"]);
+    // The allowlist, asserted as a whole -- any extra key (the attempt's
+    // source and ref, say) is a field that started reaching Google without
+    // anyone deciding it should.
+    for (const push of pushes) {
+      expect(Object.keys(push).sort()).toEqual(["event", "plan"]);
+    }
   });
 
   // Umami is self-hosted and gets everything. The dataLayer leaves the
@@ -220,8 +222,9 @@ test.describe("Analytics instrumentation", () => {
     expect((failure?.data?.reason as string).length).toBeGreaterThan(0);
 
     // Google gets none of it: not the reason, not the fact that it happened.
+    // Only the attempt that preceded it, which carries nothing but the plan.
     const entries = await page.evaluate(() => window.dataLayer ?? []);
-    expect(entries).toEqual([]);
+    expect(entries).toEqual([{ event: "signup_started", plan: "free" }]);
   });
 });
 

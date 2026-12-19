@@ -3,6 +3,7 @@ import { NotFoundException } from "@nestjs/common";
 import { BrandingService } from "./branding.service";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { ConfigService } from "@nestjs/config";
+import { DEFAULT_BRANDING } from "@atrium/shared";
 
 const mockPrisma = {
   branding: {
@@ -83,7 +84,8 @@ describe("BrandingService", () => {
 
       const result = await service.findBySlug("acme");
       expect(result.orgName).toBe("Acme Corp");
-      expect(result.logoSrc).toContain("/api/branding/logo/org-1");
+      // The key versions the URL, so a replaced logo is a new URL everywhere it's used.
+      expect(result.logoSrc).toEndWith("/api/branding/logo/org-1?k=branding%2Forg-1%2Flogo.png");
       expect(result.primaryColor).toBe("#ff0000");
     });
 
@@ -153,15 +155,65 @@ describe("BrandingService", () => {
       expect(result).toBeNull();
     });
 
-    it("returns null when single org has no logo", async () => {
+    it("returns null when single org has no logo, so the login page stays unbranded", async () => {
       mockPrisma.organization.findMany.mockReturnValue(
         Promise.resolve([{ id: "org-1", name: "Solo Corp" }]),
       );
       mockPrisma.branding.findUnique.mockReturnValue(Promise.resolve(null));
 
-      const result = await service.findInstanceBranding();
-      expect(result).toBeNull();
+      expect(await service.findInstanceBranding()).toBeNull();
     });
+
+    it("returns the name and color for the installed app when single org has no logo", async () => {
+      mockPrisma.organization.findMany.mockReturnValue(
+        Promise.resolve([{ id: "org-1", name: "Solo Corp" }]),
+      );
+      mockPrisma.branding.findUnique.mockReturnValue(
+        Promise.resolve({
+          organizationId: "org-1",
+          primaryColor: "#ff5500",
+          logoKey: null,
+          logoUrl: null,
+          hideLogo: false,
+        }),
+      );
+
+      const result = await service.findInstanceBranding({ requireLogo: false });
+      expect(result).not.toBeNull();
+      expect(result!.orgName).toBe("Solo Corp");
+      expect(result!.primaryColor).toBe("#ff5500");
+      expect(result!.logoSrc).toBeNull();
+    });
+
+    it("returns nothing for the installed app when single org never set branding, so its name stays private", async () => {
+      mockPrisma.organization.findMany.mockReturnValue(
+        Promise.resolve([{ id: "org-1", name: "Solo Corp" }]),
+      );
+      mockPrisma.branding.findUnique.mockReturnValue(Promise.resolve(null));
+
+      expect(await service.findInstanceBranding({ requireLogo: false })).toBeNull();
+    });
+
+    // Every workspace is created with a branding row holding the default color, so a row
+    // with only a default color is still "never set branding".
+    for (const defaultColor of [DEFAULT_BRANDING.primaryColor, "#2563EB"]) {
+      it(`returns nothing for the installed app when the only color is the default ${defaultColor}`, async () => {
+        mockPrisma.organization.findMany.mockReturnValue(
+          Promise.resolve([{ id: "org-1", name: "Solo Corp" }]),
+        );
+        mockPrisma.branding.findUnique.mockReturnValue(
+          Promise.resolve({
+            organizationId: "org-1",
+            primaryColor: defaultColor,
+            logoKey: null,
+            logoUrl: null,
+            hideLogo: false,
+          }),
+        );
+
+        expect(await service.findInstanceBranding({ requireLogo: false })).toBeNull();
+      });
+    }
 
     it("returns branding when single org has a logo", async () => {
       mockPrisma.organization.findMany.mockReturnValue(

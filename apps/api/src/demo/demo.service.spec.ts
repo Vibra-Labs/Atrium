@@ -48,6 +48,23 @@ describe("DemoService", () => {
     expect(service.isDemoAddress("edgar@vibralabs.co")).toBe(false);
   });
 
+  it("holds an announced reset until the reset is recorded", () => {
+    const service = new DemoService(config(), prisma().service);
+    expect(service.pendingResetAt).toBeNull();
+    const at: Date = new Date(Date.now() + 30_000);
+    service.announceReset(at);
+    expect(service.pendingResetAt).toEqual(at);
+    service.markReset();
+    expect(service.pendingResetAt).toBeNull();
+  });
+
+  it("drops an announced reset that did not happen", () => {
+    const service = new DemoService(config(), prisma().service);
+    service.announceReset(new Date(Date.now() + 30_000));
+    service.clearPendingReset();
+    expect(service.pendingResetAt).toBeNull();
+  });
+
   it("isDemoAddress is false for every address when disabled", () => {
     const service = new DemoService(config({ DEMO_MODE: undefined }), prisma().service);
     expect(service.isDemoAddress("owner@demo.invalid")).toBe(false);

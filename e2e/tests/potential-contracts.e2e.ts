@@ -209,6 +209,9 @@ test.describe("Potential contracts", () => {
 
   test("pipeline card shows the open contract and it stays out of active projects", async ({ browser }) => {
     const { context, page } = await createOwner(browser, "pc-pipeline");
+    const projectTotal = async (): Promise<number> =>
+      ((await (await page.request.get(`${API}/projects/stats`)).json()) as { total: number }).total;
+    const before: number = await projectTotal();
     const id = await createPotential(page, "Harbor bid");
     const patch = await page.request.patch(`${API}/projects/${id}/pursuit`, {
       data: { valueCents: 1200000, nextStep: "Call the buyer", nextStepAt: inDays(2) },
@@ -222,8 +225,7 @@ test.describe("Potential contracts", () => {
     await expect(card).toContainText("1 contract");
     await expect(card).toContainText("Pipeline value");
 
-    const stats = await (await page.request.get(`${API}/projects/stats`)).json();
-    expect(stats.total).toBe(0);
+    expect(await projectTotal()).toBe(before);
     await context.close();
   });
 

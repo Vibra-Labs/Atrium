@@ -104,7 +104,7 @@ describe("track", () => {
 
 describe("what reaches Google", () => {
   // Umami is self-hosted, so it gets everything. The dataLayer leaves the
-  // browser, so it gets the four conversion events and nothing else.
+  // browser, so it gets the funnel events ads use and nothing else.
   it("sends product telemetry to Umami but never to dataLayer", () => {
     const { win, sent } = umamiWindow();
     setWindow(win);
@@ -129,6 +129,16 @@ describe("what reaches Google", () => {
       ["signup_failed", { reason: "duplicate email bob@acme.com", plan: "pro" }],
     ]);
     expect(win.dataLayer).toBeUndefined();
+  });
+
+  // The attempt goes to GTM too, but its source and ref stay in Umami.
+  it("sends a signup attempt to dataLayer with only the plan", () => {
+    const win: StubWindow = gtmWindow();
+    setWindow(win);
+
+    track("signup_started", { plan: "pro", source: "newsletter", ref: "hero" });
+
+    expect(win.dataLayer).toEqual([{ event: "signup_started", plan: "pro" }]);
   });
 
   // Allowlisted rather than filtered, so a field added to a call site later

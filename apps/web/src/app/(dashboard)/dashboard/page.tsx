@@ -12,7 +12,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
-import { formatCurrency, invoiceTotal } from "@/lib/format";
+import { formatCurrency, invoiceTotal, otherCurrencyNote } from "@/lib/format";
 import { useCurrency } from "@/lib/app-config";
 import { useSession } from "@/lib/session-context";
 import { formatRelativeTime } from "@/lib/utils";
@@ -22,6 +22,8 @@ import { activityActionLabel } from "@/lib/activity";
 import { projectProgress } from "./progress";
 import { WeeklyUpdatesCard } from "./weekly-updates-card";
 import { ThisWeekCard } from "./this-week-card";
+import { GettingStartedCard } from "./getting-started-card";
+import { useEmailClickTracking } from "@/lib/email-click";
 import { PipelineCard, type NewKind } from "./projects/_pursuit/pursuit-ui";
 import { NewProjectModal } from "./projects/new-project-modal";
 import { CustomizeDashboard, useDashboardLayout } from "./customize-dashboard";
@@ -64,6 +66,8 @@ interface InvoiceStats {
   outstandingAmount: number;
   openCount?: number;
   overdueCount?: number;
+  currency?: string;
+  otherCurrencyCount?: number;
 }
 
 interface PendingApproval {
@@ -83,6 +87,7 @@ interface OverdueInvoice {
   invoiceNumber: string;
   type: string;
   amount: number | null;
+  currency: string | null;
   lineItems: { quantity: number; unitPrice: number }[];
   dueDate: string;
   projectId: string | null;
@@ -156,6 +161,10 @@ export default function DashboardPage() {
   const formattedToday = now
     ? now.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })
     : "";
+
+  useEmailClickTracking();
+  const [checklistOpen, setChecklistOpen] = useState<boolean>(false);
+  const showChecklist: boolean = layout.shows("gettingStarted") && checklistOpen;
 
   useEffect(() => {
     // 1. Project stats
@@ -253,7 +262,15 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {layout.hidden !== null && !layout.shows("stats") && !showLeft && !showRight && (
+      {layout.shows("gettingStarted") && (
+        <GettingStartedCard
+          onNewProject={() => setNewKind("project")}
+          onDismiss={() => layout.toggle("gettingStarted")}
+          onOpenChange={setChecklistOpen}
+        />
+      )}
+
+      {layout.hidden !== null && !showChecklist && !layout.shows("stats") && !showLeft && !showRight && (
         <div className="p-8 text-center text-sm text-[var(--muted-foreground)] border border-dashed border-[var(--border)] rounded-2xl">
           Every card is hidden. Use Customize to bring some back.
         </div>
@@ -371,7 +388,7 @@ export default function DashboardPage() {
                   hasOutstanding ? "text-amber-950 dark:text-amber-100" : "text-[var(--foreground)]"
                 }`}
               >
-                {formatCurrency(invoiceStats?.outstandingAmount ?? 0, currency)}
+                {formatCurrency(invoiceStats?.outstandingAmount ?? 0, invoiceStats?.currency ?? currency)}
               </p>
               <p
                 className={`text-xs pt-0.5 ${
@@ -380,6 +397,11 @@ export default function DashboardPage() {
               >
                 {invoiceStats?.openCount ?? 0} open invoices · {invoiceStats?.overdueCount ?? 0} overdue
               </p>
+              {otherCurrencyNote(invoiceStats?.otherCurrencyCount) && (
+                <p className="text-xs text-[var(--muted-foreground)]" data-testid="other-currency-note">
+                  {otherCurrencyNote(invoiceStats?.otherCurrencyCount)}
+                </p>
+              )}
             </a>
           </>
         )}
@@ -460,7 +482,7 @@ export default function DashboardPage() {
                             {inv.invoiceNumber} is overdue
                           </p>
                           <p className="text-xs text-[var(--muted-foreground)] truncate mt-0.5">
-                            {inv.project?.name ?? "No project"} · {formatCurrency(invoiceTotal(inv), currency)}
+                            {inv.project?.name ?? "No project"} · {formatCurrency(invoiceTotal(inv), inv.currency || currency)}
                           </p>
                         </div>
                         <Link

@@ -6,11 +6,15 @@ import { DemoController } from "./demo.controller";
 import type { DemoService } from "./demo.service";
 import type { AuthService } from "../auth/auth.service";
 
+const LAST_RESET: Date = new Date("2026-12-16T14:30:00.000Z");
+
 interface FakeResponse {
   redirect: ReturnType<typeof mock>;
 }
 
-function build(options: { enabled?: boolean; inDemoOrg?: boolean } = {}) {
+function build(
+  options: { enabled?: boolean; inDemoOrg?: boolean; pendingResetAt?: Date | null } = {},
+) {
   const enabled: boolean = options.enabled ?? true;
   const inDemoOrg: boolean = options.inDemoOrg ?? true;
   const auth = {
@@ -20,6 +24,8 @@ function build(options: { enabled?: boolean; inDemoOrg?: boolean } = {}) {
     enabled,
     touch: mock(() => {}),
     isDemoOrg: mock(() => Promise.resolve(inDemoOrg)),
+    pendingResetAt: options.pendingResetAt ?? null,
+    lastResetAt: LAST_RESET,
   };
   const res: FakeResponse = { redirect: mock(() => {}) };
   return {
@@ -91,5 +97,41 @@ describe("DemoController", () => {
     );
     expect(auth.startDemoSignIn).not.toHaveBeenCalled();
     expect(res.redirect).not.toHaveBeenCalled();
+  });
+
+  it("reports an announced reset", () => {
+    const at: Date = new Date("2026-12-16T15:00:30.000Z");
+    const { controller } = build({ pendingResetAt: at });
+    expect(controller.status()).toEqual({
+      resetAt: "2026-12-16T15:00:30.000Z",
+      lastResetAt: "2026-12-16T14:30:00.000Z",
+    });
+  });
+
+  it("is not rate limited, since every open demo tab polls it from one shared IP", () => {
+    const skip: unknown = Reflect.getMetadata(
+      "THROTTLER:SKIPdefault",
+      DemoController.prototype.status,
+    );
+    expect(skip).toBe(true);
+  });
+
+  it("reports no reset when none is announced", () => {
+    const { controller } = build();
+    expect(controller.status()).toEqual({
+      resetAt: null,
+      lastResetAt: "2026-12-16T14:30:00.000Z",
+    });
+  });
+
+  it("does not count a status check as activity, so an open tab cannot hold off resets", () => {
+    const { controller, demo } = build();
+    controller.status();
+    expect(demo.touch).not.toHaveBeenCalled();
+  });
+
+  it("404s on status when demo mode is off", () => {
+    const { controller } = build({ enabled: false });
+    expect(() => controller.status()).toThrow(NotFoundException);
   });
 });

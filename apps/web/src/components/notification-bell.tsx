@@ -11,6 +11,7 @@ import {
 import { useRouter } from "next/navigation";
 import { Bell } from "lucide-react";
 import { apiFetch } from "@/lib/api";
+import { needsInstallForPush } from "@/lib/web-app";
 
 // ---------------------------------------------------------------------------
 // Shared notification state — ensures a single polling interval even when
@@ -95,6 +96,7 @@ export function NotificationBell({ align = "right" }: { align?: "left" | "right"
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [loading, setLoading] = useState(false);
   const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [installForPush, setInstallForPush] = useState<boolean>(false);
   const ref = useRef<HTMLDivElement>(null);
 
   // Fallback local state if used outside provider (shouldn't happen, but safe)
@@ -104,6 +106,14 @@ export function NotificationBell({ align = "right" }: { align?: "left" | "right"
 
   // Check push subscription status
   useEffect(() => {
+    setInstallForPush(
+      needsInstallForPush(
+        navigator.userAgent,
+        navigator.maxTouchPoints,
+        window.matchMedia("(display-mode: standalone)").matches,
+        "PushManager" in window,
+      ),
+    );
     if (typeof window === "undefined" || !("serviceWorker" in navigator) || !("PushManager" in window)) return;
     navigator.serviceWorker.ready
       .then((reg) => reg.pushManager.getSubscription())
@@ -270,6 +280,13 @@ export function NotificationBell({ align = "right" }: { align?: "left" | "right"
                 </button>
               </div>
             )}
+          {installForPush && (
+            <div className="border-t border-[var(--border)] px-3 py-2 text-center">
+              <span className="text-xs text-[var(--muted-foreground)]">
+                To get push notifications, tap Share, then Add to Home Screen.
+              </span>
+            </div>
+          )}
           {pushSubscribed && (
             <div className="border-t border-[var(--border)] px-3 py-2 text-center">
               <span className="text-[10px] text-[var(--muted-foreground)]">

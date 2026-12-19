@@ -1,8 +1,13 @@
-import { IsString, IsOptional, IsArray, IsBoolean, IsDateString, IsIn, IsInt, MaxLength, Min } from "class-validator";
+import { IsString, IsOptional, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsNotEmpty, MaxLength, Min } from "class-validator";
+import { Transform } from "class-transformer";
 import { PaginationQueryDto } from "../common";
 
+const trim = ({ value }: { value: unknown }): unknown => (typeof value === "string" ? value.trim() : value);
+
 export class CreateProjectDto {
+  @Transform(trim)
   @IsString()
+  @IsNotEmpty()
   @MaxLength(255)
   name!: string;
 
@@ -84,7 +89,9 @@ export class DuplicateProjectDto {
 }
 
 export class UpdateProjectDto {
+  @Transform(trim)
   @IsString()
+  @IsNotEmpty()
   @IsOptional()
   @MaxLength(255)
   name?: string;

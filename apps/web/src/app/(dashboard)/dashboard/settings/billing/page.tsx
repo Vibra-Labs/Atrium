@@ -2,6 +2,7 @@
 
 import { BillingSection } from "./billing-section";
 import { PaymentsSection } from "../system/payments-section";
+import { CurrencySection } from "../system/currency-section";
 import { useAppConfig } from "@/lib/app-config";
 import { CreditCard } from "lucide-react";
 
@@ -33,6 +34,9 @@ export default function BillingPage(): React.ReactElement {
         <p className="text-sm text-[var(--muted-foreground)]">
           Connect your Stripe account to let clients pay their invoices directly through their portal.
         </p>
+        <div className="pt-2">
+          <CurrencySection />
+        </div>
         <div className="pt-2">
           <PaymentsSection />
         </div>

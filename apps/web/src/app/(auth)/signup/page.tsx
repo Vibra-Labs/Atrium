@@ -4,8 +4,11 @@ import { useEffect, useState, useRef } from "react";
 import Link from "next/link";
 import { track, trackThenNavigate } from "@/lib/track";
 import { useAppConfig } from "@/lib/app-config";
+import { signupsClosedMessage } from "@/lib/signups";
+import { useSignupBrand } from "./signup-brand";
 import {
   attributionSource,
+  externalReferrer,
   rememberSignupAttribution,
   type SignupAttribution,
 } from "@/lib/signup-attribution";
@@ -19,6 +22,7 @@ export default function SignupPage() {
   const config = useAppConfig();
   const billingEnabled = config?.billingEnabled ?? false;
   const signupsDisabled = config?.signupEnabled === false;
+  const brand = useSignupBrand();
 
   const searchParams = new URLSearchParams(
     typeof window !== "undefined" ? window.location.search : "",
@@ -65,7 +69,8 @@ export default function SignupPage() {
     } catch (err) {
       console.error("localStorage unavailable; signup source not remembered", err);
     }
-    setAttribution(rememberSignupAttribution(window.location.search, storage));
+    const referrer: string | undefined = externalReferrer(document.referrer, window.location.origin);
+    setAttribution(rememberSignupAttribution(window.location.search, storage, referrer));
   }, []);
   // Umami only: track.ts passes nothing but `plan` on to Google.
   const sourceData: Record<string, string> = {
@@ -169,13 +174,13 @@ export default function SignupPage() {
 
   if (signupsDisabled) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-4">
+      <div
+        className="min-h-screen flex items-center justify-center p-4"
+        style={brand.primaryColor ? ({ "--primary": brand.primaryColor } as React.CSSProperties) : undefined}
+      >
         <div className="w-full max-w-sm space-y-6 text-center">
           <h1 className="text-2xl font-bold">Signups are disabled</h1>
-          <p className="text-[var(--muted-foreground)]">
-            This Atrium instance isn&apos;t accepting new signups. If you already
-            have an account, you can sign in.
-          </p>
+          <p className="text-[var(--muted-foreground)]">{signupsClosedMessage(brand.orgName)}</p>
           <Link
             href="/login"
             className="inline-block py-2 px-4 bg-[var(--primary)] text-white rounded-lg font-medium hover:opacity-90 transition-opacity"

@@ -71,6 +71,7 @@ import cookieParser from "cookie-parser";
 import compression from "compression";
 import helmet from "helmet";
 import { shouldCompress } from "./common/helpers/http-cache";
+import { parseTrustProxy } from "./common/helpers/trust-proxy";
 
 async function bootstrap() {
   const app: NestExpressApplication = await NestFactory.create<NestExpressApplication>(AppModule, {
@@ -86,10 +87,12 @@ async function bootstrap() {
   const formsJsonParser: RequestHandler = json({ limit: "2mb" });
   app.use("/api/forms", (req: Request, res: Response, next: NextFunction) => formsJsonParser(req, res, next));
 
-  // Trust reverse proxies (Cloud Run, Firebase Hosting, Caddy) so that
-  // req.protocol reflects the original HTTPS and cookies set correctly.
+  // Trust the reverse proxy in front of the API (Caddy in the Docker image) so
+  // req.protocol and req.ip reflect the client, not the proxy. Only as many
+  // hops as TRUST_PROXY says (default 1): trusting every hop would let a client
+  // pick its own IP with X-Forwarded-For and dodge per-IP rate limits.
   const expressApp = app.getHttpAdapter().getInstance();
-  expressApp.set("trust proxy", true);
+  expressApp.set("trust proxy", parseTrustProxy(process.env.TRUST_PROXY));
 
   app.use(cookieParser());
   app.use(compression({ filter: shouldCompress }));

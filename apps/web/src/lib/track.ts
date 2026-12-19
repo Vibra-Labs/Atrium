@@ -18,13 +18,14 @@ type TrackData = Record<string, string | number | boolean>;
 type GtmEntry = Record<string, unknown>;
 
 /**
- * The only events Google is told about -- the four that are set up as Ads
- * conversions. Everything else is internal product telemetry and stays in
- * Umami. Without this an event like `signup_failed` would hand Google a raw
+ * The only events Google Tag Manager is told about: the four Ads conversions,
+ * plus `signup_started`, the top of the signup funnel. Everything else is
+ * internal product telemetry and stays in Umami. Without this an event like `signup_failed` would hand Google a raw
  * server error message, and `portal_file_downloaded` would describe a client's
  * activity, neither of which has anything to do with ad attribution.
  */
 const GTM_EVENTS: ReadonlySet<string> = new Set([
+  "signup_started",
   "signup_completed",
   "setup_completed",
   "project_created",

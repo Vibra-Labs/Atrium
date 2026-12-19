@@ -10,7 +10,7 @@ export async function generateMetadata(): Promise<Metadata> {
     ? await getBrandingByDomain(customHost)
     : await getInstanceBranding();
   if (!branding?.orgName) return {};
-  return { title: `Sign in to ${branding.orgName}` };
+  return { title: { absolute: `Sign in to ${branding.orgName}` } };
 }
 
 export default async function LoginPage() {

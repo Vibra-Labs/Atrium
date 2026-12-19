@@ -269,6 +269,36 @@ test.describe("Installable web app", () => {
       expect(srcs.every((src: string) => /&v=[a-z0-9]+$/.test(src))).toBe(true);
     });
 
+    test("pages carry the workspace's name and icon in the tab, never Atrium's", async ({ request }) => {
+      const org: { name: string } = await (await request.get(`${API}/organization/current`)).json();
+      const html: string = await (await request.get(`${WEB}/login`, { headers: ON_DOMAIN })).text();
+      expect(html).toContain(`<title>Sign in to ${org.name}</title>`);
+      expect(html).toMatch(/<link rel="icon" href="\/app-icon\?size=192&amp;v=[a-z0-9]+"/);
+      expect(html).not.toContain('href="/icon-64.png"');
+      // No Atrium signup on a workspace's own domain.
+      expect(html).not.toContain('href="/signup"');
+    });
+
+    test("sends the home page and signup to sign-in", async ({ request }) => {
+      for (const path of ["/", "/signup"]) {
+        const res: APIResponse = await request.get(`${WEB}${path}`, { headers: ON_DOMAIN, maxRedirects: 0 });
+        expect(res.status(), path).toBe(307);
+        expect(new URL(res.headers()["location"], WEB).pathname, path).toBe("/login");
+      }
+    });
+
+    test("the main domain keeps Atrium's home page, title and signup", async ({ request }) => {
+      const home: APIResponse = await request.get(`${WEB}/`, { maxRedirects: 0 });
+      expect(home.status()).toBe(200);
+      const html: string = await home.text();
+      expect(html).toContain("<title>Atrium</title>");
+      expect(html).toContain('href="/signup"');
+      expect((await request.get(`${WEB}/signup`, { maxRedirects: 0 })).status()).toBe(200);
+      // Another hostname that isn't a workspace's (an alias, a LAN address) keeps signup too.
+      const other: APIResponse = await request.get(`${WEB}/signup`, { headers: { host: "alias.e2e-test.example.com" }, maxRedirects: 0 });
+      expect(other.status()).toBe(200);
+    });
+
     test("a client-sent x-custom-host header can't pick a workspace on the main domain", async ({ request }) => {
       // The e2e server has many workspaces, so the main domain is plain Atrium.
       expect((await request.get(`${API}/branding/instance?for=app`)).status()).toBe(204);

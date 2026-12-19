@@ -5,10 +5,12 @@ import {
   iconInitial,
   iconVersion,
   buildThemeColor,
+  favicon,
   isIos,
   linkOpensOutsideApp,
   logoImageType,
   needsInstallForPush,
+  pageTitle,
   uploadedLogoPath,
 } from "./web-app";
 import type { BrandingData } from "./branding";
@@ -202,5 +204,26 @@ describe("logoImageType", () => {
   test("is null for formats the icon renderer can't draw, such as WebP", () => {
     expect(logoImageType(bytes(0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50))).toBeNull();
     expect(logoImageType(new Uint8Array([]))).toBeNull();
+  });
+});
+
+describe("pageTitle", () => {
+  test("is Atrium without a workspace name", () => {
+    expect(pageTitle(null)).toEqual({ default: "Atrium", template: "%s · Atrium" });
+    expect(pageTitle("")).toEqual({ default: "Atrium", template: "%s · Atrium" });
+  });
+
+  test("uses the workspace name, after each page's own title", () => {
+    expect(pageTitle("Acme Studio")).toEqual({ default: "Acme Studio", template: "%s · Acme Studio" });
+  });
+});
+
+describe("favicon", () => {
+  test("is Atrium's icon without branding", () => {
+    expect(favicon(null)).toBe("/icon-64.png");
+  });
+
+  test("is the workspace's drawn icon, versioned, when branded", () => {
+    expect(favicon(BRAND)).toBe(`/app-icon?size=192&v=${iconVersion(BRAND)}`);
   });
 });

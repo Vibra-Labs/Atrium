@@ -11,6 +11,7 @@ import { postAuth } from "@/lib/auth-fetch";
 import { signInWithPasskey, startPasskeyAutofill } from "@/lib/passkeys";
 import { LAST_EMAIL_KEY, magicLinkErrorMessage, safeNextPath } from "@/lib/magic-link";
 import { linkOpensOutsideApp } from "@/lib/web-app";
+import { useAppConfig } from "@/lib/app-config";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "";
 
@@ -23,6 +24,7 @@ interface LoginFormProps {
 }
 
 export function LoginForm({ orgName, logoSrc, hideLogo, onCustomDomain }: LoginFormProps) {
+  const config = useAppConfig();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -379,12 +381,14 @@ export function LoginForm({ orgName, logoSrc, hideLogo, onCustomDomain }: LoginF
           </>
         )}
 
-        <p className="text-center text-sm text-[var(--muted-foreground)]">
-          Don&apos;t have an account?{" "}
-          <Link href="/signup" className="text-[var(--primary)] hover:underline">
-            Sign up
-          </Link>
-        </p>
+        {!(onCustomDomain && orgName) && config?.signupEnabled !== false && (
+          <p className="text-center text-sm text-[var(--muted-foreground)]">
+            Don&apos;t have an account?{" "}
+            <Link href="/signup" className="text-[var(--primary)] hover:underline">
+              Sign up
+            </Link>
+          </p>
+        )}
       </div>
     </div>
   );

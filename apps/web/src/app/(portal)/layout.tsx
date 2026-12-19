@@ -1,6 +1,7 @@
 import { headers } from "next/headers";
 import { DemoBanner } from "@/components/demo-banner";
-import { Suspense } from "react";
+import { cache, Suspense } from "react";
+import type { Metadata } from "next";
 import { redirect, unstable_rethrow } from "next/navigation";
 import { loginRedirectPath } from "@/lib/login-redirect";
 import Link from "next/link";
@@ -16,6 +17,7 @@ import { twoFactorGatePage } from "@/lib/two-factor-gate";
 import { logoSrc as buildLogoSrc } from "@/lib/logo-src";
 import { SessionProvider } from "@/lib/session-context";
 import { PortalBrandProvider } from "@/lib/portal-brand";
+import { pageTitle } from "@/lib/web-app";
 
 async function getBranding() {
   try {
@@ -30,7 +32,8 @@ async function getBranding() {
   }
 }
 
-async function getOrg(): Promise<{
+// Cached per request: the page title and the layout both need it.
+const getOrg = cache(async function getOrg(): Promise<{
   id: string;
   name: string;
   role: string;
@@ -53,6 +56,12 @@ async function getOrg(): Promise<{
     console.error("Failed to load organization", err);
     return null;
   }
+});
+
+/** The client's tab shows their workspace's name, also on the shared domain. */
+export async function generateMetadata(): Promise<Metadata> {
+  const org = await getOrg();
+  return org?.name ? { title: pageTitle(org.name) } : {};
 }
 
 /**
@@ -107,7 +116,7 @@ export default async function PortalLayout({
             } as React.CSSProperties
           }
         >
-          <DynamicFavicon href={logoSrc || "/icon-64.png"} />
+          {logoSrc && <DynamicFavicon href={logoSrc} />}
           <PreviewBanner />
           <header className="border-b border-[var(--border)] px-4 sm:px-6 py-4 flex items-center gap-2 sm:gap-3">
             {!branding?.hideLogo && (

@@ -7,11 +7,25 @@ import type { SignupAttributionDto } from "./signup.dto";
 export type FetchFn = (url: string, init: RequestInit) => Promise<Response>;
 
 export interface RedditSignup {
-  /** Unique per signup, so Reddit can drop a duplicate. The new workspace id. */
+  /**
+   * Unique per signup, so Reddit can drop a duplicate: the id the browser also
+   * gave the Reddit pixel, else the new workspace id.
+   */
   conversionId: string;
   email: string;
   userAgent?: string;
   attribution?: SignupAttributionDto;
+}
+
+export interface RedditPurchase {
+  /** Unique per purchase, so Reddit can drop a duplicate webhook. The Stripe checkout session id. */
+  conversionId: string;
+  /** The Reddit ad click id recorded at signup. */
+  clickId: string;
+  email?: string;
+  /** Amount paid, in major units (49 for $49.00). */
+  value: number;
+  currency: string;
 }
 
 const API_BASE: string = "https://ads-api.reddit.com/api/v2.0/conversions/events";
@@ -31,13 +45,15 @@ function hashEmail(email: string): string {
 }
 
 /**
- * Reports signups that came from Reddit to Reddit's Conversions API, so Reddit
- * Ads can count and optimize for them. Hosted only: does nothing unless
+ * Reports signups that came from Reddit, and the paid plans those workspaces
+ * later buy, to Reddit's Conversions API, so Reddit Ads can count and optimize
+ * for them. Hosted only: does nothing unless
  * REDDIT_ADS_ACCOUNT_ID and REDDIT_CONVERSIONS_TOKEN are set.
  *
- * Only signups that followed a Reddit ad click are sent, and only what matching needs:
- * the ad click id, a SHA-256 hash of the email, and the browser's user agent.
- * Best-effort: a failure is logged and never affects the signup.
+ * Only workspaces whose signup followed a Reddit ad click are sent, and only what
+ * matching needs: the ad click id, a SHA-256 hash of the email, the browser's user
+ * agent at signup, and for a purchase its amount and currency.
+ * Best-effort: a failure is logged and never affects the signup or the payment.
  */
 @Injectable()
 export class RedditConversionsService {
@@ -53,10 +69,6 @@ export class RedditConversionsService {
   }
 
   async sendSignup(signup: RedditSignup): Promise<void> {
-    const accountId: string | undefined = this.config.get("REDDIT_ADS_ACCOUNT_ID");
-    const token: string | undefined = this.config.get("REDDIT_CONVERSIONS_TOKEN");
-    if (!accountId || !token) return;
-    if (this.config.get("DEMO_MODE") === "true") return;
     if (!isRedditSignup(signup.attribution)) return;
 
     const user: Record<string, string> = { email: hashEmail(signup.email) };
@@ -69,6 +81,33 @@ export class RedditConversionsService {
       event_metadata: { conversion_id: signup.conversionId },
       user,
     };
+
+    await this.send(event, "signup");
+  }
+
+  /** Reports a paid plan bought by a workspace whose signup followed a Reddit ad click. */
+  async sendPurchase(purchase: RedditPurchase): Promise<void> {
+    const event: Record<string, unknown> = {
+      event_at: new Date().toISOString(),
+      event_type: { tracking_type: "Purchase" },
+      click_id: purchase.clickId,
+      event_metadata: {
+        conversion_id: purchase.conversionId,
+        value_decimal: purchase.value,
+        currency: purchase.currency.toUpperCase(),
+        item_count: 1,
+      },
+    };
+    if (purchase.email) event.user = { email: hashEmail(purchase.email) };
+
+    await this.send(event, "purchase");
+  }
+
+  private async send(event: Record<string, unknown>, kind: "signup" | "purchase"): Promise<void> {
+    const accountId: string | undefined = this.config.get("REDDIT_ADS_ACCOUNT_ID");
+    const token: string | undefined = this.config.get("REDDIT_CONVERSIONS_TOKEN");
+    if (!accountId || !token) return;
+    if (this.config.get("DEMO_MODE") === "true") return;
 
     try {
       const res: Response = await this.fetchFn(`${API_BASE}/${encodeURIComponent(accountId)}`, {
@@ -85,10 +124,10 @@ export class RedditConversionsService {
       });
       if (!res.ok) {
         const detail: string = await res.text().catch(() => "");
-        this.logger.error({ status: res.status, detail }, "Reddit rejected the signup conversion");
+        this.logger.error({ status: res.status, detail }, `Reddit rejected the ${kind} conversion`);
       }
     } catch (err) {
-      this.logger.error({ err }, "Failed to send the signup conversion to Reddit");
+      this.logger.error({ err }, `Failed to send the ${kind} conversion to Reddit`);
     }
   }
 }

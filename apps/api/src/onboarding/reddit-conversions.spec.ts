@@ -137,3 +137,68 @@ describe("RedditConversionsService.sendSignup", () => {
     expect(logger.error).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("RedditConversionsService.sendPurchase", () => {
+  const purchase = {
+    conversionId: "cs_test_1",
+    clickId: "click-abc",
+    email: " Pat@Example.com",
+    value: 49,
+    currency: "usd",
+  };
+
+  it("posts a Purchase conversion with the value, currency and click id", async () => {
+    const fetchFn = okFetch();
+    const service = new RedditConversionsService(makeConfig(CONFIGURED), makeLogger(), fetchFn as unknown as FetchFn);
+
+    await service.sendPurchase(purchase);
+
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    const [, init] = fetchFn.mock.calls[0] as [string, RequestInit];
+    const event = (JSON.parse(init.body as string) as { events: Array<Record<string, unknown>> }).events[0];
+    expect(event.event_type).toEqual({ tracking_type: "Purchase" });
+    expect(event.click_id).toBe("click-abc");
+    expect(event.event_metadata).toEqual({
+      conversion_id: "cs_test_1",
+      value_decimal: 49,
+      currency: "USD",
+      item_count: 1,
+    });
+    expect(event.user).toEqual({ email: createHash("sha256").update("pat@example.com").digest("hex") });
+  });
+
+  it("sends no user block when there is no email", async () => {
+    const fetchFn = okFetch();
+    const service = new RedditConversionsService(makeConfig(CONFIGURED), makeLogger(), fetchFn as unknown as FetchFn);
+    await service.sendPurchase({ ...purchase, email: undefined });
+    const [, init] = fetchFn.mock.calls[0] as [string, RequestInit];
+    const event = (JSON.parse(init.body as string) as { events: Array<Record<string, unknown>> }).events[0];
+    expect(event.user).toBeUndefined();
+  });
+
+  it("does nothing when not configured", async () => {
+    const fetchFn = okFetch();
+    const service = new RedditConversionsService(makeConfig(), makeLogger(), fetchFn as unknown as FetchFn);
+    await service.sendPurchase(purchase);
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it("does nothing on the demo instance", async () => {
+    const fetchFn = okFetch();
+    const service = new RedditConversionsService(
+      makeConfig({ ...CONFIGURED, DEMO_MODE: "true" }),
+      makeLogger(),
+      fetchFn as unknown as FetchFn,
+    );
+    await service.sendPurchase(purchase);
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it("logs and does not throw when Reddit rejects the event", async () => {
+    const fetchFn = mock(() => Promise.resolve(new Response("bad", { status: 400 })));
+    const logger = makeLogger() as unknown as { error: ReturnType<typeof mock> };
+    const service = new RedditConversionsService(makeConfig(CONFIGURED), logger as never, fetchFn as unknown as FetchFn);
+    await service.sendPurchase(purchase);
+    expect(logger.error).toHaveBeenCalledTimes(1);
+  });
+});

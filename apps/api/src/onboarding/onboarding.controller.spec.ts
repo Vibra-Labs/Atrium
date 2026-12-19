@@ -167,6 +167,30 @@ describe("OnboardingController signup attribution", () => {
     });
   });
 
+  // The browser sends the same id to the Reddit pixel, so Reddit counts the
+  // signup once when both report it.
+  it("uses the browser's conversion id when the signup sends one", async () => {
+    const { controller, reddit } = setup();
+    const conversionId = "0b6f1c1e-8a4e-4f2a-9d1e-6f0c2b7a9e11";
+    await controller.signup({ ...body, attribution, conversionId } as SignupDto, makeRes(), "Mozilla/5.0");
+    expect(reddit.sendSignup).toHaveBeenCalledWith({
+      conversionId,
+      email: "a@b.com",
+      userAgent: "Mozilla/5.0",
+      attribution,
+    });
+  });
+
+  it("does not save the conversion id with the attribution", async () => {
+    const { controller, update } = setup();
+    const conversionId = "0b6f1c1e-8a4e-4f2a-9d1e-6f0c2b7a9e11";
+    await controller.signup({ ...body, attribution, conversionId } as SignupDto, makeRes(), "Mozilla/5.0");
+    expect(update).toHaveBeenCalledWith({
+      where: { id: "org-1" },
+      data: { signupAttribution: attribution },
+    });
+  });
+
   it("saves nothing when the signup carries no attribution", async () => {
     const { controller, update } = setup();
     await controller.signup(body, makeRes(), "Mozilla/5.0");

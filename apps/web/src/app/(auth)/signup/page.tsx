@@ -118,6 +118,16 @@ export default function SignupPage() {
       return;
     }
 
+    // One random id for this signup, sent to the server and to the ad pixel so
+    // Reddit counts a signup both report once. randomUUID needs HTTPS or localhost.
+    const conversionId: string | undefined =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : undefined;
+    const completedData: Record<string, string> = {
+      plan: selectedPlan,
+      ...sourceData,
+      ...(conversionId ? { conversion_id: conversionId } : {}),
+    };
+
     try {
       const res = await fetch(`${API_URL}/api/onboarding/signup`, {
         method: "POST",
@@ -129,6 +139,7 @@ export default function SignupPage() {
           orgName,
           ...(checkoutPlanName ? { planSlug: selectedPlan } : {}),
           ...(Object.keys(attribution).length > 0 ? { attribution } : {}),
+          ...(conversionId ? { conversionId } : {}),
         }),
         credentials: "include",
       });
@@ -157,12 +168,12 @@ export default function SignupPage() {
       // Redirect to Stripe Checkout if a checkout URL was returned
       if (data.checkoutUrl) {
         setNavigating(true);
-        trackThenNavigate("signup_completed", { plan: selectedPlan, ...sourceData }, data.checkoutUrl);
+        trackThenNavigate("signup_completed", completedData, data.checkoutUrl);
         return;
       }
 
       setNavigating(true);
-      trackThenNavigate("signup_completed", { plan: selectedPlan, ...sourceData }, "/setup");
+      trackThenNavigate("signup_completed", completedData, "/setup");
     } catch (err) {
       const reason = err instanceof Error ? err.message : "Signup failed";
       track("signup_failed", { reason, plan: selectedPlan });

@@ -1,21 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getHostBranding } from "@/lib/branding";
-import { internalApiUrl } from "@/lib/server-api";
-import type { AppConfig } from "@/lib/app-config";
-
-/** Whether new accounts can be made here (ALLOW_SIGNUPS). Open unless the API says otherwise. */
-async function signupsOpen(): Promise<boolean> {
-  try {
-    const res: Response = await fetch(`${internalApiUrl()}/api/health/config`, { next: { revalidate: 60 } });
-    if (!res.ok) return true;
-    const config: Partial<Pick<AppConfig, "signupEnabled">> = await res.json();
-    return config.signupEnabled !== false;
-  } catch (err) {
-    console.error("Failed to load app config for the home page", err);
-    return true;
-  }
-}
+import { signupsOpen } from "@/lib/server-api";
 
 async function isBranded(): Promise<boolean> {
   try {

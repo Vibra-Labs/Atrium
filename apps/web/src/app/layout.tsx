@@ -3,7 +3,7 @@ import Link from "next/link";
 import { connection } from "next/server";
 import { Providers } from "./providers";
 import { getHostBranding, type BrandingData } from "@/lib/branding";
-import { appleIcon, buildThemeColor } from "@/lib/web-app";
+import { appleIcon, buildThemeColor, favicon, pageTitle } from "@/lib/web-app";
 import { Trackers } from "@/components/trackers";
 import { isSentryAlwaysOn, SENTRY_ENABLED_ATTRIBUTE } from "@/lib/sentry-config";
 // @ts-expect-error — raw string import via webpack asset/source
@@ -27,9 +27,9 @@ async function hostBranding(): Promise<BrandingData | null> {
 export async function generateMetadata(): Promise<Metadata> {
   const branding: BrandingData | null = await hostBranding();
   return {
-    title: "Atrium",
+    title: pageTitle(branding?.orgName),
     description: "Client portal for agencies and freelancers",
-    icons: { icon: "/icon-64.png", apple: appleIcon(branding) },
+    icons: { icon: favicon(branding), apple: appleIcon(branding) },
     appleWebApp: { capable: true, title: branding?.orgName || "Atrium", statusBarStyle: "default" },
   };
 }

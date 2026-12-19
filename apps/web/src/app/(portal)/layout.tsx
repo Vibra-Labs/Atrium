@@ -58,8 +58,13 @@ const getOrg = cache(async function getOrg(): Promise<{
   }
 });
 
-/** The client's tab shows their workspace's name, also on the shared domain. */
+/**
+ * On the shared domain the client's tab shows their workspace's name. On a workspace's
+ * own domain the root layout already titles it by that domain, which wins: a client of
+ * two workspaces may have the other one active.
+ */
 export async function generateMetadata(): Promise<Metadata> {
+  if ((await headers()).get("x-custom-host")) return {};
   const org = await getOrg();
   return org?.name ? { title: pageTitle(org.name) } : {};
 }

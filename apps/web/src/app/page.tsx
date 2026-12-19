@@ -1,22 +1,20 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { getHostBranding } from "@/lib/branding";
+import { headers } from "next/headers";
+import { getBrandingByDomain } from "@/lib/branding";
 import { signupsOpen } from "@/lib/server-api";
 
-async function isBranded(): Promise<boolean> {
-  try {
-    return Boolean(await getHostBranding());
-  } catch (err) {
-    console.error("Failed to load branding for the home page", err);
-    return false;
-  }
+/** Whether this request is on a workspace's own (verified) domain. */
+async function onWorkspaceDomain(): Promise<boolean> {
+  const customHost: string | null = (await headers()).get("x-custom-host");
+  return customHost ? Boolean(await getBrandingByDomain(customHost)) : false;
 }
 
 export default async function Home(): Promise<React.ReactElement> {
-  // A white-labelled workspace's clients, or an instance closed to new accounts, have
+  // A workspace's clients on its own domain, or an instance closed to new accounts, have
   // no use for Atrium's own landing page and its "Get Started" link.
-  const [branded, open] = await Promise.all([isBranded(), signupsOpen()]);
-  if (branded || !open) redirect("/login");
+  const [workspaceDomain, open] = await Promise.all([onWorkspaceDomain(), signupsOpen()]);
+  if (workspaceDomain || !open) redirect("/login");
 
   return (
     <div className="min-h-screen flex flex-col items-center justify-center gap-8 p-8">

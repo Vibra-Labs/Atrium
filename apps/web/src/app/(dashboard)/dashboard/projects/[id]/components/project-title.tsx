@@ -58,10 +58,11 @@ export function ProjectTitle({ projectId, name, editable, onSaved }: ProjectTitl
             ref={trigger}
             type="button"
             aria-label="Rename project"
+            title="Rename"
             onClick={() => setDraft(name)}
-            className="inline-flex items-center gap-1.5 px-2 py-2 rounded-lg text-sm font-medium text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
+            className="inline-flex items-center justify-center p-2 rounded-lg text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)] transition-colors"
           >
-            <Pencil size={14} aria-hidden="true" /> Rename
+            <Pencil size={14} aria-hidden="true" />
           </button>
         )}
       </div>

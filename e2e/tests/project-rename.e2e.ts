@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import type { Browser, BrowserContext, Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
-import { createOwner, createPortalClientProject, getCsrfTokenFromContext } from "./helpers";
+import { createOwner, createPortalClientProject, getCsrfTokenFromContext, markEmailVerified } from "./helpers";
 
 const API = "http://localhost:3001/api";
 const WEB = "http://localhost:3000";
@@ -119,6 +119,8 @@ test.describe("Project rename", () => {
       data: { name: "Rename Admin", email, password: "Admin123!" },
     });
     expect(signup.ok()).toBe(true);
+    // Joining a workspace needs a confirmed address.
+    await markEmailVerified(email);
     const accept = await admin.request.post(`${API}/auth/organization/accept-invitation`, {
       headers: origin,
       data: { invitationId },

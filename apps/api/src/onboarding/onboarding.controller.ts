@@ -180,7 +180,7 @@ export class OnboardingController {
         this.logger.error({ err, orgId }, "Failed to save the signup attribution");
       }
       void this.reddit.sendSignup({
-        conversionId: orgId,
+        conversionId: body.conversionId ?? orgId,
         email: body.email,
         userAgent,
         attribution: body.attribution,

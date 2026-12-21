@@ -183,9 +183,14 @@ test.describe("Analytics instrumentation", () => {
     // The allowlist, asserted as a whole -- any extra key (the attempt's
     // source and ref, say) is a field that started reaching Google without
     // anyone deciding it should.
-    for (const push of pushes) {
-      expect(Object.keys(push).sort()).toEqual(["event", "plan"]);
-    }
+    const [started, completed] = pushes;
+    expect(Object.keys(started).sort()).toEqual(["event", "plan"]);
+    // The conversion also carries a random per-signup id the server shares, so
+    // a signup reported twice is counted once. Only ever a UUID.
+    expect(Object.keys(completed).sort()).toEqual(["conversion_id", "event", "plan"]);
+    expect(String(completed.conversion_id)).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+    );
   });
 
   // Umami is self-hosted and gets everything. The dataLayer leaves the

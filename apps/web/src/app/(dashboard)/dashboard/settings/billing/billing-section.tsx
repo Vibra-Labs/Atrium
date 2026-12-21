@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { track } from "@/lib/track";
+import { checkoutReturnQuery } from "@/lib/checkout-return";
 import { useToast } from "@/components/toast";
 import { LIFETIME_COUNTER_THRESHOLD, lifetimeSeatLabel } from "@atrium/shared";
 import {
@@ -268,7 +269,7 @@ function PlanCard({
   );
 }
 
-export function BillingSection() {
+export function BillingSection({ checkoutSuccess }: { checkoutSuccess: boolean }) {
   const [plans, setPlans] = useState<Plan[]>([]);
   const [subscription, setSubscription] = useState<Subscription | null>(null);
   const [usage, setUsage] = useState<Usage | null>(null);
@@ -277,11 +278,7 @@ export function BillingSection() {
   const [checkoutLoadingSlug, setCheckoutLoadingSlug] = useState<string | null>(null);
   const { success, error: showError } = useToast();
 
-  // Capture URL params once at mount — replaceState later clears them from the URL
-  // so we must not re-derive these on every render.
-  const [checkoutSuccess] = useState(() =>
-    typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("success") === "true" : false,
-  );
+  // Capture URL params once at mount, so they survive the page clearing them.
   const [reason] = useState(() =>
     typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("reason") ?? null : null,
   );
@@ -303,10 +300,7 @@ export function BillingSection() {
   }, [loading, linkedPlan]);
 
   useEffect(() => {
-    if (checkoutSuccess) {
-      success("Subscription activated! Thank you for upgrading.");
-      window.history.replaceState({}, "", window.location.pathname);
-    }
+    if (checkoutSuccess) success("Subscription activated! Thank you for upgrading.");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -336,7 +330,7 @@ export function BillingSection() {
         method: "POST",
         body: JSON.stringify({
           planSlug,
-          successUrl: `${window.location.origin}/dashboard/settings/billing?success=true`,
+          successUrl: `${window.location.origin}/dashboard/settings/billing?${checkoutReturnQuery(planSlug, "billing")}`,
           cancelUrl: `${window.location.origin}/dashboard/settings/billing`,
         }),
       });

@@ -228,7 +228,8 @@ export class OnboardingController {
     const billingEnabled = this.config.get("BILLING_ENABLED", "false");
     if (billingEnabled === "true" && body.planSlug && body.planSlug !== "free" && orgId) {
       try {
-        const successUrl = `${webUrl}/setup?checkout=success`;
+        // The plan rides along so the return page can record which one was bought.
+        const successUrl = `${webUrl}/setup?checkout=success&purchased=${encodeURIComponent(body.planSlug)}`;
         const cancelUrl = `${webUrl}/setup?checkout=cancelled`;
         const result = await this.billingService.createCheckoutSession(
           orgId,

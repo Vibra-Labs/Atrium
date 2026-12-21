@@ -106,6 +106,10 @@ describe("OnboardingController checkout from the pricing page", () => {
     const result = await controller.signup({ ...body, planSlug: "pro" } as SignupDto, makeRes());
     expect(result).toEqual({ success: true, checkoutUrl: "https://stripe.test/c" });
     expect(planOffers.recordSignupCheckout).toHaveBeenCalledWith("org-1");
+    // The return page reads the plan from the success URL to count the purchase.
+    const [, , successUrl, cancelUrl] = billing.createCheckoutSession.mock.calls[0] as unknown as string[];
+    expect(successUrl).toEndWith("/setup?checkout=success&purchased=pro");
+    expect(cancelUrl).toEndWith("/setup?checkout=cancelled");
   });
 });
 

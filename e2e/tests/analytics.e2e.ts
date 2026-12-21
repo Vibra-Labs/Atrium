@@ -301,6 +301,68 @@ test.describe("Client invite events", () => {
   });
 });
 
+function checkoutEvents(events: TrackedEvent[]): TrackedEvent[] {
+  return events.filter((e) => e.name === "plan_checkout_completed");
+}
+
+test.describe("Plan checkout events", () => {
+  test("returning to billing from a checkout is counted once", async ({ browser }) => {
+    const { context, page } = await createOwner(browser, "checkout-billing");
+    await stubTracker(page);
+
+    await page.goto("/dashboard/settings/billing?success=true&purchased=pro&source=offer");
+    await expect
+      .poll(async () => checkoutEvents(await trackedEvents(page)))
+      .toEqual([{ name: "plan_checkout_completed", data: { plan: "pro", source: "offer" } }]);
+    // The query is cleared, so a refresh can't count it again.
+    await expect(page).toHaveURL(/\/dashboard\/settings\/billing$/);
+
+    await page.reload({ waitUntil: "networkidle" });
+    expect(checkoutEvents(await trackedEvents(page))).toEqual([]);
+    await context.close();
+  });
+
+  test("an unknown plan in the URL is left out", async ({ browser }) => {
+    const { context, page } = await createOwner(browser, "checkout-unknown");
+    await stubTracker(page);
+
+    await page.goto("/dashboard/settings/billing?success=true&purchased=not-a-plan");
+    await expect
+      .poll(async () => checkoutEvents(await trackedEvents(page)))
+      .toEqual([{ name: "plan_checkout_completed", data: { source: "billing" } }]);
+    await context.close();
+  });
+
+  test("returning to setup from a signup checkout is counted once, a cancelled one is not", async ({ browser }) => {
+    const context = await browser.newContext({ storageState: undefined });
+    const page: Page = await context.newPage();
+    const res = await page.request.post(`${API_URL}/api/onboarding/signup`, {
+      data: {
+        name: "Checkout Setup",
+        email: `checkout-setup-${Date.now()}@test.local`,
+        password: "CheckoutSetup123!",
+        orgName: `Checkout Setup ${Date.now().toString(36)}`,
+      },
+    });
+    expect(res.ok()).toBe(true);
+    await stubTracker(page);
+
+    await page.goto("/setup?checkout=cancelled");
+    await expect(page).toHaveURL(/\/setup$/);
+    expect(checkoutEvents(await trackedEvents(page))).toEqual([]);
+
+    await page.goto("/setup?checkout=success&purchased=pro");
+    await expect
+      .poll(async () => checkoutEvents(await trackedEvents(page)))
+      .toEqual([{ name: "plan_checkout_completed", data: { plan: "pro", source: "signup" } }]);
+    await expect(page).toHaveURL(/\/setup$/);
+
+    await page.reload({ waitUntil: "networkidle" });
+    expect(checkoutEvents(await trackedEvents(page))).toEqual([]);
+    await context.close();
+  });
+});
+
 test.describe("Tracker injection", () => {
   test.use({ storageState: { cookies: [], origins: [] } });
 

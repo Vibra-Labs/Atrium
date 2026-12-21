@@ -7,6 +7,7 @@ import Link from "next/link";
 import { Building2, ChevronRight, ExternalLink, Trophy, User, X } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { notifyInviteSent } from "@/lib/plan-offers";
+import { track } from "@/lib/track";
 import { useAppConfig } from "@/lib/app-config";
 import { formatCurrency } from "@/lib/format";
 import { useToast } from "@/components/toast";
@@ -833,6 +834,7 @@ export function WonDialog({
             body: JSON.stringify({ email: result.inviteEmail, role: "member", resend: true }),
           });
           success(`Portal invite sent to ${result.inviteEmail}`);
+          track("client_invited", { source: "won" });
           notifyInviteSent();
         } catch (err) {
           console.error(err);

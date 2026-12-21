@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import type { Page } from "@playwright/test";
+import { createOwner, getCsrfTokenFromContext } from "./helpers";
 
 /**
  * Analytics instrumentation.
@@ -230,6 +231,73 @@ test.describe("Analytics instrumentation", () => {
     // Only the attempt that preceded it, which carries nothing but the plan.
     const entries = await page.evaluate(() => window.dataLayer ?? []);
     expect(entries).toEqual([{ event: "signup_started", plan: "free" }]);
+  });
+});
+
+/** Creates a lead with an email through the API and returns its id. */
+async function createLead(page: Page, email: string): Promise<string> {
+  const csrf: string = await getCsrfTokenFromContext(page.context());
+  const res = await page.request.post(`${API_URL}/api/contacts`, {
+    data: { name: "Invite Event Lead", email },
+    headers: { "x-csrf-token": csrf },
+  });
+  expect(res.ok()).toBe(true);
+  return ((await res.json()) as { id: string }).id;
+}
+
+function invitedEvents(events: TrackedEvent[]): TrackedEvent[] {
+  return events.filter((e) => e.name === "client_invited");
+}
+
+test.describe("Client invite events", () => {
+  test("a new invite from a contact's page is counted, a renewal is not", async ({ browser }) => {
+    const { context, page } = await createOwner(browser, "invite-event");
+    const email: string = `invite-event-${Date.now()}@test.local`;
+    const id: string = await createLead(page, email);
+    await stubTracker(page);
+
+    await page.goto(`/dashboard/contacts/${id}`);
+    await page.getByRole("button", { name: "Invite to portal" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Send invite" }).click();
+    await expect(page.getByText("Invitation created")).toBeVisible();
+    expect(invitedEvents(await trackedEvents(page))).toEqual([
+      { name: "client_invited", data: { source: "contact" } },
+    ]);
+
+    await page.getByRole("button", { name: "Resend invite" }).click();
+    await expect(page.getByText("Invitation renewed")).toBeVisible();
+    expect(invitedEvents(await trackedEvents(page))).toHaveLength(1);
+    await context.close();
+  });
+
+  test("an invite sent by marking a deal won is counted", async ({ browser }) => {
+    const { context, page } = await createOwner(browser, "won-event");
+    const email: string = `won-event-${Date.now()}@test.local`;
+    const contactId: string = await createLead(page, email);
+    const csrf: string = await getCsrfTokenFromContext(context);
+    const created = await page.request.post(`${API_URL}/api/projects`, {
+      data: { name: "Won event deal", potential: true },
+      headers: { "x-csrf-token": csrf },
+    });
+    expect(created.ok()).toBe(true);
+    const projectId: string = ((await created.json()) as { id: string }).id;
+    const linked = await page.request.post(`${API_URL}/api/contacts/${contactId}/projects/${projectId}`, {
+      headers: { "x-csrf-token": csrf },
+    });
+    expect(linked.ok(), await linked.text()).toBe(true);
+    await stubTracker(page);
+
+    await page.goto(`/dashboard/projects/${projectId}`);
+    await page.getByRole("button", { name: "Won" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel(/Invite to the portal now/).check();
+    await dialog.getByRole("button", { name: "Mark won" }).click();
+    await expect(page.getByText(`Portal invite sent to ${email}`)).toBeVisible({ timeout: 15000 });
+
+    expect(invitedEvents(await trackedEvents(page))).toEqual([
+      { name: "client_invited", data: { source: "won" } },
+    ]);
+    await context.close();
   });
 });
 

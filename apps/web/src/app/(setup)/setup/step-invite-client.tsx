@@ -35,8 +35,7 @@ export function StepInviteClient({ onNext, onBack }: StepInviteClientProps) {
         method: "POST",
         body: JSON.stringify({ email: email.trim(), role: "member" }),
       });
-      // Mirrors the dashboard's client_invited so onboarding invites are not
-      // invisible in activation reporting.
+      // The contact page and winning a deal send the same event with their own source.
       track("client_invited", { source: "setup" });
       setInvited(true);
 

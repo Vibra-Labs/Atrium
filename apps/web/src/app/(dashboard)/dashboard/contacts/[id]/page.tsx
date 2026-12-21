@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { apiFetch } from "@/lib/api";
 import { notifyInviteSent } from "@/lib/plan-offers";
+import { track } from "@/lib/track";
 import { loadSubscription } from "@/lib/cached";
 import { useAppConfig } from "@/lib/app-config";
 import { useToast } from "@/components/toast";
@@ -98,6 +99,8 @@ export default function ContactPage() {
       });
       // The email may not go out (no provider, or the provider refused it); the copyable link always works.
       success(pendingInvite ? "Invitation renewed" : "Invitation created");
+      // A renewal is the same invite again, so only a first one is counted.
+      if (!pendingInvite) track("client_invited", { source: "contact" });
       notifyInviteSent();
       refresh();
       await loadPendingInvite(contact.email);

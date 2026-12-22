@@ -8,6 +8,7 @@ describe("googleErrorMessage", () => {
 
   it("explains the cases a person can act on", () => {
     expect(googleErrorMessage("account_not_linked")).toContain("Sign in with your email");
+    expect(googleErrorMessage("account_not_linked")).toContain("confirm it first");
     expect(googleErrorMessage("unable_to_create_user")).toContain("Signups are closed");
     expect(googleErrorMessage("SIGNUP_DISABLED")).toContain("Signups are closed");
   });

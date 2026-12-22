@@ -113,7 +113,7 @@ async function signInWithGoogle(
   expect(url).toStartWith("https://accounts.google.com/");
   const state: string = new URL(url).searchParams.get("state") ?? "";
 
-  const back: Response = await service.auth.handler(
+  const back: Response = await service.handleRequest(
     new Request(`${API}/api/auth/callback/google?code=test-code&state=${encodeURIComponent(state)}`, {
       headers: { Cookie: cookiesOf(start) },
     }),
@@ -250,6 +250,31 @@ describe("Google sign-in", () => {
     expect(res.status).toBe(200);
     expect(await prisma.account.count({ where: { userId: user.id, providerId: "google" } })).toBe(0);
     expect(revokedAtGoogle).toEqual(["rt-8"]);
+  });
+
+  it("ends the grant at Google when it refuses a sign-in, so the next one brings a refresh token", async () => {
+    const service: AuthService = makeAuth();
+    await prisma.user.create({
+      data: { id: "u-later", name: "Later", email: "later@gmail.com", emailVerified: false },
+    });
+    stubGoogle({ sub: "g-9", email: "later@gmail.com", email_verified: true, name: "Later" }, "rt-refused");
+    expect((await signInWithGoogle(service)).signedIn).toBe(false);
+    expect(revokedAtGoogle).toEqual(["rt-refused"]);
+
+    // Confirmed since: Google asks for consent again and hands over a new token.
+    await prisma.user.update({ where: { id: "u-later" }, data: { emailVerified: true } });
+    stubGoogle({ sub: "g-9", email: "later@gmail.com", email_verified: true, name: "Later" }, "rt-9");
+    expect((await signInWithGoogle(service)).signedIn).toBe(true);
+    const account = await prisma.account.findFirstOrThrow({ where: { userId: "u-later", providerId: "google" } });
+    expect(await service.decryptProviderToken(account.refreshToken!)).toBe("rt-9");
+    expect(revokedAtGoogle).toEqual(["rt-refused"]);
+  });
+
+  it("ends the grant at Google when a closed signup turns someone away", async () => {
+    allowSignups = "false";
+    stubGoogle({ sub: "g-10", email: "closed@gmail.com", email_verified: true, name: "Closed" }, "rt-10");
+    expect((await signInWithGoogle(makeAuth())).signedIn).toBe(false);
+    expect(revokedAtGoogle).toEqual(["rt-10"]);
   });
 
   it("won't link to an account whose email was never confirmed", async () => {

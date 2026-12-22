@@ -1,4 +1,5 @@
 import type { ConfigService } from "@nestjs/config";
+import type { GoogleProfile } from "better-auth/social-providers";
 
 export interface GoogleCredentials {
   clientId: string;
@@ -38,6 +39,11 @@ export function googleVouchesForEmail(claims: GoogleEmailClaims): boolean {
   if (claims.hd) return true;
   const domain: string = claims.email.split("@").pop()?.toLowerCase() ?? "";
   return domain === "gmail.com" || domain === "googlemail.com";
+}
+
+/** Reads the ID token. It came straight from Google's token endpoint over TLS, so its signature isn't checked again. */
+export function googleProfile(idToken: string): GoogleProfile {
+  return JSON.parse(Buffer.from(idToken.split(".")[1] ?? "", "base64url").toString("utf8")) as GoogleProfile;
 }
 
 const SHORT_LIVED_TOKEN_FIELDS: readonly string[] = ["accessToken", "idToken"];

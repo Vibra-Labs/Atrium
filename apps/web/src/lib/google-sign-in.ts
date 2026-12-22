@@ -9,7 +9,10 @@ export function googleErrorMessage(code: string | null): string | null {
   code = code.toLowerCase();
   if (code === "account_not_linked") {
     // The account's email isn't confirmed yet, or Google can't vouch for it (googleVouchesForEmail).
-    return "That email already has an account, and Google can't be linked to it. Sign in with your email instead.";
+    return (
+      "That email already has an account, but we couldn't link it to Google. Sign in with your email instead. " +
+      "If you haven't confirmed your address yet, confirm it first, then try Google again."
+    );
   }
   if (code === "unable_to_create_user" || code === "signup_disabled") {
     return "Signups are closed on this server. Ask the workspace owner for an invitation.";

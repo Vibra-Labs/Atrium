@@ -43,6 +43,14 @@ function after(overrides: Partial<PasskeyAfterInput>): PasskeyAfterInput {
 }
 
 describe("passkeyBeforeHook", () => {
+  it("lets a visitor in the public demo sign in with their own passkey", async () => {
+    const { deps } = fakes();
+    await passkeyBeforeHook(
+      { path: "/passkey/verify-authentication", userId: "u1", isDemoUser: true, body: { response: { id: "cred-other" } } },
+      deps,
+    );
+  });
+
   it("refuses another account's passkey while this browser is signed in", async () => {
     const { deps } = fakes();
     await expect(

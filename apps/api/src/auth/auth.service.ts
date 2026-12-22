@@ -544,6 +544,7 @@ export class AuthService {
               {
                 path: ctx.path,
                 userId: session?.user.id ?? null,
+                isDemoUser: isDemoDomainAddress(session?.user.email ?? ""),
                 body: (ctx.body ?? {}) as Record<string, unknown>,
               },
               passkeyDeps,

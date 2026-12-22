@@ -2,6 +2,12 @@
 
 All notable changes to Atrium will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- **Signing in or up after trying the demo** — A browser still signed in to the public demo got "That's turned off in the demo." on every sign-in, signup and password reset form. Only servers running demo mode were affected.
+
 ## [1.20.0] — 2026-12-22
 
 ### Added

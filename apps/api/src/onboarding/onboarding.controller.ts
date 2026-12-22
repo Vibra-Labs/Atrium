@@ -31,6 +31,8 @@ import type { SignupAttributionDto } from "./signup.dto";
 interface WorkspaceDetails {
   name: string;
   email: string;
+  /** Google's user data may not be used for ads, so such an email is never reported to Reddit. */
+  emailFromGoogle?: boolean;
   orgName: string;
   planSlug?: string;
   attribution?: SignupAttributionDto;
@@ -165,7 +167,7 @@ export class OnboardingController {
           cookieStr: req.headers.cookie ?? "",
           setCookies: [],
           userId: user.id,
-          details: { ...body, name: user.name, email: user.email },
+          details: { ...body, name: user.name, email: user.email, emailFromGoogle: true },
           res,
           userAgent,
         });
@@ -309,7 +311,7 @@ export class OnboardingController {
       }
       void this.reddit.sendSignup({
         conversionId: details.conversionId ?? orgId,
-        email: details.email,
+        email: details.emailFromGoogle ? undefined : details.email,
         userAgent,
         attribution: details.attribution,
       });

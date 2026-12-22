@@ -70,6 +70,18 @@ describe("RedditConversionsService.sendSignup", () => {
     expect(Math.abs((event.event_at as number) - Date.now())).toBeLessThan(60_000);
   });
 
+  it("matches on the click id alone when there is no email to send", async () => {
+    const fetchFn = okFetch();
+    const service = new RedditConversionsService(makeConfig(CONFIGURED), makeLogger(), fetchFn as unknown as FetchFn);
+
+    await service.sendSignup({ ...signup, email: undefined });
+
+    const [, init] = fetchFn.mock.calls[0] as [string, RequestInit];
+    const sent = JSON.parse(init.body as string) as { data: { events: Array<Record<string, unknown>> } };
+    expect(sent.data.events[0].click_id).toBe("click-abc");
+    expect(sent.data.events[0].user).toEqual({ user_agent: "Mozilla/5.0" });
+  });
+
   it("does nothing for an organic Reddit signup with no ad click id", async () => {
     const fetchFn = okFetch();
     const service = new RedditConversionsService(makeConfig(CONFIGURED), makeLogger(), fetchFn as unknown as FetchFn);

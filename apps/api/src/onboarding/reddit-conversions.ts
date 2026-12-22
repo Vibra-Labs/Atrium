@@ -12,7 +12,8 @@ export interface RedditSignup {
    * gave the Reddit pixel, else the new workspace id.
    */
   conversionId: string;
-  email: string;
+  /** Left out when it came from Google sign-in. */
+  email?: string;
   userAgent?: string;
   attribution?: SignupAttributionDto;
 }
@@ -52,8 +53,8 @@ function hashEmail(email: string): string {
  * REDDIT_ADS_ACCOUNT_ID and REDDIT_CONVERSIONS_TOKEN are set.
  *
  * Only workspaces whose signup followed a Reddit ad click are sent, and only what
- * matching needs: the ad click id, a SHA-256 hash of the email, the browser's user
- * agent at signup, and for a purchase its amount and currency.
+ * matching needs: the ad click id, a SHA-256 hash of the email (never one from Google
+ * sign-in), the browser's user agent at signup, and for a purchase its amount and currency.
  * Best-effort: a failure is logged and never affects the signup or the payment.
  */
 @Injectable()
@@ -72,7 +73,8 @@ export class RedditConversionsService {
   async sendSignup(signup: RedditSignup): Promise<void> {
     if (!isRedditSignup(signup.attribution)) return;
 
-    const user: Record<string, string> = { email: hashEmail(signup.email) };
+    const user: Record<string, string> = {};
+    if (signup.email) user.email = hashEmail(signup.email);
     if (signup.userAgent) user.user_agent = signup.userAgent;
 
     const event: Record<string, unknown> = {

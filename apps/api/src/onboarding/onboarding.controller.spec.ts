@@ -321,6 +321,7 @@ describe("OnboardingController workspace for a signed-in user without one", () =
     const mayCreateOrganization = mock(() => Promise.resolve(opts.mayCreate ?? opts.allowSignups !== "false"));
     const seed = mock(() => Promise.resolve());
     const send = mock(() => Promise.resolve());
+    const sendSignup = mock((): Promise<void> => Promise.resolve());
     const cache = new SessionCache();
     cache.set("tok.sig", { user: { id: "u-g" }, session: { id: "s-g" }, expiresAt: Date.now() + 30_000 } as never);
     const controller = new OnboardingController(
@@ -331,7 +332,7 @@ describe("OnboardingController workspace for a signed-in user without one", () =
       makeLogger(),
       {} as never,
       prisma as never,
-      { sendSignup: mock(() => Promise.resolve()) } as never,
+      { sendSignup } as never,
       { seed } as never,
       cache,
     );
@@ -339,7 +340,7 @@ describe("OnboardingController workspace for a signed-in user without one", () =
       user: { id: "u-g", name: "Gee", email: "g@example.test" },
       headers: { cookie: "better-auth.session_token=tok.sig" },
     } as never;
-    return { controller, handler, prisma, seed, req, cache, locks };
+    return { controller, handler, prisma, seed, sendSignup, req, cache, locks };
   }
 
   it("creates the named workspace with the caller's session, sets it active and seeds it", async () => {
@@ -351,6 +352,19 @@ describe("OnboardingController workspace for a signed-in user without one", () =
     const create: Request = handler.mock.calls.map((c: [Request]) => c[0]).find((r: Request) => r.url.endsWith("/organization/create"))!;
     expect(create.headers.get("cookie")).toBe("better-auth.session_token=tok.sig");
     expect(seed).toHaveBeenCalledWith("org-g", "u-g");
+  });
+
+  // The email came from Google, whose user data may not be used for ads.
+  it("reports the signup to Reddit without the email", async () => {
+    const { controller, req, sendSignup } = setup();
+    const attribution = { utm_source: "reddit", rdt_cid: "click-abc" };
+    await controller.createWorkspace(req, { orgName: "Gee Studio", attribution }, makeRes(), "Mozilla/5.0");
+    expect(sendSignup).toHaveBeenCalledWith({
+      conversionId: "org-g",
+      email: undefined,
+      userAgent: "Mozilla/5.0",
+      attribution,
+    });
   });
 
   it("drops the cached session, which still has no workspace", async () => {

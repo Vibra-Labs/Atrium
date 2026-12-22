@@ -87,4 +87,59 @@ test.describe("Google sign-in", () => {
     expect(again.status()).toBe(409);
     await context.close();
   });
+
+  test("a Google signup is counted once, and coming back to the page isn't", async ({ browser }) => {
+    const context: BrowserContext = await browser.newContext({ storageState: undefined });
+    const page: Page = await context.newPage();
+    // A loaded GTM container whose tags need a moment to send. Leaving the page
+    // before then loses them, as it does with the real one.
+    await page.addInitScript(() => {
+      window.google_tag_manager = {};
+      window.dataLayer = {
+        push: (entry: Record<string, unknown>) => {
+          setTimeout(() => {
+            const { eventCallback, eventTimeout: _eventTimeout, ...rest } = entry;
+            const sent: unknown[] = JSON.parse(localStorage.getItem("__sent") ?? "[]");
+            localStorage.setItem("__sent", JSON.stringify([...sent, rest]));
+            if (typeof eventCallback === "function") eventCallback();
+          }, 300);
+          return 1;
+        },
+      } as unknown as Record<string, unknown>[];
+    });
+    const conversions = async (): Promise<Record<string, unknown>[]> =>
+      (await page.evaluate(() => JSON.parse(localStorage.getItem("__sent") ?? "[]") as Record<string, unknown>[])).filter(
+        (e) => e.event === "signup_completed",
+      );
+
+    // The ad click lands on signup, before the trip to Google.
+    await page.goto(`${WEB_URL}/signup?utm_source=reddit&rdt_cid=click-abc`);
+    await expect
+      .poll(() => page.evaluate(() => localStorage.getItem("atrium.signup-attribution")))
+      .toContain("click-abc");
+    const signUp = await page.request.post(`${API_URL}/api/auth/sign-up/email`, {
+      headers: { Origin: WEB_URL },
+      data: { name: "Gee Counted", email: `google-counted-${Date.now()}@test.local`, password: "GoogleLike123!" },
+    });
+    expect(signUp.ok()).toBeTruthy();
+
+    await page.goto(`${WEB_URL}/create-workspace`);
+    await page.getByLabel("Agency / Company Name").fill("Counted Studio");
+    const created = page.waitForRequest((r) => r.url().endsWith("/onboarding/workspace") && r.method() === "POST");
+    await page.getByRole("button", { name: "Create workspace" }).click();
+    const sent = (await created).postDataJSON() as { conversionId?: string; attribution?: { rdt_cid?: string } };
+    await expect(page).toHaveURL(/\/(setup|dashboard)/, { timeout: 15000 });
+
+    // The server gets the ad click, and the same id as the pixel.
+    expect(sent.attribution?.rdt_cid).toBe("click-abc");
+    expect(sent.conversionId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(await conversions()).toEqual([{ event: "signup_completed", conversion_id: sent.conversionId }]);
+
+    // Someone who already has a workspace is only signing in.
+    await page.goto(`${WEB_URL}/create-workspace`);
+    await expect(page).toHaveURL(/\/(setup|dashboard)/, { timeout: 15000 });
+    await page.waitForTimeout(500);
+    expect(await conversions()).toHaveLength(1);
+    await context.close();
+  });
 });

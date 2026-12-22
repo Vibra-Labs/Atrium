@@ -190,7 +190,8 @@ SHA-256 hash of the checkout email. Trials that take no payment are not sent.
 Organic Reddit traffic and signups from any other source are never sent, and the demo instance sends
 nothing. Unset, nothing is sent; self-hosted installs never set it.
 
-The signup page makes a random UUID for each signup and sends it both to the
+The signup page (or, after Google sign-in, the "Name your workspace" page) makes
+a random UUID for each signup and sends it both to the
 server and, as `conversion_id`, to Google Tag Manager with `signup_completed`.
 The server uses it as the Reddit conversion id, so a signup that both the
 Reddit pixel and the Conversions API report is counted once. It is random,

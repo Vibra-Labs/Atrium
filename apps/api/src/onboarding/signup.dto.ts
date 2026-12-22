@@ -120,4 +120,9 @@ export class CreateWorkspaceDto {
   @ValidateNested()
   @Type(() => SignupAttributionDto)
   attribution?: SignupAttributionDto;
+
+  /** As on SignupDto: a random UUID the browser also gives the Reddit pixel. */
+  @IsOptional()
+  @IsUUID()
+  conversionId?: string;
 }

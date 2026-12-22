@@ -2,15 +2,16 @@
 
 All notable changes to Atrium will be documented in this file.
 
-## [Unreleased]
+## [1.20.0] — 2026-12-22
 
 ### Added
 
-- **Continue with Google** — Optional Google sign-in on the login, signup and invitation pages, on when `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set. A new Google user names their workspace in one step. See docs/configuration.md.
+- **Continue with Google (optional, off by default)** — Google sign-in on the login, signup and invitation pages, on when `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set. A new Google user names their workspace in one step. See [configuration](docs/configuration.md).
+- **Show password** — A button on the login and signup pages shows what you typed.
 
 ### Changed
 
-- **Simpler sign-in and signup pages** — Other ways to sign in sit together below the form, signup starts with a choice when Google is on, and passwords can be shown while typing.
+- **Simpler sign-in and signup pages** — Other ways to sign in sit together below the form, and signup starts with a choice when Google is on. Both pages show the Atrium logo unless the workspace has its own branding.
 
 ## [1.19.1] — 2026-12-21
 

@@ -107,6 +107,10 @@ describe("OnboardingController checkout from the pricing page", () => {
     const result = await controller.signup({ ...body, planSlug: "pro" } as SignupDto, makeRes());
     expect(result).toEqual({ success: true, checkoutUrl: "https://stripe.test/c" });
     expect(planOffers.recordSignupCheckout).toHaveBeenCalledWith("org-1");
+    // The return page reads the plan from the success URL to count the purchase.
+    const [, , successUrl, cancelUrl] = billing.createCheckoutSession.mock.calls[0] as unknown as string[];
+    expect(successUrl).toEndWith("/setup?checkout=success&purchased=pro");
+    expect(cancelUrl).toEndWith("/setup?checkout=cancelled");
   });
 });
 
@@ -165,6 +169,30 @@ describe("OnboardingController signup attribution", () => {
       email: "a@b.com",
       userAgent: "Mozilla/5.0",
       attribution,
+    });
+  });
+
+  // The browser sends the same id to the Reddit pixel, so Reddit counts the
+  // signup once when both report it.
+  it("uses the browser's conversion id when the signup sends one", async () => {
+    const { controller, reddit } = setup();
+    const conversionId = "0b6f1c1e-8a4e-4f2a-9d1e-6f0c2b7a9e11";
+    await controller.signup({ ...body, attribution, conversionId } as SignupDto, makeRes(), "Mozilla/5.0");
+    expect(reddit.sendSignup).toHaveBeenCalledWith({
+      conversionId,
+      email: "a@b.com",
+      userAgent: "Mozilla/5.0",
+      attribution,
+    });
+  });
+
+  it("does not save the conversion id with the attribution", async () => {
+    const { controller, update } = setup();
+    const conversionId = "0b6f1c1e-8a4e-4f2a-9d1e-6f0c2b7a9e11";
+    await controller.signup({ ...body, attribution, conversionId } as SignupDto, makeRes(), "Mozilla/5.0");
+    expect(update).toHaveBeenCalledWith({
+      where: { id: "org-1" },
+      data: { signupAttribution: attribution },
     });
   });
 

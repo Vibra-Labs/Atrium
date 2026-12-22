@@ -1,4 +1,4 @@
-import { IsString, IsEmail, IsOptional, MinLength, MaxLength, Matches, ValidateNested } from "class-validator";
+import { IsString, IsEmail, IsOptional, IsUUID, MinLength, MaxLength, Matches, ValidateNested } from "class-validator";
 import { Type } from "class-transformer";
 
 /** Must match MAX_ATTRIBUTION_LENGTH in apps/web/src/lib/signup-attribution.ts. */
@@ -95,6 +95,14 @@ export class SignupDto {
   @ValidateNested()
   @Type(() => SignupAttributionDto)
   attribution?: SignupAttributionDto;
+
+  /**
+   * A random id the browser also gives the Reddit pixel, so Reddit counts a
+   * signup reported by both once. A UUID only, so it can carry nothing else.
+   */
+  @IsOptional()
+  @IsUUID()
+  conversionId?: string;
 }
 
 /** "Name your workspace", for someone who signed in with Google and has none. */

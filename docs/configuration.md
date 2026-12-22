@@ -67,9 +67,8 @@ A failed test email says only what kind of failure it was (could not connect, lo
 | `GOOGLE_CLIENT_SECRET` | -- | The secret of your Google OAuth client |
 | `MCP_OAUTH_ENABLED` | `true` | Allow MCP clients to connect by signing in (OAuth). Requires a public HTTPS URL. API keys work regardless |
 | `BILLING_ENABLED` | -- | Set to `true` to enable billing/plan gates, the Pro trial, trial emails and in-app plan offers (hosted only). Leave unset on self-hosted installs |
-| `REDDIT_ADS_ACCOUNT_ID` | -- | Reddit Ads account id (`a2_...`). With `REDDIT_CONVERSIONS_TOKEN`, reports signups from Reddit to Reddit's Conversions API (hosted only). See [telemetry.md](telemetry.md) |
+| `REDDIT_ADS_ACCOUNT_ID` | -- | Reddit pixel id (`a2_...`), shown in Events Manager. With `REDDIT_CONVERSIONS_TOKEN`, reports signups from Reddit, and the plans those workspaces buy, to Reddit's Conversions API (hosted only). See [telemetry.md](telemetry.md) |
 | `REDDIT_CONVERSIONS_TOKEN` | -- | Reddit Conversions API access token |
-| `REDDIT_CONVERSIONS_TEST_MODE` | `false` | Set to `true` to send Reddit conversions as test events |
 | `LOG_LEVEL` | `info` | Pino log level |
 | `TRUSTED_PROXIES` | -- | Docker image only. Proxies in front of the container whose `X-Forwarded-For` Caddy should believe: space-separated CIDRs, or `private_ranges`. See [Client IP addresses](#client-ip-addresses) |
 | `TRUST_PROXY` | `1` | How many proxies directly in front of the API to trust (a number), or a comma-separated list of their addresses. Leave at `1` in the Docker image. See [Client IP addresses](#client-ip-addresses) |

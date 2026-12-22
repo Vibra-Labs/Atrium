@@ -269,6 +269,27 @@ test.describe("Installable web app", () => {
       expect(srcs.every((src: string) => /&v=[a-z0-9]+$/.test(src))).toBe(true);
     });
 
+    test("pages carry the workspace's name and icon in the tab, never Atrium's", async ({ request }) => {
+      const org: { name: string } = await (await request.get(`${API}/organization/current`)).json();
+      const html: string = await (await request.get(`${WEB}/login`, { headers: ON_DOMAIN })).text();
+      expect(html).toContain(`<title>Sign in to ${org.name}</title>`);
+      expect(html).toMatch(/<link rel="icon" href="\/app-icon\?size=192&amp;v=[a-z0-9]+"/);
+      expect(html).not.toContain('href="/icon-64.png"');
+    });
+
+    test("sends the home page to sign-in", async ({ request }) => {
+      const res: APIResponse = await request.get(`${WEB}/`, { headers: ON_DOMAIN, maxRedirects: 0 });
+      expect(res.status()).toBe(307);
+      expect(new URL(res.headers()["location"], WEB).pathname).toBe("/login");
+    });
+
+    test("the main domain keeps Atrium's home page and title", async ({ request }) => {
+      const home: APIResponse = await request.get(`${WEB}/`, { maxRedirects: 0 });
+      expect(home.status()).toBe(200);
+      const html: string = await home.text();
+      expect(html).toContain("<title>Atrium</title>");
+    });
+
     test("a client-sent x-custom-host header can't pick a workspace on the main domain", async ({ request }) => {
       // The e2e server has many workspaces, so the main domain is plain Atrium.
       expect((await request.get(`${API}/branding/instance?for=app`)).status()).toBe(204);

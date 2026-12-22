@@ -34,6 +34,8 @@ interface WorkspaceDetails {
   orgName: string;
   planSlug?: string;
   attribution?: SignupAttributionDto;
+  /** The browser's Reddit pixel id, so one signup isn't counted twice. */
+  conversionId?: string;
 }
 
 export interface WorkspaceStatus {
@@ -306,7 +308,7 @@ export class OnboardingController {
         this.logger.error({ err, orgId }, "Failed to save the signup attribution");
       }
       void this.reddit.sendSignup({
-        conversionId: orgId,
+        conversionId: details.conversionId ?? orgId,
         email: details.email,
         userAgent,
         attribution: details.attribution,
@@ -354,7 +356,8 @@ export class OnboardingController {
     const billingEnabled = this.config.get("BILLING_ENABLED", "false");
     if (billingEnabled === "true" && details.planSlug && details.planSlug !== "free" && orgId) {
       try {
-        const successUrl = `${webUrl}/setup?checkout=success`;
+        // The plan rides along so the return page can record which one was bought.
+        const successUrl = `${webUrl}/setup?checkout=success&purchased=${encodeURIComponent(details.planSlug)}`;
         const cancelUrl = `${webUrl}/setup?checkout=cancelled`;
         const result = await this.billingService.createCheckoutSession(
           orgId,

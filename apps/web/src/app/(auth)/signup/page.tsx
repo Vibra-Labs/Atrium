@@ -5,6 +5,8 @@ import { useEffect, useState, useRef } from "react";
 import Link from "next/link";
 import { track, trackThenNavigate } from "@/lib/track";
 import { useAppConfig } from "@/lib/app-config";
+import { signupsClosedMessage } from "@/lib/signups";
+import { useSignupBrand } from "./signup-brand";
 import {
   attributionSource,
   externalReferrer,
@@ -21,6 +23,7 @@ export default function SignupPage() {
   const config = useAppConfig();
   const billingEnabled = config?.billingEnabled ?? false;
   const signupsDisabled = config?.signupEnabled === false;
+  const brand = useSignupBrand();
 
   const searchParams = new URLSearchParams(
     typeof window !== "undefined" ? window.location.search : "",
@@ -116,6 +119,16 @@ export default function SignupPage() {
       return;
     }
 
+    // One random id for this signup, sent to the server and to the ad pixel so
+    // Reddit counts a signup both report once. randomUUID needs HTTPS or localhost.
+    const conversionId: string | undefined =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : undefined;
+    const completedData: Record<string, string> = {
+      plan: selectedPlan,
+      ...sourceData,
+      ...(conversionId ? { conversion_id: conversionId } : {}),
+    };
+
     try {
       const res = await fetch(`${API_URL}/api/onboarding/signup`, {
         method: "POST",
@@ -127,6 +140,7 @@ export default function SignupPage() {
           orgName,
           ...(checkoutPlanName ? { planSlug: selectedPlan } : {}),
           ...(Object.keys(attribution).length > 0 ? { attribution } : {}),
+          ...(conversionId ? { conversionId } : {}),
         }),
         credentials: "include",
       });
@@ -155,12 +169,12 @@ export default function SignupPage() {
       // Redirect to Stripe Checkout if a checkout URL was returned
       if (data.checkoutUrl) {
         setNavigating(true);
-        trackThenNavigate("signup_completed", { plan: selectedPlan, ...sourceData }, data.checkoutUrl);
+        trackThenNavigate("signup_completed", completedData, data.checkoutUrl);
         return;
       }
 
       setNavigating(true);
-      trackThenNavigate("signup_completed", { plan: selectedPlan, ...sourceData }, "/setup");
+      trackThenNavigate("signup_completed", completedData, "/setup");
     } catch (err) {
       const reason = err instanceof Error ? err.message : "Signup failed";
       track("signup_failed", { reason, plan: selectedPlan });
@@ -172,13 +186,13 @@ export default function SignupPage() {
 
   if (signupsDisabled) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-4">
+      <div
+        className="min-h-screen flex items-center justify-center p-4"
+        style={brand.primaryColor ? ({ "--primary": brand.primaryColor } as React.CSSProperties) : undefined}
+      >
         <div className="w-full max-w-sm space-y-6 text-center">
           <h1 className="text-2xl font-bold">Signups are disabled</h1>
-          <p className="text-[var(--muted-foreground)]">
-            This Atrium instance isn&apos;t accepting new signups. If you already
-            have an account, you can sign in.
-          </p>
+          <p className="text-[var(--muted-foreground)]">{signupsClosedMessage(brand.orgName)}</p>
           <Link
             href="/login"
             className="inline-block py-2 px-4 bg-[var(--primary)] text-white rounded-lg font-medium hover:opacity-90 transition-opacity"

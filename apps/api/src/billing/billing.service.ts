@@ -4,6 +4,7 @@ import {
   BadRequestException,
   ForbiddenException,
   Logger,
+  Optional,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { PrismaService } from "../prisma/prisma.service";
@@ -16,6 +17,7 @@ import type { PlanLimitResource } from "../common/decorators/plan-limit.decorato
 import type Stripe from "stripe";
 import type { Prisma, Subscription, SubscriptionPlan } from "@atrium/database";
 import { PORTAL_INVITATION_ROLE } from "../clients/invitations";
+import { RedditConversionsService } from "../onboarding/reddit-conversions";
 
 type SubscriptionWithPlan = Subscription & { plan: SubscriptionPlan };
 
@@ -42,6 +44,7 @@ export class BillingService {
     private prisma: PrismaService,
     private stripeService: StripeService,
     private config: ConfigService,
+    @Optional() private reddit?: RedditConversionsService,
   ) {}
 
   async getPlans() {
@@ -453,6 +456,41 @@ export class BillingService {
     });
 
     this.logger.log(`Activated ${planSlug} plan for org ${orgId}`);
+
+    // Not awaited: Stripe retries a slow webhook, and Reddit's speed is not ours.
+    if (session.payment_status === "paid") {
+      void this.reportPurchaseToReddit(orgId, session);
+    }
+  }
+
+  /**
+   * Tells Reddit Ads about a paid plan, when the workspace's signup followed a
+   * Reddit ad click. A failure is logged and never affects the plan.
+   */
+  private async reportPurchaseToReddit(orgId: string, session: Stripe.Checkout.Session): Promise<void> {
+    if (!this.reddit || session.amount_total == null || !session.currency) return;
+    try {
+      const org: { signupAttribution: Prisma.JsonValue } | null = await this.prisma.organization.findUnique({
+        where: { id: orgId },
+        select: { signupAttribution: true },
+      });
+      const attribution: Prisma.JsonValue = org?.signupAttribution ?? null;
+      const clickId: unknown =
+        attribution && typeof attribution === "object" && !Array.isArray(attribution)
+          ? attribution.rdt_cid
+          : undefined;
+      if (typeof clickId !== "string" || !clickId) return;
+
+      await this.reddit.sendPurchase({
+        conversionId: session.id,
+        clickId,
+        email: session.customer_details?.email ?? undefined,
+        value: session.amount_total / 100,
+        currency: session.currency,
+      });
+    } catch (err) {
+      this.logger.error(`Failed to report the plan purchase for org ${orgId} to Reddit`, err);
+    }
   }
 
   private async handleSubscriptionUpdated(sub: Stripe.Subscription) {

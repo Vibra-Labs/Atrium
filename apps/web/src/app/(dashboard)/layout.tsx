@@ -237,7 +237,7 @@ export default async function DashboardLayout({
         } as React.CSSProperties
       }
     >
-      <DynamicFavicon href={logoSrc || "/icon-64.png"} />
+      {logoSrc && <DynamicFavicon href={logoSrc} />}
       {/* Desktop sidebar - hidden on mobile */}
       <aside className="hidden md:flex w-64 border-r border-[var(--border)] p-4 flex-col sticky top-0 h-screen overflow-y-auto">
         <div className="flex items-center mb-6">

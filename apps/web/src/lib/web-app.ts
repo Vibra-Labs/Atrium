@@ -1,4 +1,4 @@
-import type { MetadataRoute } from "next";
+import type { Metadata, MetadataRoute } from "next";
 import type { BrandingData } from "./branding";
 
 interface ThemeColorDescriptor {
@@ -63,6 +63,17 @@ export function buildManifest(branding: BrandingData | null): MetadataRoute.Mani
     theme_color: branding?.primaryColor || ATRIUM_COLOR,
     icons: branding ? workspaceIcons(branding) : ATRIUM_ICONS,
   };
+}
+
+/** The tab title: the workspace's name, else Atrium's, after each page's own title. */
+export function pageTitle(orgName: string | null | undefined): Metadata["title"] {
+  const name: string = orgName || "Atrium";
+  return { default: name, template: `%s · ${name}` };
+}
+
+/** The tab icon: drawn from the workspace's brand on its own domain, else Atrium's. */
+export function favicon(branding: BrandingData | null): string {
+  return branding ? `/app-icon?size=192&v=${iconVersion(branding)}` : "/icon-64.png";
 }
 
 /** The Home Screen icon iOS uses, which ignores the manifest's. */

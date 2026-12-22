@@ -1,6 +1,21 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
+import { headers } from "next/headers";
+import { getBrandingByDomain } from "@/lib/branding";
+import { signupsOpen } from "@/lib/server-api";
 
-export default function Home() {
+/** Whether this request is on a workspace's own (verified) domain. */
+async function onWorkspaceDomain(): Promise<boolean> {
+  const customHost: string | null = (await headers()).get("x-custom-host");
+  return customHost ? Boolean(await getBrandingByDomain(customHost)) : false;
+}
+
+export default async function Home(): Promise<React.ReactElement> {
+  // A workspace's clients on its own domain, or an instance closed to new accounts, have
+  // no use for Atrium's own landing page and its "Get Started" link.
+  const [workspaceDomain, open] = await Promise.all([onWorkspaceDomain(), signupsOpen()]);
+  if (workspaceDomain || !open) redirect("/login");
+
   return (
     <div className="min-h-screen flex flex-col items-center justify-center gap-8 p-8">
       <div className="text-center space-y-4">

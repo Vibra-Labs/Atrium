@@ -108,6 +108,20 @@ async function getOrgs(): Promise<SwitchableOrg[]> {
   }
 }
 
+/** True only when the list loaded and was empty, so an API hiccup never sends someone to create one. */
+async function confirmedNoWorkspace(): Promise<boolean> {
+  try {
+    const res: Response = await serverFetch("/api/auth/organization/list");
+    if (!res.ok) return false;
+    const orgs: unknown = await res.json();
+    return Array.isArray(orgs) && orgs.length === 0;
+  } catch (err) {
+    unstable_rethrow(err);
+    console.error("Failed to check for workspaces", err);
+    return false;
+  }
+}
+
 async function getSetupStatus() {
   try {
     const res: Response = await serverFetch("/api/setup/status");
@@ -175,6 +189,9 @@ export default async function DashboardLayout({
   }
   // A session that has not passed its second factor, or staff who owe setup.
   if (gatePage) redirect(gatePage);
+
+  // Signed in, but in no workspace yet: a Google signup that hasn't named one.
+  if (!activeOrg && orgs.length === 0 && (await confirmedNoWorkspace())) redirect("/create-workspace");
 
   // Clients (members) should use the portal, not the dashboard
   if (role === "member") {

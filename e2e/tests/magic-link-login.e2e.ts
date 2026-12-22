@@ -42,7 +42,7 @@ test.describe("Sign in with an emailed link", () => {
     const res = await request.get("http://localhost:3001/api/sign-in-options");
     expect(res.ok()).toBe(true);
     // `passkey` reports whether passkeys work on this install (https or localhost).
-    expect(await res.json()).toEqual({ magicLink: true, passkey: true });
+    expect(await res.json()).toEqual({ magicLink: true, passkey: true, google: false });
   });
   test("a signed-out client following a deep link signs in by email and lands on that page", async ({
     browser,

@@ -2,8 +2,12 @@
 
 import { useEffect, useState, useRef } from "react";
 import Link from "next/link";
+import Image from "next/image";
+import { GoogleSignInButton } from "@/components/google-sign-in-button";
+import { PasswordInput } from "@/components/password-input";
 import { track, trackThenNavigate } from "@/lib/track";
 import { useAppConfig } from "@/lib/app-config";
+import { passwordError, passwordHint } from "@/lib/password-rules";
 import { signupsClosedMessage } from "@/lib/signups";
 import { useSignupBrand } from "./signup-brand";
 import {
@@ -46,6 +50,8 @@ export default function SignupPage() {
   // Only when billing is on: self-hosted installs have no plans to check out.
   const checkoutPlanName: string | null =
     billingEnabled && !(wantsLifetime && lifetimeSoldOut) ? CHECKOUT_PLANS[selectedPlan] ?? null : null;
+  // A plan link has only the form, which carries the plan (even once Lifetime turns out sold out).
+  const fromPlanLink: boolean = billingEnabled && selectedPlan in CHECKOUT_PLANS;
 
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -57,6 +63,10 @@ export default function SignupPage() {
   // finally block before the browser actually leaves, so without this the
   // button re-enables and the account can be submitted twice.
   const [navigating, setNavigating] = useState<boolean>(false);
+
+  // Whether the server offers Google; null until it answers.
+  const [googleAvailable, setGoogleAvailable] = useState<boolean | null>(null);
+  const [emailChosen, setEmailChosen] = useState<boolean>(false);
 
   const signupStartedRef = useRef<boolean>(false);
 
@@ -92,28 +102,9 @@ export default function SignupPage() {
       track("signup_started", { plan: selectedPlan, ...sourceData });
     }
 
-    if (password.length < 8) {
-      setError("Password must be at least 8 characters");
-      setLoading(false);
-      return;
-    }
-    if (!/[A-Z]/.test(password)) {
-      setError("Password must contain at least one uppercase letter");
-      setLoading(false);
-      return;
-    }
-    if (!/[a-z]/.test(password)) {
-      setError("Password must contain at least one lowercase letter");
-      setLoading(false);
-      return;
-    }
-    if (!/[0-9]/.test(password)) {
-      setError("Password must contain at least one number");
-      setLoading(false);
-      return;
-    }
-    if (!/[^A-Za-z0-9]/.test(password)) {
-      setError("Password must contain at least one special character");
+    const weakPassword: string | null = passwordError(password);
+    if (weakPassword) {
+      setError(weakPassword);
       setLoading(false);
       return;
     }
@@ -183,6 +174,9 @@ export default function SignupPage() {
     }
   };
 
+  // With another way to sign up, the form waits behind "Continue with email".
+  const showForm: boolean = fromPlanLink || googleAvailable === false || emailChosen;
+
   if (signupsDisabled) {
     return (
       <div
@@ -207,6 +201,11 @@ export default function SignupPage() {
     <div className="min-h-screen flex items-center justify-center p-4">
       <div className="w-full max-w-sm space-y-6">
         <div className="text-center">
+          {!brand.orgName && (
+            <div className="flex justify-center mb-4">
+              <Image src="/icon.png" alt="Atrium" width={48} height={48} />
+            </div>
+          )}
           <h1 className="text-2xl font-bold">Create your account</h1>
           <p className="text-[var(--muted-foreground)] mt-2">
             Set up your agency portal
@@ -223,159 +222,136 @@ export default function SignupPage() {
           )}
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {error && (
-            <div className="p-3 text-sm text-red-600 bg-red-50 rounded-lg">
-              {error}
+        {error && (
+          <div className="p-3 text-sm text-red-600 bg-red-50 rounded-lg">
+            {error}
+          </div>
+        )}
+
+        {/* One button per way to sign up; add new ones here. */}
+        {!fromPlanLink && (
+          <div className={emailChosen ? "hidden" : "space-y-3"}>
+            <GoogleSignInButton
+              next="/dashboard"
+              newUser="/create-workspace"
+              onError={setError}
+              onAvailability={setGoogleAvailable}
+              divider={false}
+              primary
+            />
+            {googleAvailable && (
+              <button
+                type="button"
+                onClick={() => {
+                  setError("");
+                  setEmailChosen(true);
+                }}
+                className="w-full py-2 border border-[var(--border)] rounded-lg font-medium hover:bg-[var(--muted)] transition-colors"
+              >
+                Continue with email
+              </button>
+            )}
+          </div>
+        )}
+
+        {showForm && (
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div className="space-y-2">
+              <label htmlFor="name" className="text-sm font-medium">
+                Your Name
+              </label>
+              <input
+                id="name"
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                autoFocus={emailChosen}
+                required
+                className="w-full px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]"
+              />
             </div>
-          )}
 
-          <div className="space-y-2">
-            <label htmlFor="name" className="text-sm font-medium">
-              Your Name
-            </label>
-            <input
-              id="name"
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              required
-              className="w-full px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]"
-            />
-          </div>
+            <div className="space-y-2">
+              <label htmlFor="orgName" className="text-sm font-medium">
+                Agency / Company Name
+              </label>
+              <input
+                id="orgName"
+                type="text"
+                value={orgName}
+                onChange={(e) => setOrgName(e.target.value)}
+                required
+                className="w-full px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]"
+              />
+            </div>
 
-          <div className="space-y-2">
-            <label htmlFor="orgName" className="text-sm font-medium">
-              Agency / Company Name
-            </label>
-            <input
-              id="orgName"
-              type="text"
-              value={orgName}
-              onChange={(e) => setOrgName(e.target.value)}
-              required
-              className="w-full px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]"
-            />
-          </div>
+            <div className="space-y-2">
+              <label htmlFor="email" className="text-sm font-medium">
+                Email
+              </label>
+              <input
+                id="email"
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+                className="w-full px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]"
+              />
+            </div>
 
-          <div className="space-y-2">
-            <label htmlFor="email" className="text-sm font-medium">
-              Email
-            </label>
-            <input
-              id="email"
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-              className="w-full px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]"
-            />
-          </div>
+            <div className="space-y-2">
+              <label htmlFor="password" className="text-sm font-medium">
+                Password
+              </label>
+              <PasswordInput
+                id="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+                minLength={8}
+                aria-describedby="password-hint"
+              />
+              <p id="password-hint" className="text-xs text-[var(--muted-foreground)]">
+                {passwordHint(password)}
+              </p>
+            </div>
 
-          <div className="space-y-2">
-            <label htmlFor="password" className="text-sm font-medium">
-              Password
-            </label>
-            <input
-              id="password"
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-              minLength={8}
-              className="w-full px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]"
-            />
-            {password.length > 0 &&
-              (() => {
-                const checks = [
-                  password.length >= 8,
-                  /[A-Z]/.test(password),
-                  /[a-z]/.test(password),
-                  /[0-9]/.test(password),
-                  /[^A-Za-z0-9]/.test(password),
-                ];
-                const passed = checks.filter(Boolean).length;
-                const strength =
-                  passed <= 2 ? "Weak" : passed <= 4 ? "Fair" : "Strong";
-                const color =
-                  passed <= 2
-                    ? "#ef4444"
-                    : passed <= 4
-                      ? "#f59e0b"
-                      : "#22c55e";
-                return (
-                  <div className="space-y-1.5">
-                    <div className="flex gap-1">
-                      {[1, 2, 3, 4, 5].map((i) => (
-                        <div
-                          key={i}
-                          className="h-1 flex-1 rounded-full"
-                          style={{
-                            backgroundColor:
-                              i <= passed ? color : "var(--muted)",
-                          }}
-                        />
-                      ))}
-                    </div>
-                    <p className="text-xs" style={{ color }}>
-                      {strength}
-                    </p>
-                  </div>
-                );
-              })()}
-            <ul className="text-xs text-[var(--muted-foreground)] space-y-0.5">
-              <li
-                style={{
-                  color: password.length >= 8 ? "#22c55e" : undefined,
+            <button
+              type="submit"
+              disabled={loading || navigating}
+              className="w-full py-2 bg-[var(--primary)] text-white rounded-lg font-medium hover:opacity-90 transition-opacity disabled:opacity-50"
+            >
+              {loading || navigating ? "Creating account..." : "Create Account"}
+            </button>
+            {emailChosen && !fromPlanLink && (
+              <button
+                type="button"
+                onClick={() => {
+                  setError("");
+                  setEmailChosen(false);
                 }}
+                className="w-full text-sm text-[var(--muted-foreground)] hover:underline"
               >
-                {password.length >= 8 ? "\u2713" : "\u2022"} At least 8
-                characters
-              </li>
-              <li
-                style={{
-                  color: /[A-Z]/.test(password) ? "#22c55e" : undefined,
-                }}
-              >
-                {/[A-Z]/.test(password) ? "\u2713" : "\u2022"} One uppercase
-                letter
-              </li>
-              <li
-                style={{
-                  color: /[a-z]/.test(password) ? "#22c55e" : undefined,
-                }}
-              >
-                {/[a-z]/.test(password) ? "\u2713" : "\u2022"} One lowercase
-                letter
-              </li>
-              <li
-                style={{
-                  color: /[0-9]/.test(password) ? "#22c55e" : undefined,
-                }}
-              >
-                {/[0-9]/.test(password) ? "\u2713" : "\u2022"} One number
-              </li>
-              <li
-                style={{
-                  color: /[^A-Za-z0-9]/.test(password)
-                    ? "#22c55e"
-                    : undefined,
-                }}
-              >
-                {/[^A-Za-z0-9]/.test(password) ? "\u2713" : "\u2022"} One
-                special character
-              </li>
-            </ul>
-          </div>
+                Other ways to sign up
+              </button>
+            )}
+          </form>
+        )}
 
-          <button
-            type="submit"
-            disabled={loading || navigating}
-            className="w-full py-2 bg-[var(--primary)] text-white rounded-lg font-medium hover:opacity-90 transition-opacity disabled:opacity-50"
-          >
-            {loading || navigating ? "Creating account..." : "Create Account"}
-          </button>
-        </form>
+        {/* Vibra Labs' terms cover hosted Atrium only, not someone's own install. */}
+        {billingEnabled && (
+          <p className="text-center text-xs text-[var(--muted-foreground)]">
+            By signing up, you agree to our{" "}
+            <a href="https://atrium.vibralabs.co/terms" target="_blank" rel="noopener" className="underline">
+              Terms
+            </a>{" "}
+            and{" "}
+            <a href="https://atrium.vibralabs.co/privacy" target="_blank" rel="noopener" className="underline">
+              Privacy Policy
+            </a>
+            .
+          </p>
+        )}
 
         <div className="flex justify-center gap-4 text-sm text-[var(--muted-foreground)]">
           <p>

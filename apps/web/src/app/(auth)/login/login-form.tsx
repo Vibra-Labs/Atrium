@@ -11,6 +11,9 @@ import { postAuth } from "@/lib/auth-fetch";
 import { signInWithPasskey, startPasskeyAutofill } from "@/lib/passkeys";
 import { LAST_EMAIL_KEY, magicLinkErrorMessage, safeNextPath } from "@/lib/magic-link";
 import { linkOpensOutsideApp } from "@/lib/web-app";
+import { GOOGLE_ERROR_MARKER, createWorkspacePath, googleErrorMessage } from "@/lib/google-sign-in";
+import { GoogleSignInButton } from "@/components/google-sign-in-button";
+import { PasswordInput } from "@/components/password-input";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "";
 
@@ -39,6 +42,7 @@ export function LoginForm({ orgName, logoSrc, hideLogo, onCustomDomain }: LoginF
   const [linksAvailable, setLinksAvailable] = useState(false);
   const [passkeysAvailable, setPasskeysAvailable] = useState(false);
   const [passkeyBusy, setPasskeyBusy] = useState(false);
+  const [googleAvailable, setGoogleAvailable] = useState<boolean>(false);
   // Bumped to start passkey autofill again after the "Use a passkey" button replaced it.
   const [autofillRun, setAutofillRun] = useState<number>(0);
 
@@ -112,7 +116,10 @@ export function LoginForm({ orgName, logoSrc, hideLogo, onCustomDomain }: LoginF
     );
     const params = new URLSearchParams(window.location.search);
     setNext(safeNextPath(params.get("next")));
-    const linkError: string | null = magicLinkErrorMessage(params.get("error"));
+    const linkError: string | null =
+      params.get("via") === GOOGLE_ERROR_MARKER
+        ? googleErrorMessage(params.get("error"))
+        : magicLinkErrorMessage(params.get("error"));
     if (linkError) showError(linkError);
     try {
       const remembered: string | null = localStorage.getItem(LAST_EMAIL_KEY);
@@ -263,12 +270,14 @@ export function LoginForm({ orgName, logoSrc, hideLogo, onCustomDomain }: LoginF
               />
             </div>
           )}
+          {!orgName && (
+            <div className="flex justify-center mb-4">
+              <Image src="/icon.png" alt="Atrium" width={48} height={48} />
+            </div>
+          )}
           <h1 className="text-2xl font-bold">
             {orgName ? `Sign in to ${orgName}` : "Sign in to Atrium"}
           </h1>
-          <p className="text-[var(--muted-foreground)] mt-2">
-            Enter your credentials to continue
-          </p>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -299,21 +308,9 @@ export function LoginForm({ orgName, logoSrc, hideLogo, onCustomDomain }: LoginF
           )}
 
           <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <label htmlFor="email" className="text-sm font-medium">
-                Email
-              </label>
-              {passkeysAvailable && (
-                <button
-                  type="button"
-                  onClick={handlePasskey}
-                  disabled={passkeyBusy}
-                  className="text-xs text-[var(--primary)] hover:underline disabled:opacity-50"
-                >
-                  {passkeyBusy ? "Waiting for your passkey..." : "Use a passkey"}
-                </button>
-              )}
-            </div>
+            <label htmlFor="email" className="text-sm font-medium">
+              Email
+            </label>
             <input
               id="email"
               type="email"
@@ -338,13 +335,12 @@ export function LoginForm({ orgName, logoSrc, hideLogo, onCustomDomain }: LoginF
                 Forgot password?
               </Link>
             </div>
-            <input
+            <PasswordInput
               id="password"
-              type="password"
+              autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
-              className="w-full px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]"
             />
           </div>
 
@@ -360,14 +356,23 @@ export function LoginForm({ orgName, logoSrc, hideLogo, onCustomDomain }: LoginF
           </button>
         </form>
 
-        {linksAvailable && (
-          <>
-            <div className="flex items-center gap-3 text-xs text-[var(--muted-foreground)]">
-              <span className="h-px flex-1 bg-[var(--border)]" />
-              or
-              <span className="h-px flex-1 bg-[var(--border)]" />
-            </div>
-
+        {/* Every other way to sign in; add new ones here. */}
+        <div className={googleAvailable || linksAvailable ? "space-y-3" : "hidden"}>
+          <div className="flex items-center gap-3 text-xs text-[var(--muted-foreground)]">
+            <span className="h-px flex-1 bg-[var(--border)]" />
+            or
+            <span className="h-px flex-1 bg-[var(--border)]" />
+          </div>
+          {!onCustomDomain && (
+            <GoogleSignInButton
+              next={next ?? "/dashboard"}
+              newUser={createWorkspacePath(next)}
+              onError={(m: string) => showError(m)}
+              onAvailability={setGoogleAvailable}
+              divider={false}
+            />
+          )}
+          {linksAvailable && (
             <button
               type="button"
               onClick={handleSendLink}
@@ -376,7 +381,18 @@ export function LoginForm({ orgName, logoSrc, hideLogo, onCustomDomain }: LoginF
             >
               {sendingLink ? "Sending..." : "Email me a sign-in link"}
             </button>
-          </>
+          )}
+        </div>
+
+        {passkeysAvailable && (
+          <button
+            type="button"
+            onClick={handlePasskey}
+            disabled={passkeyBusy}
+            className="block mx-auto text-sm text-[var(--primary)] hover:underline disabled:opacity-50"
+          >
+            {passkeyBusy ? "Waiting for your passkey..." : "Use a passkey"}
+          </button>
         )}
 
         <p className="text-center text-sm text-[var(--muted-foreground)]">

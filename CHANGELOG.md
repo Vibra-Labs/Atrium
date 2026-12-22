@@ -2,6 +2,13 @@
 
 All notable changes to Atrium will be documented in this file.
 
+## [1.19.1] — 2026-12-21
+
+### Changed
+
+- **Reddit Ads integration (optional, off by default)** — Now uses v3 of Reddit's API. Where it's set up, it also reports when a workspace that signed up from a Reddit ad pays for a plan: the ad click id, the amount and currency, and a hashed checkout email. Nothing is sent unless an operator adds their own Reddit credentials. `REDDIT_CONVERSIONS_TEST_MODE` is removed. See [telemetry](docs/telemetry.md).
+- **More complete usage events for operators who run analytics** — Client invites sent from a contact page or a won deal, and finished plan checkouts, are now recorded. The published image ships with no trackers, so self-hosted installs are unaffected unless they've added one.
+
 ## [1.19.0] — 2026-12-19
 
 ### Added

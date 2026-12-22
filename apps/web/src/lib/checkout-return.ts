@@ -24,5 +24,9 @@ export function checkoutSourceFrom(value: string | null): CheckoutSource {
 export function trackCheckoutCompleted(plan: string | null, source: CheckoutSource): void {
   const data: Record<string, string> = { source };
   if (plan && PAID_PLANS.includes(plan)) data.plan = plan;
-  track("plan_checkout_completed", data);
+  const send = (): void => track("plan_checkout_completed", data);
+  // Coming back from Stripe is a fresh page load, so Umami's deferred script may
+  // not have run yet. By the load event it has.
+  if (document.readyState === "complete") send();
+  else window.addEventListener("load", send, { once: true });
 }

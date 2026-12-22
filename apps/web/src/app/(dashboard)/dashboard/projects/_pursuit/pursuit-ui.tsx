@@ -6,8 +6,9 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Building2, ChevronRight, ExternalLink, Trophy, User, X } from "lucide-react";
 import { apiFetch } from "@/lib/api";
+import { findPendingInvite } from "@/lib/pending-invite";
 import { notifyInviteSent } from "@/lib/plan-offers";
-import { track } from "@/lib/track";
+import { trackUmamiOnly } from "@/lib/track";
 import { useAppConfig } from "@/lib/app-config";
 import { formatCurrency } from "@/lib/format";
 import { useToast } from "@/components/toast";
@@ -773,6 +774,16 @@ interface Status {
   name: string;
 }
 
+/** Whether this address already has an open invite. Only used for counting, so a failed lookup never blocks the invite. */
+async function hasPendingInvite(email: string): Promise<boolean> {
+  try {
+    return (await findPendingInvite(email)) !== null;
+  } catch (err) {
+    console.error(err);
+    return false;
+  }
+}
+
 export function WonDialog({
   projectId,
   projectName,
@@ -828,13 +839,15 @@ export function WonDialog({
       if (result.inviteEmail) {
         // Accepting this invite gives them the project (the API remembered it at the win).
         try {
+          const renewal: boolean = await hasPendingInvite(result.inviteEmail);
           await apiFetch("/auth/organization/invite-member", {
             method: "POST",
             // Resend: they may already have a pending invite, e.g. one sent from Contacts.
             body: JSON.stringify({ email: result.inviteEmail, role: "member", resend: true }),
           });
           success(`Portal invite sent to ${result.inviteEmail}`);
-          track("client_invited", { source: "won" });
+          // A renewal is the same invite again, so only a first one is counted.
+          if (!renewal) trackUmamiOnly("client_invited", { source: "won" });
           notifyInviteSent();
         } catch (err) {
           console.error(err);

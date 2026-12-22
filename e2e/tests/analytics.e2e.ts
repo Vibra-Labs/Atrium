@@ -79,6 +79,14 @@ async function stubGtmContainer(page: Page): Promise<void> {
   });
 }
 
+/** A GTM container that is loaded and records what it is told, alongside Umami. */
+async function stubDataLayer(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    window.google_tag_manager = {};
+    window.dataLayer = [];
+  });
+}
+
 /**
  * Fills in the signup form on an already-loaded /signup and submits it. The
  * agency name is derived from `name`; only the email and password vary between
@@ -209,10 +217,7 @@ test.describe("Analytics instrumentation", () => {
     });
     expect(created.ok(), "the first signup must succeed for the second to clash").toBe(true);
 
-    await page.addInitScript(() => {
-      window.google_tag_manager = {};
-      window.dataLayer = [];
-    });
+    await stubDataLayer(page);
     await stubTracker(page);
     await page.goto("/signup");
 
@@ -245,6 +250,32 @@ async function createLead(page: Page, email: string): Promise<string> {
   return ((await res.json()) as { id: string }).id;
 }
 
+/** Creates a deal linked to the contact and returns its id. */
+async function createDeal(page: Page, contactId: string): Promise<string> {
+  const csrf: string = await getCsrfTokenFromContext(page.context());
+  const created = await page.request.post(`${API_URL}/api/projects`, {
+    data: { name: "Won event deal", potential: true },
+    headers: { "x-csrf-token": csrf },
+  });
+  expect(created.ok()).toBe(true);
+  const projectId: string = ((await created.json()) as { id: string }).id;
+  const linked = await page.request.post(`${API_URL}/api/contacts/${contactId}/projects/${projectId}`, {
+    headers: { "x-csrf-token": csrf },
+  });
+  expect(linked.ok(), await linked.text()).toBe(true);
+  return projectId;
+}
+
+/** Marks the deal won with portal access, which sends the client an invite. */
+async function winWithInvite(page: Page, projectId: string, email: string): Promise<void> {
+  await page.goto(`/dashboard/projects/${projectId}`);
+  await page.getByRole("button", { name: "Won" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel(/Invite to the portal now/).check();
+  await dialog.getByRole("button", { name: "Mark won" }).click();
+  await expect(page.getByText(`Portal invite sent to ${email}`)).toBeVisible({ timeout: 15000 });
+}
+
 function invitedEvents(events: TrackedEvent[]): TrackedEvent[] {
   return events.filter((e) => e.name === "client_invited");
 }
@@ -255,6 +286,7 @@ test.describe("Client invite events", () => {
     const email: string = `invite-event-${Date.now()}@test.local`;
     const id: string = await createLead(page, email);
     await stubTracker(page);
+    await stubDataLayer(page);
 
     await page.goto(`/dashboard/contacts/${id}`);
     await page.getByRole("button", { name: "Invite to portal" }).click();
@@ -267,6 +299,7 @@ test.describe("Client invite events", () => {
     await page.getByRole("button", { name: "Resend invite" }).click();
     await expect(page.getByText("Invitation renewed")).toBeVisible();
     expect(invitedEvents(await trackedEvents(page))).toHaveLength(1);
+    expect(await page.evaluate(() => window.dataLayer)).toEqual([]);
     await context.close();
   });
 
@@ -274,29 +307,35 @@ test.describe("Client invite events", () => {
     const { context, page } = await createOwner(browser, "won-event");
     const email: string = `won-event-${Date.now()}@test.local`;
     const contactId: string = await createLead(page, email);
-    const csrf: string = await getCsrfTokenFromContext(context);
-    const created = await page.request.post(`${API_URL}/api/projects`, {
-      data: { name: "Won event deal", potential: true },
-      headers: { "x-csrf-token": csrf },
-    });
-    expect(created.ok()).toBe(true);
-    const projectId: string = ((await created.json()) as { id: string }).id;
-    const linked = await page.request.post(`${API_URL}/api/contacts/${contactId}/projects/${projectId}`, {
-      headers: { "x-csrf-token": csrf },
-    });
-    expect(linked.ok(), await linked.text()).toBe(true);
+    const projectId: string = await createDeal(page, contactId);
     await stubTracker(page);
+    await stubDataLayer(page);
 
-    await page.goto(`/dashboard/projects/${projectId}`);
-    await page.getByRole("button", { name: "Won" }).click();
-    const dialog = page.getByRole("dialog");
-    await dialog.getByLabel(/Invite to the portal now/).check();
-    await dialog.getByRole("button", { name: "Mark won" }).click();
-    await expect(page.getByText(`Portal invite sent to ${email}`)).toBeVisible({ timeout: 15000 });
+    await winWithInvite(page, projectId, email);
 
     expect(invitedEvents(await trackedEvents(page))).toEqual([
       { name: "client_invited", data: { source: "won" } },
     ]);
+    // Only setup's first invite is an ad conversion.
+    expect(await page.evaluate(() => window.dataLayer)).toEqual([]);
+    await context.close();
+  });
+
+  test("winning a deal for a client with an open invite isn't counted again", async ({ browser }) => {
+    const { context, page } = await createOwner(browser, "won-renewal");
+    const email: string = `won-renewal-${Date.now()}@test.local`;
+    const contactId: string = await createLead(page, email);
+    const projectId: string = await createDeal(page, contactId);
+    const invited = await page.request.post(`${API_URL}/api/auth/organization/invite-member`, {
+      data: { email, role: "member" },
+      headers: { "x-csrf-token": await getCsrfTokenFromContext(context), origin: "http://localhost:3000" },
+    });
+    expect(invited.ok(), await invited.text()).toBe(true);
+    await stubTracker(page);
+
+    await winWithInvite(page, projectId, email);
+
+    expect(invitedEvents(await trackedEvents(page))).toEqual([]);
     await context.close();
   });
 });
@@ -319,6 +358,23 @@ test.describe("Plan checkout events", () => {
 
     await page.reload({ waitUntil: "networkidle" });
     expect(checkoutEvents(await trackedEvents(page))).toEqual([]);
+    await context.close();
+  });
+
+  test("a checkout is still counted when the tracker script is slow to load", async ({ browser }) => {
+    const { context, page } = await createOwner(browser, "checkout-slow");
+    await page.route("**/__e2e-tracker.js", async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+      await route.fulfill({
+        contentType: "application/javascript",
+        body: "window.__trackedEvents = []; window.umami = { track: (name, data) => window.__trackedEvents.push({ name, data }) };",
+      });
+    });
+
+    await page.goto("/dashboard/settings/billing?success=true&purchased=pro&source=billing");
+    await expect
+      .poll(async () => checkoutEvents(await trackedEvents(page)))
+      .toEqual([{ name: "plan_checkout_completed", data: { plan: "pro", source: "billing" } }]);
     await context.close();
   });
 

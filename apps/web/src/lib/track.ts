@@ -170,6 +170,15 @@ export function track(event: string, data?: TrackData): void {
 }
 
 /**
+ * Records `event` in Umami and never tells Google, for a call site whose event
+ * shares its name with an ad conversion but isn't one.
+ */
+export function trackUmamiOnly(event: string, data?: TrackData): void {
+  if (typeof window === "undefined") return;
+  sendToUmami(event, data);
+}
+
+/**
  * Fires `event`, then sends the browser to `url` once GTM reports that the
  * event's tags have run.
  *

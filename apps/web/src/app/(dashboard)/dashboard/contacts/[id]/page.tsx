@@ -4,8 +4,9 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { apiFetch } from "@/lib/api";
+import { findPendingInvite, type PendingInvite } from "@/lib/pending-invite";
 import { notifyInviteSent } from "@/lib/plan-offers";
-import { track } from "@/lib/track";
+import { trackUmamiOnly } from "@/lib/track";
 import { loadSubscription } from "@/lib/cached";
 import { useAppConfig } from "@/lib/app-config";
 import { useToast } from "@/components/toast";
@@ -19,7 +20,6 @@ import { Timeline } from "./timeline";
 import { ContactSidePanel } from "./contact-side-panel";
 import { EditContactModal } from "./edit-contact-modal";
 import { PortalAccess } from "./portal-access";
-import type { PendingInvite } from "./portal-access";
 import type { ContactDetail } from "./types";
 
 export default function ContactPage() {
@@ -64,12 +64,7 @@ export default function ContactPage() {
   // An open invitation for this contact, so its link can be copied when email isn't delivered.
   const loadPendingInvite = useCallback(async (email: string): Promise<void> => {
     try {
-      const invitations = await apiFetch<PendingInvite[]>("/clients/invitations");
-      const lower = email.toLowerCase();
-      // Only portal (client) invites: a pending staff invite must never be offered here.
-      setPendingInvite(
-        invitations.find((i) => !i.expired && i.role === "member" && i.email.toLowerCase() === lower) ?? null,
-      );
+      setPendingInvite(await findPendingInvite(email));
     } catch (err) {
       console.error(err);
     }
@@ -100,7 +95,7 @@ export default function ContactPage() {
       // The email may not go out (no provider, or the provider refused it); the copyable link always works.
       success(pendingInvite ? "Invitation renewed" : "Invitation created");
       // A renewal is the same invite again, so only a first one is counted.
-      if (!pendingInvite) track("client_invited", { source: "contact" });
+      if (!pendingInvite) trackUmamiOnly("client_invited", { source: "contact" });
       notifyInviteSent();
       refresh();
       await loadPendingInvite(contact.email);

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { track, trackThenNavigate, setDemoAnalytics } from "./track";
+import { track, trackThenNavigate, trackUmamiOnly, setDemoAnalytics } from "./track";
 
 type TrackedData = Record<string, string | number | boolean>;
 
@@ -405,5 +405,19 @@ describe("track on the demo deployment", () => {
     trackThenNavigate("signup_completed", { plan: "pro" }, "/setup");
 
     expect(hrefs).toEqual(["/setup"]);
+  });
+});
+
+describe("trackUmamiOnly", () => {
+  it("records an ad conversion's event in Umami without telling Google", () => {
+    const { win, sent } = umamiWindow();
+    const pushed: unknown[] = [];
+    Object.assign(win, { google_tag_manager: {}, dataLayer: pushed });
+    (globalThis as { window?: unknown }).window = win;
+
+    trackUmamiOnly("client_invited", { source: "won" });
+
+    expect(sent).toEqual([["client_invited", { source: "won" }]]);
+    expect(pushed).toEqual([]);
   });
 });

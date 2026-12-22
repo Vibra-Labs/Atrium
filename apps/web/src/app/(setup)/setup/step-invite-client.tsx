@@ -35,7 +35,7 @@ export function StepInviteClient({ onNext, onBack }: StepInviteClientProps) {
         method: "POST",
         body: JSON.stringify({ email: email.trim(), role: "member" }),
       });
-      // The contact page and winning a deal send the same event with their own source.
+      // The contact page and winning a deal send this too, but only to Umami: setup's is the ad conversion.
       track("client_invited", { source: "setup" });
       setInvited(true);
 

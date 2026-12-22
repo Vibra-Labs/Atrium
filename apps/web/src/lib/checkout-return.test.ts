@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { checkoutReturnQuery, trackCheckoutCompleted } from "./checkout-return";
 
 type TrackedData = Record<string, string | number | boolean>;
@@ -16,8 +16,15 @@ function recordUmami(): Sent[] {
   return sent;
 }
 
+function setDocument(readyState: DocumentReadyState): void {
+  (globalThis as { document?: unknown }).document = { readyState };
+}
+
+beforeEach(() => setDocument("complete"));
+
 afterEach(() => {
   delete (globalThis as { window?: unknown }).window;
+  delete (globalThis as { document?: unknown }).document;
 });
 
 describe("checkoutReturnQuery", () => {
@@ -39,6 +46,25 @@ describe("trackCheckoutCompleted", () => {
     trackCheckoutCompleted("free", "billing");
     trackCheckoutCompleted(null, "billing");
     expect(sent.map((s) => s.data)).toEqual([{ source: "billing" }, { source: "billing" }, { source: "billing" }]);
+  });
+
+  it("waits for the page to load, since Umami's deferred script may not have run yet", () => {
+    const sent: Sent[] = [];
+    const onLoad: Array<() => void> = [];
+    const win: Record<string, unknown> = {
+      addEventListener: (type: string, listener: () => void) => {
+        if (type === "load") onLoad.push(listener);
+      },
+    };
+    (globalThis as { window?: unknown }).window = win;
+    setDocument("interactive");
+
+    trackCheckoutCompleted("pro", "billing");
+    expect(onLoad).toHaveLength(1);
+
+    win.umami = { track: (event: string, data?: TrackedData) => sent.push({ event, data }) };
+    onLoad.forEach((listener) => listener());
+    expect(sent).toEqual([{ event: "plan_checkout_completed", data: { plan: "pro", source: "billing" } }]);
   });
 
   it("is not told to Google", () => {

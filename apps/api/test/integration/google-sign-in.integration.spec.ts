@@ -36,8 +36,8 @@ const config = {
 const mail = { send: async () => undefined } as unknown as MailService;
 const billing = { initializeFreePlan: async () => undefined } as unknown as BillingService;
 
-function makeAuth(): AuthService {
-  return new AuthService(config, prisma, mail, billing, {} as never, {} as never, {} as never);
+function makeAuth(db: PrismaService = prisma): AuthService {
+  return new AuthService(config, db, mail, billing, {} as never, {} as never, {} as never);
 }
 
 interface GoogleProfile {
@@ -255,15 +255,14 @@ describe("Google sign-in", () => {
   it("ends the grant at Google when it refuses a sign-in, so the next one brings a refresh token", async () => {
     const service: AuthService = makeAuth();
     await prisma.user.create({
-      data: { id: "u-later", name: "Later", email: "later@gmail.com", emailVerified: false },
+      data: { id: "u-later", name: "Later", email: "later@agency.test", emailVerified: true },
     });
-    stubGoogle({ sub: "g-9", email: "later@gmail.com", email_verified: true, name: "Later" }, "rt-refused");
+    stubGoogle({ sub: "g-9", email: "later@agency.test", email_verified: true, name: "Later" }, "rt-refused");
     expect((await signInWithGoogle(service)).signedIn).toBe(false);
     expect(revokedAtGoogle).toEqual(["rt-refused"]);
 
-    // Confirmed since: Google asks for consent again and hands over a new token.
-    await prisma.user.update({ where: { id: "u-later" }, data: { emailVerified: true } });
-    stubGoogle({ sub: "g-9", email: "later@gmail.com", email_verified: true, name: "Later" }, "rt-9");
+    // On Google Workspace since: Google asks for consent again and hands over a new token.
+    stubGoogle({ sub: "g-9", email: "later@agency.test", email_verified: true, name: "Later", hd: "agency.test" }, "rt-9");
     expect((await signInWithGoogle(service)).signedIn).toBe(true);
     const account = await prisma.account.findFirstOrThrow({ where: { userId: "u-later", providerId: "google" } });
     expect(await service.decryptProviderToken(account.refreshToken!)).toBe("rt-9");
@@ -277,16 +276,163 @@ describe("Google sign-in", () => {
     expect(revokedAtGoogle).toEqual(["rt-10"]);
   });
 
-  it("won't link to an account whose email was never confirmed", async () => {
-    // Someone could have registered this address without owning it.
-    await prisma.user.create({
-      data: { id: "u-unverified", name: "Squatter", email: "victim@example.test", emailVerified: false },
+  describe("on an account whose email was never confirmed", () => {
+    const PASSWORD = "squatter-password-1";
+
+    /** Someone registers the address with a password, and stays signed in. */
+    async function squat(service: AuthService, email: string): Promise<{ userId: string; cookie: string }> {
+      const res: Response = await service.handleRequest(
+        new Request(`${API}/api/auth/sign-up/email`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Origin: WEB },
+          body: JSON.stringify({ name: "Squatter", email, password: PASSWORD }),
+        }),
+      );
+      expect(res.status).toBe(200);
+      const user = await prisma.user.findFirstOrThrow({ where: { email } });
+      expect(user.emailVerified).toBe(false);
+      await prisma.user.update({ where: { id: user.id }, data: { twoFactorEnabled: true } });
+      await prisma.twoFactor.create({ data: { id: `tf-${user.id}`, userId: user.id, secret: "s", backupCodes: "b" } });
+      return { userId: user.id, cookie: cookiesOf(res) };
+    }
+
+    async function passwordSignIn(service: AuthService, email: string): Promise<number> {
+      const res: Response = await service.handleRequest(
+        new Request(`${API}/api/auth/sign-in/email`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Origin: WEB },
+          body: JSON.stringify({ email, password: PASSWORD }),
+        }),
+      );
+      return res.status;
+    }
+
+    async function sessionUser(service: AuthService, cookie: string): Promise<string | null> {
+      const res: Response = await service.handleRequest(
+        new Request(`${API}/api/auth/get-session`, { headers: { Cookie: cookie } }),
+      );
+      return ((await res.json()) as { user?: { id: string } } | null)?.user?.id ?? null;
+    }
+
+    it("lets Google win: links it, confirms the email and removes every earlier way in", async () => {
+      const service: AuthService = makeAuth();
+      const { userId, cookie } = await squat(service, "victim@gmail.com");
+      expect(await sessionUser(service, cookie)).toBe(userId);
+
+      stubGoogle({ sub: "g-3", email: "victim@gmail.com", email_verified: true, name: "Victim" }, "rt-3");
+      const result = await signInWithGoogle(service);
+
+      expect(result.signedIn).toBe(true);
+      // The landing page explains why the password is gone.
+      expect(result.location).toBe(`${WEB}/dashboard?credentialsReset=1`);
+      expect(await sessionUser(service, result.cookie)).toBe(userId);
+      const user = await prisma.user.findUniqueOrThrow({
+        where: { id: userId },
+        include: { accounts: true, sessions: true },
+      });
+      expect(user).toMatchObject({ emailVerified: true, twoFactorEnabled: false });
+      expect(user.accounts.map((a) => [a.providerId, a.accountId])).toEqual([["google", "g-3"]]);
+      expect(user.sessions).toHaveLength(1);
+      expect(await prisma.twoFactor.count({ where: { userId } })).toBe(0);
+      expect(await sessionUser(service, cookie)).toBeNull();
+      expect(await passwordSignIn(service, "victim@gmail.com")).toBe(401);
+      expect(revokedAtGoogle).toEqual([]);
+
+      // A second sign-in is an ordinary one.
+      expect((await signInWithGoogle(service)).location).toBe(`${WEB}/dashboard`);
     });
-    stubGoogle({ sub: "g-3", email: "victim@example.test", email_verified: true, name: "Victim" });
-    const result = await signInWithGoogle(makeAuth());
-    expect(result.signedIn).toBe(false);
-    expect(result.location).toContain("error=");
-    expect(await prisma.account.count({ where: { userId: "u-unverified" } })).toBe(0);
+
+    it("removes them too when the page posts Google's id token instead of redirecting", async () => {
+      const service: AuthService = makeAuth();
+      const { userId, cookie } = await squat(service, "token@gmail.com");
+      const context = await service.auth.$context;
+      const google = context.socialProviders.find((p: { id: string }) => p.id === "google")!;
+      // Stands in for checking the signature against Google's keys.
+      google.options = { ...google.options, verifyIdToken: async () => true };
+      const idToken: string = `${base64url({ alg: "RS256", typ: "JWT" })}.${base64url({
+        sub: "g-11", email: "token@gmail.com", email_verified: true, name: "Token",
+      })}.c2ln`;
+      const res: Response = await service.handleRequest(
+        new Request(`${API}/api/auth/sign-in/social`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Origin: WEB },
+          body: JSON.stringify({ provider: "google", idToken: { token: idToken } }),
+        }),
+      );
+      expect(res.status).toBe(200);
+      expect(await prisma.account.findMany({ where: { userId }, select: { providerId: true } })).toEqual([{ providerId: "google" }]);
+      expect(await sessionUser(service, cookie)).toBeNull();
+      expect(await passwordSignIn(service, "token@gmail.com")).toBe(401);
+    });
+
+    it("still refuses a personal Google account on another domain, and leaves the account alone", async () => {
+      const service: AuthService = makeAuth();
+      const { userId, cookie } = await squat(service, "solo@agency.test");
+      stubGoogle({ sub: "g-12", email: "solo@agency.test", email_verified: true, name: "Solo" });
+      const result = await signInWithGoogle(service);
+      expect(result.signedIn).toBe(false);
+      expect(result.location.toLowerCase()).toContain("error=account_not_linked");
+      expect(await sessionUser(service, cookie)).toBe(userId);
+      const user = await prisma.user.findUniqueOrThrow({ where: { id: userId }, include: { accounts: true } });
+      expect(user.emailVerified).toBe(false);
+      expect(user.accounts.map((a) => a.providerId)).toEqual(["credential"]);
+    });
+
+    it("signs nobody in and leaves the email unconfirmed when the clean-up fails, and a retry finishes it", async () => {
+      let dbDown: boolean = false;
+      // Fails only the clean-up, the one caller that passes a list of operations.
+      const flaky: PrismaService = new Proxy(prisma, {
+        get(target: PrismaService, key: string | symbol): unknown {
+          const value: unknown = Reflect.get(target, key);
+          if (key !== "$transaction") return value;
+          return (work: unknown, options?: never): unknown =>
+            dbDown && Array.isArray(work) ? Promise.reject(new Error("db down")) : target.$transaction(work as never, options);
+        },
+      });
+      const service: AuthService = makeAuth(flaky);
+      const { userId } = await squat(service, "retry@gmail.com");
+      stubGoogle({ sub: "g-13", email: "retry@gmail.com", email_verified: true, name: "Retry" });
+      dbDown = true;
+      const failed = await signInWithGoogle(service);
+      dbDown = false;
+      expect(failed.location).toStartWith(`${WEB}/login?via=google&error=EMAIL_PROOF_FAILED`);
+      expect(await sessionUser(service, failed.cookie)).toBeNull();
+      expect((await prisma.user.findUniqueOrThrow({ where: { id: userId } })).emailVerified).toBe(false);
+
+      expect((await signInWithGoogle(service)).signedIn).toBe(true);
+      expect(await prisma.account.findMany({ where: { userId }, select: { providerId: true } })).toEqual([{ providerId: "google" }]);
+      expect(await passwordSignIn(service, "retry@gmail.com")).toBe(401);
+    });
+
+    it("never confirms the email with the old password still working, even when the sign-in breaks right after", async () => {
+      let dbDown: boolean = false;
+      const flaky: PrismaService = new Proxy(prisma, {
+        get(target: PrismaService, key: string | symbol): unknown {
+          if (key === "session" && dbDown) {
+            return new Proxy(target.session, {
+              get: (sessions: typeof target.session, method: string | symbol): unknown =>
+                method === "create" ? () => Promise.reject(new Error("db down")) : Reflect.get(sessions, method),
+            });
+          }
+          return Reflect.get(target, key);
+        },
+      });
+      const service: AuthService = makeAuth(flaky);
+      const { userId, cookie } = await squat(service, "crash@gmail.com");
+      await prisma.pushSubscription.create({
+        data: { userId, organizationId: "org-x", endpoint: "https://push.example.test/squatter", p256dh: "k", auth: "a" },
+      });
+      stubGoogle({ sub: "g-14", email: "crash@gmail.com", email_verified: true, name: "Crash" });
+      dbDown = true;
+      const failed = await signInWithGoogle(service).catch(() => null);
+      dbDown = false;
+      expect(failed?.signedIn ?? false).toBe(false);
+
+      expect((await signInWithGoogle(service)).signedIn).toBe(true);
+      expect(await passwordSignIn(service, "crash@gmail.com")).toBe(401);
+      expect(await sessionUser(service, cookie)).toBeNull();
+      expect(await prisma.pushSubscription.count({ where: { userId } })).toBe(0);
+    });
   });
 
   it("refuses a new Google user when signups are disabled", async () => {

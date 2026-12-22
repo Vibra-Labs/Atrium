@@ -9,6 +9,7 @@ export type UnprovenAccessClient = Pick<
   | "twoFactor"
   | "user"
   | "apiKey"
+  | "pushSubscription"
   | "mcpGrant"
   | "mcpPendingGrant"
   | "oauthAccessToken"
@@ -33,19 +34,22 @@ export interface KeptAccess {
   sessionToken: string | null;
   /** True when the proof was setting the password (a password reset), which then stays. */
   password: boolean;
+  /** Google's id for the account that did the proving, which then stays linked; null for any other proof. */
+  googleId: string | null;
 }
 
 /**
  * Removes every way into an account whose email address has just been proven
  * for the first time, keeping only what the proof itself set up (see
  * KeptAccess): passwords, Google sign-ins, other sessions, passkeys, the authenticator app,
- * API keys and connected MCP apps.
+ * API keys, connected MCP apps and browser notifications.
  *
  * Whoever holds an invite link (or simply knows the address) can create the
  * account first and set all of these up. When the real person later proves
  * the inbox is theirs, by a magic link, a verify-email link opened away from
- * the browser that signed up, or an emailed password reset link, anything set
- * up before that may belong to someone else.
+ * the browser that signed up, an emailed password reset link, or a Google
+ * sign-in Google vouches for, anything set up before that may belong to
+ * someone else.
  *
  * Second factors go too: the account never had a proven owner, so a factor on
  * it proves nothing, and leaving an attacker's TOTP would lock the real person
@@ -62,9 +66,15 @@ export async function revokeUnprovenAccess(
     await prisma.$transaction([
       // An empty id list matches no row, so a kept password stays.
       prisma.account.deleteMany({ where: keep.password ? { id: { in: [] } } : { userId, providerId: "credential" } }),
-      // A Google account only signs in to an unproven account when Google couldn't
-      // vouch for the address (googleVouchesForEmail), so it may be a previous owner's.
-      prisma.account.deleteMany({ where: { userId, providerId: { not: "credential" } } }),
+      // A Google account linked before the proof is one Google couldn't vouch for
+      // (googleVouchesForEmail), so it may be a previous owner's.
+      prisma.account.deleteMany({
+        where: {
+          userId,
+          providerId: { not: "credential" },
+          ...(keep.googleId ? { NOT: { providerId: "google", accountId: keep.googleId } } : {}),
+        },
+      }),
       prisma.session.deleteMany({
         where: keep.sessionToken ? { userId, token: { not: keep.sessionToken } } : { userId },
       }),
@@ -76,6 +86,8 @@ export async function revokeUnprovenAccess(
       prisma.mcpPendingGrant.deleteMany({ where: { userId } }),
       prisma.oauthAccessToken.deleteMany({ where: { userId } }),
       prisma.oauthRefreshToken.deleteMany({ where: { userId } }),
+      // Or a browser that subscribed earlier would keep getting the account's notifications.
+      prisma.pushSubscription.deleteMany({ where: { userId } }),
     ]);
   return {
     passwords: passwords.count,
@@ -123,11 +135,11 @@ export function firstProofErrorUrl(
   }
 }
 
-/** Query flag a verify-email redirect carries when the account's earlier sign-in methods were just removed. */
+/** Query flag a verify-email or Google sign-in redirect carries when the account's earlier sign-in methods were just removed. */
 export const CREDENTIALS_RESET_PARAM: string = "credentialsReset";
 
 /**
- * The verify-email redirect `location` with `credentialsReset=1` added, so
+ * The redirect `location` with `credentialsReset=1` added, so
  * the page it lands on can explain that sign-in methods set up before the
  * confirmation are gone. Only for a redirect back to the web app (`webOrigin`,
  * or a path on the same site) that is not already an error redirect; null

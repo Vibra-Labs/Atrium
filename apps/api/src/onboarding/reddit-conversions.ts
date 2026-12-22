@@ -113,7 +113,6 @@ export class RedditConversionsService {
     if (this.config.get("DEMO_MODE") === "true") return;
 
     try {
-      const testId: string | undefined = this.config.get("REDDIT_CONVERSIONS_TEST_ID") || undefined;
       const res: Response = await this.fetchFn(`${API_BASE}/${encodeURIComponent(pixelId)}/conversion_events`, {
         method: "POST",
         signal: AbortSignal.timeout(TIMEOUT_MS),
@@ -121,7 +120,7 @@ export class RedditConversionsService {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ data: { ...(testId ? { test_id: testId } : {}), events: [event] } }),
+        body: JSON.stringify({ data: { events: [event] } }),
       });
       if (!res.ok) {
         const detail: string = await res.text().catch(() => "");

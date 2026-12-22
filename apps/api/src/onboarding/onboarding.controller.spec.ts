@@ -367,6 +367,15 @@ describe("OnboardingController workspace for a signed-in user without one", () =
     });
   });
 
+  // The browser gives the Reddit pixel the same id, so Reddit counts the signup once.
+  it("uses the browser's conversion id when one is sent", async () => {
+    const { controller, req, sendSignup } = setup();
+    const attribution = { rdt_cid: "click-abc" };
+    const conversionId = "0b6f1c1e-8a4e-4f2a-9d1e-6f0c2b7a9e11";
+    await controller.createWorkspace(req, { orgName: "Gee Studio", attribution, conversionId }, makeRes(), "Mozilla/5.0");
+    expect(sendSignup).toHaveBeenCalledWith(expect.objectContaining({ conversionId, email: undefined }));
+  });
+
   it("drops the cached session, which still has no workspace", async () => {
     const { controller, req, cache } = setup();
     await controller.createWorkspace(req, { orgName: "Gee Studio" }, makeRes());

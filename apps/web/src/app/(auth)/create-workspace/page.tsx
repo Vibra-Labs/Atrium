@@ -6,7 +6,7 @@ import { ApiError, apiFetch } from "@/lib/api";
 import { safeNextPath } from "@/lib/magic-link";
 import { rememberSignupAttribution } from "@/lib/signup-attribution";
 import type { SignupAttribution } from "@/lib/signup-attribution";
-import { track } from "@/lib/track";
+import { trackThenNavigate } from "@/lib/track";
 
 interface WorkspaceStatus {
   hasWorkspace: boolean;
@@ -58,6 +58,10 @@ export default function CreateWorkspacePage(): React.ReactElement {
     e.preventDefault();
     setLoading(true);
     setError("");
+    // Sent to the server and to the ad pixel, as on the signup page, so Reddit
+    // counts a signup both report once. randomUUID needs HTTPS or localhost.
+    const conversionId: string | undefined =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : undefined;
     try {
       const attribution: SignupAttribution = storedAttribution();
       await apiFetch("/onboarding/workspace", {
@@ -65,10 +69,15 @@ export default function CreateWorkspacePage(): React.ReactElement {
         body: JSON.stringify({
           orgName: orgName.trim(),
           ...(Object.keys(attribution).length > 0 ? { attribution } : {}),
+          ...(conversionId ? { conversionId } : {}),
         }),
       });
-      track("signup_completed", { method: "google" });
-      window.location.href = destination();
+      // Waits for the ad tags to fire: leaving at once would lose the conversion.
+      trackThenNavigate(
+        "signup_completed",
+        { method: "google", ...(conversionId ? { conversion_id: conversionId } : {}) },
+        destination(),
+      );
     } catch (err) {
       // Already in a workspace (a second tab, or an invite accepted meanwhile): carry on there.
       if (err instanceof ApiError && err.status === 409) {

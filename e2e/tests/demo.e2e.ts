@@ -151,6 +151,22 @@ test.describe("public demo", () => {
     await expect(page.getByText(/Lumen Coffee/).first()).toBeVisible();
   });
 
+  test("a demo visitor can sign up for a workspace of their own", async ({ page }) => {
+    await page.goto("/demo");
+    await page.waitForURL("**/dashboard", { timeout: 20000 });
+
+    await page.goto("/signup");
+    await page.getByLabel("Your Name").fill("Demo Convert");
+    await page.getByLabel("Agency / Company Name").fill(`Demo Convert ${Date.now()}`);
+    await page.getByLabel("Email").fill(`demo-convert-${Date.now()}@test.local`);
+    await page.getByLabel("Password", { exact: true }).fill("TestPass123!");
+    await page.getByRole("button", { name: "Create Account" }).click();
+
+    await page.waitForURL("**/setup", { timeout: 20000 });
+    const session = await (await page.request.get(`${API}/api/auth/get-session`)).json();
+    expect(session.user.email).toMatch(/^demo-convert-/);
+  });
+
   test("the entry endpoint is not a GET, so link previews cannot spend sessions", async ({
     request,
   }) => {

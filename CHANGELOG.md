@@ -2,6 +2,16 @@
 
 All notable changes to Atrium will be documented in this file.
 
+## [1.20.1] — 2026-12-22
+
+### Changed
+
+- **Continue with Google works on accounts with an unconfirmed email** — For Gmail and Google Workspace addresses, signing in with Google now confirms the email and links the account instead of showing an error. The old password and any other way in set up before then are removed, in case someone else registered the address. You can set a new password in your settings.
+
+### Fixed
+
+- **Signing in or up after trying the demo** — A browser still signed in to the public demo got "That's turned off in the demo." on every sign-in, signup and password reset form. Only servers running demo mode were affected.
+
 ## [1.20.0] — 2026-12-22
 
 ### Added

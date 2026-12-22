@@ -14,6 +14,7 @@ import {
 import { ConfigService } from "@nestjs/config";
 import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
+import { decryptOAuthToken } from "better-auth/oauth2";
 import { organization, magicLink, twoFactor } from "better-auth/plugins";
 import { mcp } from "@better-auth/mcp";
 import { passkey } from "@better-auth/passkey";
@@ -48,6 +49,9 @@ import { hashOAuthToken, mcpOAuthUnavailableReason, mcpResourceUrl } from "../co
 import { isPrivilegedRole } from "../common/helpers/privileged-role";
 import { passkeyRelyingParty, passkeyUnavailableReason } from "../common/helpers/passkeys";
 import { SendLimiter } from "./send-limiter";
+import { googleCredentials, googleProfile, googleVouchesForEmail, keepOnlyRefreshToken, revokeGoogleToken } from "./google";
+import type { GoogleCredentials } from "./google";
+import type { GoogleProfile } from "better-auth/social-providers";
 import { SessionCache } from "./session-cache";
 import { credentialsResetLocation, firstProofErrorUrl, revokeUnprovenAccess } from "./unproven-access";
 import type { RevokedAccess } from "./unproven-access";
@@ -105,6 +109,12 @@ interface FirstEmailProof {
   unprovenUserId: string | null;
   /** The token a /reset-password request used; read by onPasswordReset (see proveEmailByPasswordReset). */
   resetToken: string | null;
+}
+
+/** What Google granted during this request's callback. See endRefusedGoogleGrant. */
+interface GoogleGrant {
+  token: string | null;
+  googleId: string | null;
 }
 
 /** Endpoints that add a way to sign in, refused until the email is confirmed (see needsEmailProof). */
@@ -170,6 +180,7 @@ export class AuthService {
   private readonly adminResetStorage = new AsyncLocalStorage<AdminResetContext>();
   private readonly magicLinkCapture = new AsyncLocalStorage<MagicLinkCapture>();
   private readonly firstEmailProof = new AsyncLocalStorage<FirstEmailProof>();
+  private readonly googleGrant = new AsyncLocalStorage<GoogleGrant>();
   private readonly emailRenderer = new EmailRenderer();
   private readonly magicLinkEmails = new SendLimiter(MAGIC_LINK_EMAILS_PER_WINDOW, MAGIC_LINK_EMAIL_WINDOW_MS);
 
@@ -368,6 +379,7 @@ export class AuthService {
 
     // Cast: better-auth >=1.6 makes Auth<Options> invariant, so the concrete
     // instance no longer assigns to the default-typed field.
+    const google: GoogleCredentials | null = googleCredentials(this.config);
     this.auth = betterAuth({
       database: prismaAdapter(this.prisma, { provider: "postgresql" }),
       secret: betterAuthSecret,
@@ -384,6 +396,43 @@ export class AuthService {
           passkeyVerifiedAt: { type: "date", required: false, input: false },
         },
       },
+      // Only when the operator configured their own Google OAuth client. Linking to an
+      // existing account keeps Better Auth's defaults: Google must vouch for the email
+      // (googleVouchesForEmail: Gmail or Google Workspace only), and the local account's
+      // email must be confirmed. A Google session doesn't count as a second factor: a
+      // user with 2FA is still asked for their code.
+      // Google's refresh token is stored encrypted with the auth secret.
+      account: { encryptOAuthTokens: true },
+      socialProviders: google
+        ? {
+            google: {
+              clientId: google.clientId,
+              clientSecret: google.clientSecret,
+              prompt: "select_account",
+              // A refresh token, so GoogleGrantCheckTask can notice a deleted or suspended Google account.
+              accessType: "offline",
+              // Better Auth's own, plus the vouching rule and a note of the grant (see endRefusedGoogleGrant).
+              getUserInfo: async (tokens) => {
+                if (!tokens.idToken) return null;
+                const profile: GoogleProfile = googleProfile(tokens.idToken);
+                const grant: GoogleGrant | undefined = this.googleGrant.getStore();
+                if (grant) {
+                  grant.token = tokens.refreshToken ?? tokens.accessToken ?? null;
+                  grant.googleId = profile.sub;
+                }
+                return {
+                  user: {
+                    name: profile.name,
+                    email: profile.email,
+                    image: profile.picture,
+                    emailVerified: googleVouchesForEmail(profile),
+                  },
+                  data: profile,
+                };
+              },
+            },
+          }
+        : {},
       rateLimit: {
         // Dynamic client registration is unauthenticated by design, so cap it
         // well below the global default.
@@ -392,6 +441,22 @@ export class AuthService {
         },
       },
       databaseHooks: {
+        // Only Google's refresh token is kept, encrypted, for the daily check (see keepOnlyRefreshToken).
+        account: {
+          create: { before: async (account) => ({ data: keepOnlyRefreshToken(account) }) },
+          update: { before: async (account) => ({ data: keepOnlyRefreshToken(account) }) },
+          delete: {
+            // Unlinking Google also ends Atrium's grant at Google.
+            after: async (account, ctx) => {
+              if (account.providerId !== "google" || !account.refreshToken || !ctx) return;
+              try {
+                await revokeGoogleToken(await decryptOAuthToken(account.refreshToken, ctx.context));
+              } catch (err) {
+                this.logger.error(`Could not revoke the Google grant of account ${account.id}: ${err instanceof Error ? err.message : String(err)}`);
+              }
+            },
+          },
+        },
         user: {
           create: {
             // Every route that can mint a user funnels through here: the
@@ -402,11 +467,17 @@ export class AuthService {
                 // Two reasons land here, and telling an operator "signups are
                 // disabled" while signups are open would send them to the
                 // wrong setting entirely.
-                throw new APIError("FORBIDDEN", {
-                  message: isDemoDomainAddress(user.email)
-                    ? "That address is reserved for the public demo and cannot be registered."
-                    : "Signups are disabled on this instance. Ask the workspace owner for an invitation.",
-                });
+                // A code, so the Google callback redirects to the error page with it
+                // instead of answering with bare JSON on the API's address.
+                throw new APIError("FORBIDDEN", isDemoDomainAddress(user.email)
+                  ? {
+                      message: "That address is reserved for the public demo and cannot be registered.",
+                      code: "DEMO_ADDRESS_RESERVED",
+                    }
+                  : {
+                      message: "Signups are disabled on this instance. Ask the workspace owner for an invitation.",
+                      code: "SIGNUP_DISABLED",
+                    });
               }
               return { data: user };
             },
@@ -890,8 +961,33 @@ export class AuthService {
     return stampFor({ path, currentSecondFactor, userHasTotp, sameUser });
   }
 
-  async handleRequest(request: Request) {
-    return this.firstEmailProof.run({ unprovenUserId: null, resetToken: null }, () => this.auth.handler(request));
+  async handleRequest(request: Request): Promise<Response> {
+    const grant: GoogleGrant = { token: null, googleId: null };
+    const response: Response = await this.googleGrant.run(grant, () =>
+      this.firstEmailProof.run({ unprovenUserId: null, resetToken: null }, () => this.auth.handler(request)),
+    );
+    await this.endRefusedGoogleGrant(grant, response);
+    return response;
+  }
+
+  /**
+   * Google sends a refresh token only when the person consents, so a refused
+   * sign-in would use it up and a later one that works would have none for
+   * GoogleGrantCheckTask. Ending the grant makes Google ask again next time.
+   * Not when the Google account is already linked: its stored token would die too.
+   */
+  private async endRefusedGoogleGrant(grant: GoogleGrant, response: Response): Promise<void> {
+    if (!grant.token || !grant.googleId) return;
+    const location: string = response.headers.get("location") ?? "";
+    if (response.status < 400 && !/[?&]error=/.test(location)) return;
+    try {
+      const linked: number = await this.prisma.account.count({
+        where: { providerId: "google", accountId: grant.googleId },
+      });
+      if (linked === 0) await revokeGoogleToken(grant.token);
+    } catch (err) {
+      this.logger.error(`Could not end a refused Google grant: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   /** Refuses adding a passkey, authenticator app or API key until the email is confirmed. See needsEmailProof. */
@@ -1009,7 +1105,7 @@ export class AuthService {
       this.sessionCache.deleteUser(userId);
       this.logger.warn(
         `First proof of email (${via}) for an unverified account (${userId}); removed ` +
-          `${revoked.passwords} password(s), ${revoked.sessions} other session(s), ${revoked.passkeys} passkey(s), ` +
+          `${revoked.passwords} password(s), ${revoked.socialLinks} Google sign-in(s), ${revoked.sessions} other session(s), ${revoked.passkeys} passkey(s), ` +
           `${revoked.twoFactor} authenticator app(s), ${revoked.apiKeys} API key(s), ` +
           `${revoked.mcpGrants} connected app(s) and ${revoked.oauthTokens} OAuth token(s)`,
       );
@@ -1052,7 +1148,7 @@ export class AuthService {
       await this.prisma.user.update({ where: { id: user.id }, data: { emailVerified: true } });
       this.logger.warn(
         `First proof of email (/reset-password) for an unverified account (${user.id}); removed ` +
-          `${revoked.sessions} session(s), ${revoked.passkeys} passkey(s), ${revoked.twoFactor} authenticator app(s), ` +
+          `${revoked.socialLinks} Google sign-in(s), ${revoked.sessions} session(s), ${revoked.passkeys} passkey(s), ${revoked.twoFactor} authenticator app(s), ` +
           `${revoked.apiKeys} API key(s), ${revoked.mcpGrants} connected app(s) and ${revoked.oauthTokens} OAuth token(s)`,
       );
     } catch (err) {
@@ -1159,6 +1255,11 @@ export class AuthService {
    *   `organization/create` to every logged-in user, and a client of an
    *   agency has no business creating organizations on its deploy
    */
+  /** A provider token Better Auth stored encrypted (encryptOAuthTokens), in plain text. */
+  async decryptProviderToken(token: string): Promise<string> {
+    return decryptOAuthToken(token, await this.auth.$context);
+  }
+
   async mayCreateOrganization(userId: string): Promise<boolean> {
     if (this.config.get("ALLOW_SIGNUPS") === "false") return false;
 

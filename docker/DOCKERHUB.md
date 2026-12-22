@@ -131,6 +131,7 @@ environment:
 | `DATABASE_URL` | No | auto | PostgreSQL connection string (required when built-in DB is disabled) |
 | `DIRECT_URL` | No | — | Non-pooled connection used for schema sync, when `DATABASE_URL` points at a pooler such as PgBouncer |
 | `ALLOW_SIGNUPS` | No | `true` | Set to `false` to close public signup; invited users can still join |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | No | -- | Your own Google OAuth client, to offer "Continue with Google". Redirect URI: `<API_URL>/api/auth/callback/google` |
 | `STORAGE_PROVIDER` | No | `local` | File storage: `local`, `s3`, `minio`, or `r2` |
 | `UPLOAD_DIR` | No | `/app/uploads` | Directory for local file storage. If you change it, mount a volume at the new path, or uploads are saved inside the container and lost when it's recreated |
 | `S3_ENDPOINT` | No | — | S3-compatible endpoint URL |

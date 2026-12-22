@@ -183,6 +183,7 @@ If `REDDIT_ADS_ACCOUNT_ID` and `REDDIT_CONVERSIONS_TOKEN` are set, a signup
 that followed a Reddit ad click (it carries Reddit's `rdt_cid` click id) is
 reported to Reddit's Conversions API as a `SignUp`. Only the click id, a
 SHA-256 hash of the lowercased email, and the browser's user agent are sent.
+For a signup with Google, the email is left out.
 When such a workspace later pays for a plan, the payment is reported as a
 `Purchase` with the click id recorded at signup, the amount and currency, and a
 SHA-256 hash of the checkout email. Trials that take no payment are not sent.

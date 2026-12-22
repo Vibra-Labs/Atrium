@@ -104,3 +104,20 @@ export class SignupDto {
   @IsUUID()
   conversionId?: string;
 }
+
+/** "Name your workspace", for someone who signed in with Google and has none. */
+export class CreateWorkspaceDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(100)
+  orgName: string;
+
+  @IsOptional()
+  @IsString()
+  planSlug?: string;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => SignupAttributionDto)
+  attribution?: SignupAttributionDto;
+}

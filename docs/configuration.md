@@ -63,6 +63,8 @@ A failed test email says only what kind of failure it was (could not connect, lo
 
 | Variable | Default | Description |
 |---|---|---|
+| `GOOGLE_CLIENT_ID` | -- | Turns on "Continue with Google" together with `GOOGLE_CLIENT_SECRET`. Off unless both are set: no button, no request to Google. See [Google sign-in](#google-sign-in) |
+| `GOOGLE_CLIENT_SECRET` | -- | The secret of your Google OAuth client |
 | `MCP_OAUTH_ENABLED` | `true` | Allow MCP clients to connect by signing in (OAuth). Requires a public HTTPS URL. API keys work regardless |
 | `BILLING_ENABLED` | -- | Set to `true` to enable billing/plan gates, the Pro trial, trial emails and in-app plan offers (hosted only). Leave unset on self-hosted installs |
 | `REDDIT_ADS_ACCOUNT_ID` | -- | Reddit pixel id (`a2_...`), shown in Events Manager. With `REDDIT_CONVERSIONS_TOKEN`, reports signups from Reddit, and the plans those workspaces buy, to Reddit's Conversions API (hosted only). See [telemetry.md](telemetry.md) |
@@ -91,6 +93,16 @@ Trust only addresses that can't be reached by the public directly. Connections t
 **Split deployment** (`api.Dockerfile`, no Caddy). Set `TRUST_PROXY` to the number of proxies in front of the API: `1` for one reverse proxy, `2` for Cloudflare plus a reverse proxy. Or list their addresses (`TRUST_PROXY="loopback, 10.0.0.0/8"`). `TRUST_PROXY=true`, the old behaviour, trusts any `X-Forwarded-For` a client sends.
 
 > **Upgrading from v1.3 or earlier?** `BETTER_AUTH_URL` has been renamed to `API_URL`. The old name still works as a fallback but will be removed in a future release.
+
+### Google sign-in
+
+Optional. To offer "Continue with Google" on the login, signup and invitation pages:
+
+1. In Google Cloud Console, create an OAuth client of type **Web application** in your own project.
+2. Add the authorized redirect URI `<API_URL>/api/auth/callback/google`, for example `https://portal.example.com/api/auth/callback/google`.
+3. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` and restart.
+
+A new Google user names their workspace in one step and gets the same setup as an email signup. With `ALLOW_SIGNUPS=false`, only invited addresses can sign up with Google, and an invitation is accepted only by the Google account with the invited email. Google signs a user in to an existing account only when the account's email was already confirmed and Google vouches for the address: a Gmail address, or an account in a Google Workspace. A personal Google account made on another domain (say `alice@agency.com`) can outlive the mailbox, so it never links to an existing account, and a new account made with it starts with its email unconfirmed. A user with two-factor still enters their code after signing in with Google. Atrium asks Google only who the user is. It keeps one thing from Google, the refresh token, encrypted with the auth secret, and uses it once a day only to ask whether the Google account still stands: when Google says it was deleted or suspended, or the user removed Atrium's access, that user is signed out everywhere and the Google link is removed (their other sign-in methods still work). Removing the Google link also revokes Atrium's access at Google.
 
 ### Required for split deployments
 

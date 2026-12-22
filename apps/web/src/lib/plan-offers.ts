@@ -1,4 +1,5 @@
 import { apiFetch } from "@/lib/api";
+import { checkoutReturnQuery } from "@/lib/checkout-return";
 
 export type PlanOfferKind = "early" | "usage" | "trial_end" | "free";
 export type PlanOfferOutcome = "shown" | "dismissed" | "checkout";
@@ -58,7 +59,7 @@ export async function offerCheckout(planSlug: CheckoutPlan): Promise<void> {
     method: "POST",
     body: JSON.stringify({
       planSlug,
-      successUrl: `${window.location.origin}/dashboard/settings/billing?success=true`,
+      successUrl: `${window.location.origin}/dashboard/settings/billing?${checkoutReturnQuery(planSlug, "offer")}`,
       cancelUrl: window.location.href,
     }),
   });

@@ -33,12 +33,19 @@ const GTM_EVENTS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The only event data Google receives, allowlisted rather than filtered, so a
- * new field added to a call site can't start leaving the browser by accident.
- * `plan` is here because conversion value depends on it; nothing else about
- * the event matters to Ads.
+ * The only event data the ad tags receive, allowlisted rather than filtered, so
+ * a new field added to a call site can't start leaving the browser by accident.
+ * `plan` is here because conversion value depends on it, and `conversion_id`
+ * so a conversion the server also reports is counted once.
  */
-const GTM_DATA_KEYS: readonly string[] = ["plan"];
+const GTM_DATA_KEYS: readonly string[] = ["plan", "conversion_id"];
+
+/**
+ * Keys only the ad pixels need. `conversion_id` is a random id the server also
+ * sends to Reddit, so Reddit can count a signup reported by both once. It joins
+ * an ad conversion to an event, so it never goes to Umami.
+ */
+const GTM_ONLY_KEYS: readonly string[] = ["conversion_id"];
 
 /** How long to let GTM fire an event's tags before navigating anyway. */
 const NAVIGATE_TIMEOUT_MS: number = 1500;
@@ -64,8 +71,13 @@ function gtmLoaded(): boolean {
 }
 
 function sendToUmami(event: string, data?: TrackData): void {
+  let umamiData: TrackData | undefined = data;
+  if (data && GTM_ONLY_KEYS.some((key: string) => key in data)) {
+    umamiData = { ...data };
+    for (const key of GTM_ONLY_KEYS) delete umamiData[key];
+  }
   try {
-    window.umami?.track(event, data);
+    window.umami?.track(event, umamiData);
   } catch (err) {
     console.error("umami track failed", err);
   }
@@ -155,6 +167,15 @@ export function track(event: string, data?: TrackData): void {
 
   const entry: GtmEntry | null = gtmEntry(event, data);
   if (entry && gtmLoaded()) pushToDataLayer(entry);
+}
+
+/**
+ * Records `event` in Umami and never tells Google, for a call site whose event
+ * shares its name with an ad conversion but isn't one.
+ */
+export function trackUmamiOnly(event: string, data?: TrackData): void {
+  if (typeof window === "undefined") return;
+  sendToUmami(event, data);
 }
 
 /**

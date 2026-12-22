@@ -5,17 +5,43 @@ import { PaymentsSection } from "../system/payments-section";
 import { CurrencySection } from "../system/currency-section";
 import { useAppConfig } from "@/lib/app-config";
 import { CreditCard } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { checkoutSourceFrom, trackCheckoutCompleted } from "@/lib/checkout-return";
+
+interface CheckoutReturn {
+  success: boolean;
+  purchased: string | null;
+  source: string | null;
+}
+
+function readCheckoutReturn(): CheckoutReturn {
+  if (typeof window === "undefined") return { success: false, purchased: null, source: null };
+  const params: URLSearchParams = new URLSearchParams(window.location.search);
+  return { success: params.get("success") === "true", purchased: params.get("purchased"), source: params.get("source") };
+}
 
 export default function BillingPage(): React.ReactElement {
   const config = useAppConfig();
   const billingEnabled = config?.billingEnabled ?? false;
+  // Read once at mount: the query is cleared below, and the billing section may
+  // only mount after the app config loads.
+  const [checkout] = useState<CheckoutReturn>(readCheckoutReturn);
+  const counted = useRef<boolean>(false);
+
+  useEffect(() => {
+    if (!checkout.success || counted.current) return;
+    counted.current = true;
+    trackCheckoutCompleted(checkout.purchased, checkoutSourceFrom(checkout.source));
+    // Cleared so a refresh doesn't count the checkout again.
+    window.history.replaceState({}, "", window.location.pathname);
+  }, [checkout]);
 
   return (
     <div className="space-y-12 divide-y divide-[var(--border)]">
       {/* 1. Atrium Subscription & Plan Limits (if enabled on this deployment) */}
       {billingEnabled ? (
         <div>
-          <BillingSection />
+          <BillingSection checkoutSuccess={checkout.success} />
         </div>
       ) : (
         <div className="pb-2">

@@ -5,6 +5,7 @@ import { Check, Copy, Eye, KeyRound, UserX } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { copyToClipboard } from "@/lib/clipboard";
 import { formatLastSeen } from "@/lib/last-seen";
+import type { PendingInvite } from "@/lib/pending-invite";
 import { startPreview } from "@/lib/preview-mode";
 import { track } from "@/lib/track";
 import { useConfirm } from "@/components/confirm-modal";
@@ -12,14 +13,6 @@ import { useToast } from "@/components/toast";
 import { ResetLinkModal, usePasswordReset } from "@/components/password-reset-link";
 import { ResetTwoFactorButton } from "@/components/two-factor/reset-two-factor-button";
 import type { ContactDetail } from "./types";
-
-export interface PendingInvite {
-  email: string;
-  role: string | null;
-  expiresAt: string;
-  inviteLink: string;
-  expired: boolean;
-}
 
 interface Props {
   contact: ContactDetail;

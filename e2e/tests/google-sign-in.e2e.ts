@@ -31,6 +31,26 @@ test.describe("Google sign-in", () => {
     expect(googleRequests).toEqual([]);
   });
 
+  test("with Google on, signup starts with a choice and keeps the form behind email", async ({ page }) => {
+    await page.route("**/api/sign-in-options", (route) =>
+      route.fulfill({ json: { magicLink: true, passkey: true, google: true } }),
+    );
+    await page.goto(`${WEB_URL}/signup`);
+    const google = page.getByRole("button", { name: "Continue with Google" });
+    await expect(google).toBeVisible();
+    await expect(page.getByLabel("Password")).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Continue with email" }).click();
+    await expect(page.getByLabel("Your Name")).toBeFocused();
+    await expect(google).toBeHidden();
+    await page.getByLabel("Password").fill("abcdefgh");
+    await expect(page.getByText("Still needs an uppercase letter, a number, a special character.")).toBeVisible();
+
+    await page.getByRole("button", { name: "Other ways to sign up" }).click();
+    await expect(google).toBeVisible();
+    await expect(page.getByLabel("Password")).toHaveCount(0);
+  });
+
   test("a signed-in user with no workspace names one and lands in it", async ({ browser }) => {
     // What a Google signup leaves behind: an account and a session, but no workspace.
     const context: BrowserContext = await browser.newContext({ storageState: undefined });

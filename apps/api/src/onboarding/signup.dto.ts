@@ -1,5 +1,6 @@
-import { IsString, IsEmail, IsOptional, IsUUID, MinLength, MaxLength, Matches, ValidateNested } from "class-validator";
+import { IsIn, IsString, IsEmail, IsOptional, IsUUID, MinLength, MaxLength, Matches, ValidateNested } from "class-validator";
 import { Type } from "class-transformer";
+import { BILLING_INTERVALS, type BillingInterval } from "../billing/billing.dto";
 
 /** Must match MAX_ATTRIBUTION_LENGTH in apps/web/src/lib/signup-attribution.ts. */
 const MAX_ATTRIBUTION_LENGTH = 200;
@@ -91,6 +92,11 @@ export class SignupDto {
   @IsString()
   planSlug?: string;
 
+  /** With planSlug: how often to bill. Leaving it out means monthly. */
+  @IsOptional()
+  @IsIn(BILLING_INTERVALS)
+  interval?: BillingInterval;
+
   @IsOptional()
   @ValidateNested()
   @Type(() => SignupAttributionDto)
@@ -120,4 +126,9 @@ export class CreateWorkspaceDto {
   @ValidateNested()
   @Type(() => SignupAttributionDto)
   attribution?: SignupAttributionDto;
+
+  /** As on SignupDto: a random UUID the browser also gives the Reddit pixel. */
+  @IsOptional()
+  @IsUUID()
+  conversionId?: string;
 }

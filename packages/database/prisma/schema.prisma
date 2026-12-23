@@ -1008,25 +1008,27 @@ model DocumentAccessToken {
 // ─── Billing / Subscription tables ───
 
 model SubscriptionPlan {
-  id            String   @id @default(cuid())
-  name          String
-  slug          String   @unique
-  stripePriceId String?
-  priceMonthly  Int      @default(0) // cents
-  priceYearly   Int      @default(0) // cents
-  priceLifetime Int      @default(0) // cents
-  maxProjects   Int      @default(-1) // -1 = unlimited
-  maxStorageMb  Int      @default(-1)
-  maxMembers    Int      @default(-1)
-  maxClients    Int      @default(-1)
-  maxSeats      Int      @default(-1) // cap on total subscriptions for this plan
-  isRecurring   Boolean  @default(true)
-  features      String[] @default([])
-  description   String?
-  sortOrder     Int      @default(0)
-  isActive      Boolean  @default(true)
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  id                  String   @id @default(cuid())
+  name                String
+  slug                String   @unique
+  stripePriceId       String?
+  // Optional second Stripe price for a recurring plan billed once a year. Null hides the yearly choice.
+  stripeYearlyPriceId String?
+  priceMonthly        Int      @default(0) // cents
+  priceYearly         Int      @default(0) // cents
+  priceLifetime       Int      @default(0) // cents
+  maxProjects         Int      @default(-1) // -1 = unlimited
+  maxStorageMb        Int      @default(-1)
+  maxMembers          Int      @default(-1)
+  maxClients          Int      @default(-1)
+  maxSeats            Int      @default(-1) // cap on total subscriptions for this plan
+  isRecurring         Boolean  @default(true)
+  features            String[] @default([])
+  description         String?
+  sortOrder           Int      @default(0)
+  isActive            Boolean  @default(true)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
 
   subscriptions Subscription[]
 

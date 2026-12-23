@@ -23,6 +23,7 @@ import { Public } from "../common";
 import type { AuthenticatedRequest, AuthUser } from "../common";
 import { AuthService } from "../auth/auth.service";
 import { BillingService } from "../billing/billing.service";
+import type { BillingInterval } from "../billing/billing.dto";
 import { MailService } from "../mail/mail.service";
 import { CreateWorkspaceDto, SignupDto } from "./signup.dto";
 import type { SignupAttributionDto } from "./signup.dto";
@@ -35,6 +36,7 @@ interface WorkspaceDetails {
   emailFromGoogle?: boolean;
   orgName: string;
   planSlug?: string;
+  interval?: BillingInterval;
   attribution?: SignupAttributionDto;
   /** The browser's Reddit pixel id, so one signup isn't counted twice. */
   conversionId?: string;
@@ -366,6 +368,7 @@ export class OnboardingController {
           details.planSlug,
           successUrl,
           cancelUrl,
+          details.interval,
         );
         try {
           await this.planOffers.recordSignupCheckout(orgId);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { ValidationPipe, type BadRequestException } from "@nestjs/common";
-import { SignupDto } from "./signup.dto";
+import { CreateWorkspaceDto, SignupDto } from "./signup.dto";
 
 // The same options as the global pipe in main.ts.
 const pipe: ValidationPipe = new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true });
@@ -54,5 +54,38 @@ describe("SignupDto conversionId", () => {
   // Only a random id may pass: anything else could carry personal data to Reddit.
   it("rejects anything that is not a UUID", async () => {
     await expect(validateBody({ conversionId: "ada@example.com" })).rejects.toThrow();
+  });
+});
+
+describe("CreateWorkspaceDto conversionId", () => {
+  function validateBody(conversionId: string): Promise<CreateWorkspaceDto> {
+    return pipe.transform(
+      { orgName: "Gee Studio", conversionId },
+      { type: "body", metatype: CreateWorkspaceDto },
+    ) as Promise<CreateWorkspaceDto>;
+  }
+
+  it("accepts a UUID", async () => {
+    const dto: CreateWorkspaceDto = await validateBody("0b6f1c1e-8a4e-4f2a-9d1e-6f0c2b7a9e11");
+    expect(dto.conversionId).toBe("0b6f1c1e-8a4e-4f2a-9d1e-6f0c2b7a9e11");
+  });
+
+  // Google's user data may not be used for ads, so an email must never pass.
+  it("rejects anything that is not a UUID", async () => {
+    await expect(validateBody("gee@example.com")).rejects.toThrow("Bad Request");
+  });
+});
+
+describe("SignupDto interval", () => {
+  function validateBody(interval: string): Promise<SignupDto> {
+    return pipe.transform({ ...body, planSlug: "pro", interval }, { type: "body", metatype: SignupDto }) as Promise<SignupDto>;
+  }
+
+  it("accepts yearly", async () => {
+    expect((await validateBody("year")).interval).toBe("year");
+  });
+
+  it("rejects an unknown interval", async () => {
+    await expect(validateBody("weekly")).rejects.toThrow();
   });
 });

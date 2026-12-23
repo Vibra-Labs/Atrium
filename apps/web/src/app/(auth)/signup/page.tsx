@@ -34,6 +34,8 @@ export default function SignupPage() {
   const planFromUrl = searchParams.get("plan");
 
   const selectedPlan: string = planFromUrl ?? "free";
+  // The pricing page adds interval=year when the visitor picked yearly. Only Pro has it.
+  const yearly: boolean = selectedPlan === "pro" && searchParams.get("interval") === "year";
   const wantsLifetime: boolean = billingEnabled && selectedPlan === "lifetime";
   // A Lifetime link checks seats first, so it never promises a checkout that can't happen.
   const [lifetimeSoldOut, setLifetimeSoldOut] = useState<boolean>(false);
@@ -128,7 +130,7 @@ export default function SignupPage() {
           email,
           password,
           orgName,
-          ...(checkoutPlanName ? { planSlug: selectedPlan } : {}),
+          ...(checkoutPlanName ? { planSlug: selectedPlan, ...(yearly && { interval: "year" }) } : {}),
           ...(Object.keys(attribution).length > 0 ? { attribution } : {}),
           ...(conversionId ? { conversionId } : {}),
         }),
@@ -212,7 +214,7 @@ export default function SignupPage() {
           </p>
           {checkoutPlanName && (
             <p className="mt-3 text-sm text-[var(--primary)]">
-              You&apos;ll go to checkout for {checkoutPlanName} after creating your account
+              You&apos;ll go to checkout for {checkoutPlanName}{yearly && " (billed yearly)"} after creating your account
             </p>
           )}
           {wantsLifetime && lifetimeSoldOut && (

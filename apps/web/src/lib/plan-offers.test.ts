@@ -1,5 +1,11 @@
 import { describe, expect, it } from "bun:test";
-import { planPriceLabel, usageOfferText } from "./plan-offers";
+import {
+  formatPlanPrice,
+  hasYearlyBilling,
+  planPriceLabel,
+  usageOfferText,
+  yearlySavingsPercent,
+} from "./plan-offers";
 
 const TAIL = " Keep Pro for $29/mo, or get Lifetime while seats last.";
 const PRICING = { proMonthlyCents: 2900, lifetimeAvailable: true };
@@ -49,5 +55,41 @@ describe("planPriceLabel", () => {
 
   it("shows a one-time price", () => {
     expect(planPriceLabel({ isRecurring: false, priceMonthly: 0, priceLifetime: 49900 })).toBe("$499 once");
+  });
+});
+
+describe("formatPlanPrice", () => {
+  it("drops cents on whole dollars", () => {
+    expect(formatPlanPrice(2900)).toBe("$29");
+  });
+
+  // The page once showed $29 for a $29.99 Stripe price.
+  it("keeps cents when there are any", () => {
+    expect(formatPlanPrice(2999)).toBe("$29.99");
+    expect(formatPlanPrice(2950)).toBe("$29.50");
+  });
+});
+
+const PRO = { isRecurring: true, priceMonthly: 2900, priceLifetime: 0, priceYearly: 29000, stripeYearlyPriceId: "price_y" };
+
+describe("yearly billing", () => {
+  it("is offered only when the plan has a yearly Stripe price", () => {
+    expect(hasYearlyBilling(PRO)).toBe(true);
+    expect(hasYearlyBilling({ ...PRO, stripeYearlyPriceId: null })).toBe(false);
+    expect(hasYearlyBilling({ ...PRO, priceYearly: 0 })).toBe(false);
+    expect(hasYearlyBilling({ ...PRO, isRecurring: false })).toBe(false);
+  });
+
+  it("shows the yearly price when yearly is picked", () => {
+    expect(planPriceLabel(PRO, "year")).toBe("$290/yr");
+  });
+
+  it("falls back to monthly when the plan has no yearly price", () => {
+    expect(planPriceLabel({ ...PRO, stripeYearlyPriceId: null }, "year")).toBe("$29/mo");
+  });
+
+  it("works out the saving against twelve monthly payments", () => {
+    expect(yearlySavingsPercent(PRO)).toBe(17);
+    expect(yearlySavingsPercent({ ...PRO, priceYearly: 34800 })).toBe(0);
   });
 });

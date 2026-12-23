@@ -45,6 +45,7 @@ export class BillingController {
       dto.planSlug,
       dto.successUrl,
       dto.cancelUrl,
+      dto.interval,
     );
   }
 

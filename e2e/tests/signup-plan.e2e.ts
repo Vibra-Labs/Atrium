@@ -79,4 +79,22 @@ test.describe("signup without a plan step", () => {
     await page.getByRole("button", { name: "Create Account" }).click();
     await expect.poll(() => sentPlan).toBe("pro");
   });
+
+  test("a yearly Pro link says so and sends the yearly interval", async ({ page }) => {
+    let sent: { planSlug?: string; interval?: string } = {};
+    await page.route("**/api/onboarding/signup", async (route) => {
+      sent = route.request().postDataJSON() as { planSlug?: string; interval?: string };
+      await route.fulfill({ status: 201, contentType: "application/json", body: JSON.stringify({ success: true }) });
+    });
+    await page.route("**/setup", (route) => route.fulfill({ status: 200, body: "setup" }));
+    await openSignup(page, "/signup?plan=pro&interval=year");
+    await expect(page.getByText("You'll go to checkout for Pro (billed yearly) after creating your account")).toBeVisible();
+    await page.getByLabel("Your Name").fill("Yara Yearly");
+    await page.getByLabel("Email").fill(`yearly-${Date.now()}@test.local`);
+    await page.getByLabel("Password").fill("YearlyPass123!");
+    await page.getByLabel("Agency / Company Name").fill("Yearly Co");
+    await page.getByRole("button", { name: "Create Account" }).click();
+    await expect.poll(() => sent.interval).toBe("year");
+    expect(sent.planSlug).toBe("pro");
+  });
 });

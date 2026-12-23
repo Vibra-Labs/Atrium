@@ -10,6 +10,7 @@ import { ConfigService } from "@nestjs/config";
 import { PrismaService } from "../prisma/prisma.service";
 import { DAY_MS } from "../common/helpers/local-time";
 import { StripeService } from "./stripe.service";
+import type { BillingInterval } from "./billing.dto";
 import { planLimitMessage } from "../common/helpers/plan-limit";
 import { planHasFeature } from "../common/helpers/plan-feature";
 import { PLAN_FEATURES, type PlanFeature } from "@atrium/shared";
@@ -258,6 +259,7 @@ export class BillingService {
     planSlug: string,
     successUrl: string,
     cancelUrl: string,
+    interval: BillingInterval = "month",
   ) {
     const plan = await this.prisma.subscriptionPlan.findUnique({
       where: { slug: planSlug },
@@ -265,6 +267,10 @@ export class BillingService {
     if (!plan) throw new NotFoundException("Plan not found");
     if (plan.slug === "free")
       throw new BadRequestException("Cannot checkout for free plan");
+    if (interval === "year" && !plan.isRecurring)
+      throw new BadRequestException("Yearly billing is only for recurring plans");
+    if (interval === "year" && !plan.stripeYearlyPriceId)
+      throw new BadRequestException("Plan has no yearly price configured");
 
     // Check lifetime seat cap
     if (plan.maxSeats > 0) {
@@ -292,20 +298,22 @@ export class BillingService {
     const customerId = await this.ensureStripeCustomer(subscription);
     if (!customerId) throw new BadRequestException("Stripe customer not set up");
 
-    if (!plan.stripePriceId)
+    const priceId = interval === "year" ? plan.stripeYearlyPriceId : plan.stripePriceId;
+    if (!priceId)
       throw new BadRequestException("Plan has no Stripe price configured");
 
     const isRecurring = plan.isRecurring;
     const session = await this.stripeService.stripe.checkout.sessions.create({
       customer: customerId,
       mode: isRecurring ? "subscription" : "payment",
-      line_items: [{ price: plan.stripePriceId, quantity: 1 }],
+      line_items: [{ price: priceId, quantity: 1 }],
       allow_promotion_codes: isRecurring,
       success_url: successUrl,
       cancel_url: cancelUrl,
       metadata: {
         organizationId: orgId,
         planSlug: plan.slug,
+        ...(isRecurring && { interval }),
       },
     });
 

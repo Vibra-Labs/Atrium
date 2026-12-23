@@ -75,3 +75,17 @@ describe("CreateWorkspaceDto conversionId", () => {
     await expect(validateBody("gee@example.com")).rejects.toThrow("Bad Request");
   });
 });
+
+describe("SignupDto interval", () => {
+  function validateBody(interval: string): Promise<SignupDto> {
+    return pipe.transform({ ...body, planSlug: "pro", interval }, { type: "body", metatype: SignupDto }) as Promise<SignupDto>;
+  }
+
+  it("accepts yearly", async () => {
+    expect((await validateBody("year")).interval).toBe("year");
+  });
+
+  it("rejects an unknown interval", async () => {
+    await expect(validateBody("weekly")).rejects.toThrow();
+  });
+});

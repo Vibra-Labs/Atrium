@@ -112,6 +112,29 @@ describe("OnboardingController checkout from the pricing page", () => {
     expect(successUrl).toEndWith("/setup?checkout=success&purchased=pro");
     expect(cancelUrl).toEndWith("/setup?checkout=cancelled");
   });
+
+  it("passes yearly billing on to checkout", async () => {
+    const handler = mock((req: Request) =>
+      Promise.resolve(okResponse(req.url.endsWith("/organization/create") ? { id: "org-1" } : {})),
+    );
+    const billing = { createCheckoutSession: mock(() => Promise.resolve({ url: "https://stripe.test/c" })) };
+    const controller = new OnboardingController(
+      { auth: { handler } } as unknown as AuthService,
+      billing as unknown as BillingService,
+      makeConfig({ BILLING_ENABLED: "true" }),
+      { send: mock(() => Promise.resolve({ sent: true })) } as unknown as MailService,
+      makeLogger(),
+      { recordSignupCheckout: mock((): Promise<void> => Promise.resolve()) } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+
+    await controller.signup({ ...body, planSlug: "pro", interval: "year" } as SignupDto, makeRes());
+    const args = billing.createCheckoutSession.mock.calls[0] as unknown as string[];
+    expect(args[1]).toBe("pro");
+    expect(args[4]).toBe("year");
+  });
 });
 
 describe("OnboardingController signup attribution", () => {

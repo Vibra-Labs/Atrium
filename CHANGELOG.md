@@ -2,6 +2,16 @@
 
 All notable changes to Atrium will be documented in this file.
 
+## [1.21.0] — 2026-12-23
+
+### Added
+
+- **Yearly pricing** — Pro can now be billed yearly.
+
+### Fixed
+
+- **Google sign-up** — Repairs to signing up with Google.
+
 ## [1.20.1] — 2026-12-22
 
 ### Changed

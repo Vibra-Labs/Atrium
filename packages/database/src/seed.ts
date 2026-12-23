@@ -5,6 +5,7 @@ const prisma = new PrismaClient();
 // Resolve price IDs based on STRIPE_MODE (test/live)
 const mode = process.env.STRIPE_MODE === "live" ? "LIVE" : "TEST";
 const proPriceId = process.env[`STRIPE_${mode}_PRO_PRICE_ID`] || null;
+const proYearlyPriceId = process.env[`STRIPE_${mode}_PRO_YEARLY_PRICE_ID`] || null;
 const lifetimePriceId = process.env[`STRIPE_${mode}_LIFETIME_PRICE_ID`] || null;
 
 const plans = [
@@ -12,6 +13,7 @@ const plans = [
     name: "Free",
     slug: "free",
     stripePriceId: null,
+    stripeYearlyPriceId: null,
     priceMonthly: 0,
     priceYearly: 0,
     priceLifetime: 0,
@@ -30,6 +32,7 @@ const plans = [
     name: "Pro",
     slug: "pro",
     stripePriceId: proPriceId,
+    stripeYearlyPriceId: proYearlyPriceId,
     priceMonthly: 2900,
     priceYearly: 29000,
     priceLifetime: 0,
@@ -56,6 +59,7 @@ const plans = [
     name: "Lifetime",
     slug: "lifetime",
     stripePriceId: lifetimePriceId,
+    stripeYearlyPriceId: null,
     priceMonthly: 0,
     priceYearly: 0,
     priceLifetime: 49900,
@@ -86,6 +90,7 @@ async function main() {
       update: {
         name: plan.name,
         stripePriceId: plan.stripePriceId,
+        stripeYearlyPriceId: plan.stripeYearlyPriceId,
         priceMonthly: plan.priceMonthly,
         priceYearly: plan.priceYearly,
         priceLifetime: plan.priceLifetime,

@@ -1,7 +1,7 @@
 "use client";
 
 import { PlanPicker } from "./plan-picker";
-import type { CheckoutPlan, PlanOfferKind } from "@/lib/plan-offers";
+import type { BillingInterval, CheckoutPlan, PlanOfferKind } from "@/lib/plan-offers";
 
 type ModalOffer = Exclude<PlanOfferKind, "usage">;
 
@@ -26,7 +26,7 @@ const COPY: Record<ModalOffer, { title: string; body: string; skip: string }> = 
 interface PlanOfferModalProps {
   offer: ModalOffer;
   busySlug: CheckoutPlan | null;
-  onChoose: (slug: CheckoutPlan) => void;
+  onChoose: (slug: CheckoutPlan, interval: BillingInterval) => void;
   onSkip: () => void;
 }
 

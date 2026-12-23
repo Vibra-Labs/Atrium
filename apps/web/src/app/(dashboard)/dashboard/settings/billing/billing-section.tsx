@@ -5,6 +5,13 @@ import { apiFetch } from "@/lib/api";
 import { track } from "@/lib/track";
 import { checkoutReturnQuery } from "@/lib/checkout-return";
 import { useToast } from "@/components/toast";
+import { BillingIntervalToggle } from "@/components/plan-offers/billing-interval-toggle";
+import {
+  formatPlanPrice,
+  hasYearlyBilling,
+  yearlySavingsPercent,
+  type BillingInterval,
+} from "@/lib/plan-offers";
 import { LIFETIME_COUNTER_THRESHOLD, lifetimeSeatLabel } from "@atrium/shared";
 import {
   CreditCard,
@@ -24,6 +31,8 @@ interface Plan {
   name: string;
   slug: string;
   priceMonthly: number;
+  priceYearly: number;
+  stripeYearlyPriceId: string | null;
   priceLifetime: number;
   maxProjects: number;
   maxStorageMb: number;
@@ -137,6 +146,7 @@ function PlanCard({
   onSelect,
   loadingSlug,
   highlighted = false,
+  interval,
 }: {
   plan: Plan;
   isCurrentPlan: boolean;
@@ -146,14 +156,18 @@ function PlanCard({
   loadingSlug: string | null;
   /** The plan a trial email or pricing link pointed at. */
   highlighted?: boolean;
+  /** Which billing period recurring plans show; ignored when the plan has no yearly price. */
+  interval: BillingInterval;
 }) {
   const isPro = plan.slug === "pro";
   const isLifetime = plan.slug === "lifetime";
+  const yearly = interval === "year" && hasYearlyBilling(plan);
+  const periodSuffix = yearly ? "/yr" : "/mo";
 
   const price = plan.isRecurring
-    ? `$${(plan.priceMonthly / 100).toFixed(0)}`
+    ? formatPlanPrice(yearly ? plan.priceYearly : plan.priceMonthly)
     : plan.priceLifetime > 0
-      ? `$${(plan.priceLifetime / 100).toFixed(0)}`
+      ? formatPlanPrice(plan.priceLifetime)
       : "Free";
 
   const seatsLeft = isLifetime && lifetimeSeatsRemaining !== null ? lifetimeSeatsRemaining : null;
@@ -200,12 +214,18 @@ function PlanCard({
       <div className="flex items-end gap-1">
         <span className="text-3xl font-bold tracking-tight">{price}</span>
         {plan.isRecurring && (
-          <span className="text-sm text-[var(--muted-foreground)] mb-0.5">/mo</span>
+          <span className="text-sm text-[var(--muted-foreground)] mb-0.5">{periodSuffix}</span>
         )}
         {!plan.isRecurring && plan.priceLifetime > 0 && (
           <span className="text-sm text-[var(--muted-foreground)] mb-0.5">one-time</span>
         )}
       </div>
+
+      {yearly && (
+        <p className="-mt-3 text-xs text-[var(--muted-foreground)]" data-testid="yearly-per-month">
+          Billed once a year, about {formatPlanPrice(Math.round(plan.priceYearly / 12))} a month
+        </p>
+      )}
 
       {/* Lifetime scarcity meter */}
       {isLifetime && seatsLeft !== null && (
@@ -257,7 +277,7 @@ function PlanCard({
           ) : isLifetime ? (
             "Become a Founding Member"
           ) : (
-            `Upgrade to ${plan.name} — $${(plan.priceMonthly / 100).toFixed(0)}/mo`
+            `Upgrade to ${plan.name} — ${price}${periodSuffix}`
           )}
         </button>
       )}
@@ -276,6 +296,7 @@ export function BillingSection({ checkoutSuccess }: { checkoutSuccess: boolean }
   const [lifetimeSeatsRemaining, setLifetimeSeatsRemaining] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [checkoutLoadingSlug, setCheckoutLoadingSlug] = useState<string | null>(null);
+  const [interval, setBillingInterval] = useState<BillingInterval>("month");
   const { success, error: showError } = useToast();
 
   // Capture URL params once at mount, so they survive the page clearing them.
@@ -325,11 +346,14 @@ export function BillingSection({ checkoutSuccess }: { checkoutSuccess: boolean }
 
   const handleUpgrade = async (planSlug: string) => {
     setCheckoutLoadingSlug(planSlug);
+    const plan = plans.find((p) => p.slug === planSlug);
+    const yearly = interval === "year" && plan !== undefined && hasYearlyBilling(plan);
     try {
       const result = await apiFetch<{ url: string }>("/billing/checkout", {
         method: "POST",
         body: JSON.stringify({
           planSlug,
+          ...(yearly && { interval: "year" }),
           successUrl: `${window.location.origin}/dashboard/settings/billing?${checkoutReturnQuery(planSlug, "billing")}`,
           cancelUrl: `${window.location.origin}/dashboard/settings/billing`,
         }),
@@ -361,6 +385,7 @@ export function BillingSection({ checkoutSuccess }: { checkoutSuccess: boolean }
   // A trialing workspace is on Pro but hasn't paid, so it should still see the upgrade paths.
   const isTrialing = subscription?.status === "trialing" && !subscription.stripeSubscriptionId;
   const isFree = !currentPlan || currentPlan.slug === "free" || isTrialing;
+  const yearlyPlan = plans.find(hasYearlyBilling);
 
   return (
     <div className="space-y-6">
@@ -378,7 +403,16 @@ export function BillingSection({ checkoutSuccess }: { checkoutSuccess: boolean }
 
       {/* Plans — primary focus */}
       <section className="space-y-3">
-        <h2 className="text-sm font-semibold text-[var(--muted-foreground)] uppercase tracking-wide">Plans</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-[var(--muted-foreground)] uppercase tracking-wide">Plans</h2>
+          {yearlyPlan && (
+            <BillingIntervalToggle
+              value={interval}
+              onChange={setBillingInterval}
+              savingsPercent={yearlySavingsPercent(yearlyPlan)}
+            />
+          )}
+        </div>
         <div className="grid gap-4 md:grid-cols-3 pt-4">
           {plans.map((plan) => (
             <PlanCard
@@ -390,6 +424,7 @@ export function BillingSection({ checkoutSuccess }: { checkoutSuccess: boolean }
               onSelect={handleUpgrade}
               loadingSlug={checkoutLoadingSlug}
               highlighted={linkedPlan === plan.slug}
+              interval={interval}
             />
           ))}
         </div>

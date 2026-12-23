@@ -2,6 +2,17 @@
 
 All notable changes to Atrium will be documented in this file.
 
+## [1.21.0] — 2026-12-23
+
+### Added
+
+- **Pay for Pro yearly** — Where billing is on and Pro has a yearly Stripe price, the billing page and plan picker have a Monthly / Yearly switch that shows what you save. Signup links can ask for yearly billing with `interval=year`. Operators set the price with `STRIPE_TEST_PRO_YEARLY_PRICE_ID` or `STRIPE_LIVE_PRO_YEARLY_PRICE_ID`; without one, nothing changes.
+
+### Fixed
+
+- **Plan prices show cents** — A plan priced at $29.99 was shown as $29 or $30. Whole-dollar prices look the same as before.
+- **Google signups are counted reliably** — For operators who run analytics, the signup event could be lost when a new Google user named their workspace. Installs without analytics are unaffected.
+
 ## [1.20.1] — 2026-12-22
 
 ### Changed

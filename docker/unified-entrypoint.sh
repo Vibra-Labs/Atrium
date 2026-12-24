@@ -135,6 +135,13 @@ for i in $(seq 1 30); do
   sleep 1
 done
 
+# TRUSTED_PROXIES may be separated by commas or spaces. Caddy takes only spaces, and
+# refuses to start on a comma.
+if [ -n "${TRUSTED_PROXIES:-}" ]; then
+  TRUSTED_PROXIES="$(printf '%s' "$TRUSTED_PROXIES" | tr -s ', \t\n' ' ' | sed 's/^ //; s/ $//')"
+  export TRUSTED_PROXIES
+fi
+
 # Start Caddy reverse proxy. Not with exec: this shell has to stay to run cleanup.
 echo "Starting reverse proxy on :8080..."
 caddy run --config /etc/caddy/Caddyfile --adapter caddyfile &

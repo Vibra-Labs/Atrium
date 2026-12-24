@@ -5,7 +5,8 @@
 	}
 
 	# The client's address. Caddy reads X-Forwarded-For only from the proxies in
-	# TRUSTED_PROXIES (space-separated CIDRs, or private_ranges), right to left,
+	# TRUSTED_PROXIES (CIDRs, or private_ranges; the entrypoint turns commas into
+	# the spaces Caddy needs), right to left,
 	# and hands the API just the result, so a client can't choose its own IP to
 	# dodge per-IP rate limits. Unset, nothing is trusted and the address that
 	# connected to Caddy is the client. See docs/configuration.md.

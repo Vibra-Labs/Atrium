@@ -141,12 +141,15 @@ jobs:
           echo "::add-mask::$secret"
           echo "SMOKE_AUTH_SECRET=$secret" >> "$GITHUB_ENV"
 
+      # Commas in TRUSTED_PROXIES: Caddy, and so the container, won't start on one
+      # unless the entrypoint converts it. Neither range is the Docker gateway's.
       - name: Start container on a remapped port
         run: &start-container |
           docker run -d --name atrium -p 9000:8080 \
             -v atrium-uploads:/app/uploads -v atrium-db:/var/lib/postgresql/data \
             -e WEB_URL=http://localhost:9000 \
             -e BETTER_AUTH_SECRET="$SMOKE_AUTH_SECRET" \
+            -e TRUSTED_PROXIES="192.0.2.0/24, 203.0.113.0/24" \
             atrium:smoke
           for i in $(seq 1 120); do
             curl -sf http://localhost:9000/api/health >/dev/null && exit 0

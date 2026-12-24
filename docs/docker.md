@@ -43,14 +43,13 @@ volumes:
 
 ## Using an External Database
 
-If you already have a PostgreSQL instance, disable the built-in database and provide your connection string:
+If you already have a PostgreSQL instance, set `DATABASE_URL` and the container uses it instead of its own:
 
 ```bash
 docker run -d \
   --name atrium \
   -p 8080:8080 \
   -v atrium-uploads:/app/uploads \
-  -e USE_BUILT_IN_DB=false \
   -e DATABASE_URL=postgresql://user:password@your-db-host:5432/atrium \
   -e BETTER_AUTH_SECRET=$(openssl rand -base64 32) \
   -e WEB_URL=http://localhost:8080 \
@@ -66,7 +65,6 @@ services:
     ports:
       - "8080:8080"
     environment:
-      USE_BUILT_IN_DB: "false"
       DATABASE_URL: "postgresql://user:password@your-db-host:5432/atrium"
       BETTER_AUTH_SECRET: "${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET. Generate one with: openssl rand -base64 32}"
       WEB_URL: "http://localhost:8080"
@@ -280,8 +278,8 @@ That's all you need. Everything below is optional.
 
 | Variable | Default | Description |
 |---|---|---|
-| `USE_BUILT_IN_DB` | `true` | Set to `false` to use an external database |
-| `DATABASE_URL` | auto-generated | PostgreSQL connection string (required when built-in DB is disabled) |
+| `USE_BUILT_IN_DB` | -- | Not needed. Setting `DATABASE_URL` is what switches to an external database; `true` ignores `DATABASE_URL` and uses the built-in one |
+| `DATABASE_URL` | built-in database | PostgreSQL connection string. Set it to use an external database |
 | `DIRECT_URL` | -- | Direct (non-pooled) database URL for schema sync |
 | `SKIP_DB_MIGRATE` | `false` | Skip the database migrations applied on startup (`SKIP_DB_PUSH` still works). See [Database migrations](#database-migrations) |
 | `ATRIUM_ACCEPT_DATA_LOSS` | `false` | Let the one-time upgrade of an install from before migrations drop columns or tables that hold data. See [Database migrations](#database-migrations) |

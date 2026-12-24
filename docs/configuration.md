@@ -82,13 +82,37 @@ Per-IP rate limits (sign-in, failed API keys, magic links, OAuth client registra
 | Setup | `TRUSTED_PROXIES` |
 |---|---|
 | Container reached directly | Leave unset |
-| A reverse proxy or tunnel on the same Docker network (Coolify, Traefik, Nginx Proxy Manager, `cloudflared`) | That network's subnet, e.g. `172.18.0.0/16` (`docker network inspect <network>` shows it) |
+| One reverse proxy or tunnel in front, on the same Docker network or the same machine (Coolify, Traefik, Nginx Proxy Manager, Caddy, `cloudflared`) | The subnet of the Docker network it reaches Atrium through, e.g. `172.18.0.0/16` (`docker network inspect <network>` shows it) |
+| A Cloudflare Tunnel in front of your own reverse proxy | The same subnet, plus a change to that proxy. See [Tunnel plus your own reverse proxy](#tunnel-plus-your-own-reverse-proxy) |
 | Cloudflare proxying straight to the container | [Cloudflare's IP ranges](https://www.cloudflare.com/ips/), space-separated |
-| Cloudflare in front of a reverse proxy | The proxy's subnet plus Cloudflare's ranges, and have the reverse proxy trust Cloudflare too (Traefik: `forwardedHeaders.trustedIPs`) |
+| Cloudflare (no tunnel) in front of a reverse proxy | The proxy's subnet plus Cloudflare's ranges, and have the reverse proxy trust Cloudflare too (Traefik: `forwardedHeaders.trustedIPs`) |
 
 Unset, every request appears to come from whatever connected to the container. Behind a proxy that means all visitors share one rate-limit bucket.
 
 Trust only addresses that can't be reached by the public directly. Connections to a published port can arrive from the Docker bridge gateway (Docker Desktop, rootless Docker, IPv6), so trusting that subnet or `private_ranges` lets anyone who reaches the port choose their own address. Behind a proxy, publish the port on loopback only (`"127.0.0.1:8080:8080"`) or not at all.
+
+##### Tunnel plus your own reverse proxy
+
+You usually don't need both. Cloudflare already handles HTTPS, so the simplest setup points the tunnel straight at Atrium's port 8080 and sets `TRUSTED_PROXIES` to the Docker subnet.
+
+If you keep your own proxy between them, for example because it serves other sites, that proxy has to trust `cloudflared` and pass the visitor's address on. Cloudflare's IP ranges don't help here: the connection comes from `cloudflared` on your side, not from Cloudflare's network. With Caddy:
+
+```text
+{
+	servers {
+		trusted_proxies static private_ranges
+		trusted_proxies_strict
+	}
+}
+
+portal.example.com {
+	reverse_proxy 127.0.0.1:8080 {
+		header_up X-Forwarded-For {client_ip}
+	}
+}
+```
+
+Keep your existing site address and upstream; the `servers` block and the `header_up` line are the additions. `private_ranges` is only safe when nothing but the tunnel can reach that proxy. Otherwise list `cloudflared`'s own address.
 
 **Split deployment** (`api.Dockerfile`, no Caddy). Set `TRUST_PROXY` to the number of proxies in front of the API: `1` for one reverse proxy, `2` for Cloudflare plus a reverse proxy. Or list their addresses (`TRUST_PROXY="loopback, 10.0.0.0/8"`). `TRUST_PROXY=true`, the old behaviour, trusts any `X-Forwarded-For` a client sends.
 

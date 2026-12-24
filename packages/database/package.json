@@ -18,10 +18,8 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
+    "@atrium/shared": "workspace:*",
     "@prisma/client": "^6.19.3",
-    "@atrium/shared": "workspace:*"
-  },
-  "devDependencies": {
     "prisma": "^6.19.3"
   }
 }

@@ -109,7 +109,7 @@ for i in $(seq 1 30); do
     echo "API failed to start. Check logs above."
     break
   fi
-  if wget -qO- http://127.0.0.1:3001/api/health >/dev/null 2>&1; then
+  if curl -sf http://127.0.0.1:3001/api/health >/dev/null 2>&1; then
     echo "API ready (took ${i}s)"
     break
   fi

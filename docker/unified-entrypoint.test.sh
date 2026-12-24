@@ -1,14 +1,14 @@
 #!/bin/sh
 # Regression check: the entrypoint must not print any part of an external
 # DATABASE_URL's credentials (VRB-303). Runs the external-database path with
-# node, caddy and wget stubbed out, so it needs no container.
+# node, caddy and curl stubbed out, so it needs no container.
 set -u
 
 SCRIPT="$(cd "$(dirname "$0")" && pwd)/unified-entrypoint.sh"
 STUBS="$(mktemp -d)"
 trap 'rm -rf "$STUBS"' EXIT
 
-for cmd in node caddy wget; do
+for cmd in node caddy curl; do
   printf '#!/bin/sh\nexit 0\n' > "$STUBS/$cmd"
   chmod +x "$STUBS/$cmd"
 done

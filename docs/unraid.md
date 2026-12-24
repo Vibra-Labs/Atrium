@@ -54,7 +54,6 @@ If you prefer to use an existing PostgreSQL instance instead of the built-in one
 
 | Variable | Value |
 |---|---|
-| `USE_BUILT_IN_DB` | `false` |
 | `DATABASE_URL` | `postgresql://user:password@your-db-host:5432/atrium` |
 
 You can remove the `/var/lib/postgresql/data` volume mapping when using an external database.

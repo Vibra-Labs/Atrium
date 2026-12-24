@@ -59,6 +59,60 @@ So an operator who points their own workspace at a mail server on their network 
 
 A failed test email says only what kind of failure it was (could not connect, login rejected, TLS failed, message refused); the details are in the API log.
 
+**Accounts and sign-in**
+
+| Variable | Default | Description |
+|---|---|---|
+| `ALLOW_SIGNUPS` | `true` | Set to `false` to close public signup. People with a pending invitation can still join |
+| `SECURE_COOKIES` | from the public URL | Leave unset. Cookies are `Secure` in production unless `API_URL` (or, when that is unset, `WEB_URL`) starts with `http://`. Set `true` or `false` only to force it. See [docker.md](docker.md#running-over-plain-http) |
+| `BETTER_AUTH_SECRETS` | -- | Only for rotating the secret: `2:<new secret>,1:<previous secret>`, newest first, each at least 32 characters. Keep `BETTER_AUTH_SECRET` set as well |
+| `FIREBASE_HOSTING` | `false` | Only behind Firebase Hosting, which drops every cookie except `__session`. Turns passkeys off |
+
+**Database and startup**
+
+| Variable | Default | Description |
+|---|---|---|
+| `DIRECT_URL` | `DATABASE_URL` | A direct connection for migrations, when `DATABASE_URL` points at a pooler such as PgBouncer |
+| `SKIP_DB_MIGRATE` | `false` | Docker only. Set to `true` to apply migrations yourself. See [docker.md](docker.md#database-migrations) |
+| `ATRIUM_ACCEPT_DATA_LOSS` | `false` | Docker only, for one start. Lets the one-time upgrade of an install from before migrations drop columns or tables that hold data. Back up first. See [docker.md](docker.md#database-migrations) |
+
+**Integrations**
+
+| Variable | Default | Description |
+|---|---|---|
+| `INTEGRATIONS_ALLOW_PRIVATE_URLS` | `false` | Set to `true` to let every workspace send webhooks to private, loopback or link-local addresses, such as n8n on your network, and over plain `http://` in production. Doesn't affect SMTP, which has its own setting above |
+
+**Payments, analytics and error reporting**
+
+| Variables | See |
+|---|---|
+| `STRIPE_CONNECT_CLIENT_ID`, `STRIPE_CONNECT_WEBHOOK_SECRET`, `STRIPE_CURRENCY` | [stripe.md](stripe.md) |
+| `ATRIUM_TRACKERS`, `SENTRY_DSN`, `NEXT_PUBLIC_SENTRY_DSN` | [telemetry.md](telemetry.md) |
+
+**Rate limits**
+
+The defaults suit normal use. They are settings mainly so test runs can raise them.
+
+| Variable | Default | Description |
+|---|---|---|
+| `THROTTLE_LIMIT` | `100` | Requests per minute per IP address, for routes without a limit of their own |
+| `SIGNUP_THROTTLE_LIMIT` | `5` | Signups per minute per IP address |
+
+**Hosted service only**
+
+Self-hosted installs don't need these. `BILLING_ENABLED` and the Reddit variables are under "Other" below.
+
+| Variable | Default | Description |
+|---|---|---|
+| `TRIAL_DAYS` | `14` | Days of Pro a new workspace gets when billing is on. `0` turns the trial off |
+| `STRIPE_MODE` | `test` | `live` reads the `STRIPE_LIVE_*` variables, anything else reads `STRIPE_TEST_*` |
+| `STRIPE_TEST_*`, `STRIPE_LIVE_*` | -- | `SECRET_KEY`, `WEBHOOK_SECRET`, `PRO_PRICE_ID`, `PRO_YEARLY_PRICE_ID` and `LIFETIME_PRICE_ID` for each mode. `SECRET_KEY` is also needed for [Stripe Connect](stripe.md) on a self-hosted install |
+| `SENTRY_ENABLED` | `false` | Always reports errors and skips the consent banner. See [telemetry.md](telemetry.md) |
+
+**Demo instance only**
+
+`DEMO_MODE` and the other `DEMO_*` variables are for a throwaway public demo. `DEMO_MODE` permits anonymous sign-in, so never set it on an instance with real workspaces. See [demo.md](demo.md).
+
 **Other**
 
 | Variable | Default | Description |

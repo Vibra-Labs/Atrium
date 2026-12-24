@@ -70,7 +70,7 @@ A failed test email says only what kind of failure it was (could not connect, lo
 | `REDDIT_ADS_ACCOUNT_ID` | -- | Reddit pixel id (`a2_...`), shown in Events Manager. With `REDDIT_CONVERSIONS_TOKEN`, reports signups from Reddit, and the plans those workspaces buy, to Reddit's Conversions API (hosted only). See [telemetry.md](telemetry.md) |
 | `REDDIT_CONVERSIONS_TOKEN` | -- | Reddit Conversions API access token |
 | `LOG_LEVEL` | `info` | Pino log level |
-| `TRUSTED_PROXIES` | -- | Docker image only. Proxies in front of the container whose `X-Forwarded-For` Caddy should believe: space-separated CIDRs, or `private_ranges`. See [Client IP addresses](#client-ip-addresses) |
+| `TRUSTED_PROXIES` | -- | Docker image only. Proxies in front of the container whose `X-Forwarded-For` Caddy should believe: comma-separated CIDRs, or `private_ranges`. See [Client IP addresses](#client-ip-addresses) |
 | `TRUST_PROXY` | `1` | How many proxies directly in front of the API to trust (a number), or a comma-separated list of their addresses. Leave at `1` in the Docker image. See [Client IP addresses](#client-ip-addresses) |
 
 #### Client IP addresses
@@ -84,8 +84,10 @@ Per-IP rate limits (sign-in, failed API keys, magic links, OAuth client registra
 | Container reached directly | Leave unset |
 | One reverse proxy or tunnel in front, on the same Docker network or the same machine (Coolify, Traefik, Nginx Proxy Manager, Caddy, `cloudflared`) | The subnet of the Docker network it reaches Atrium through, e.g. `172.18.0.0/16` (`docker network inspect <network>` shows it) |
 | A Cloudflare Tunnel in front of your own reverse proxy | The same subnet, plus a change to that proxy. See [Tunnel plus your own reverse proxy](#tunnel-plus-your-own-reverse-proxy) |
-| Cloudflare proxying straight to the container | [Cloudflare's IP ranges](https://www.cloudflare.com/ips/), space-separated |
+| Cloudflare proxying straight to the container | [Cloudflare's IP ranges](https://www.cloudflare.com/ips/), comma-separated |
 | Cloudflare (no tunnel) in front of a reverse proxy | The proxy's subnet plus Cloudflare's ranges, and have the reverse proxy trust Cloudflare too (Traefik: `forwardedHeaders.trustedIPs`) |
+
+Separate several addresses with commas, e.g. `TRUSTED_PROXIES="172.18.0.0/16, 10.0.0.0/8"`. Spaces work too. **On 1.19.0 to 1.21.0, use spaces only:** a comma stops the container from starting.
 
 Unset, every request appears to come from whatever connected to the container. Behind a proxy that means all visitors share one rate-limit bucket.
 

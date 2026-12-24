@@ -1,4 +1,5 @@
-node_modules
+# **/ so workspace node_modules on the host never overwrite the ones the image installs
+**/node_modules
 .git
 .env
 .env.*

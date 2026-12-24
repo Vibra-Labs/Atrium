@@ -110,11 +110,10 @@ Open `http://your-unraid-ip:4747` and create your account.
 
 ## Using an External Database
 
-Disable the built-in PostgreSQL and provide your own connection string:
+Set `DATABASE_URL` and the container uses it instead of its built-in PostgreSQL:
 
 ```yaml
 environment:
-  USE_BUILT_IN_DB: "false"
   DATABASE_URL: "postgresql://user:password@your-db-host:5432/atrium"
   BETTER_AUTH_SECRET: "${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET. Generate one with: openssl rand -base64 32}"
   WEB_URL: "https://atrium.example.com"
@@ -125,10 +124,10 @@ environment:
 | Variable | Required | Default | Description |
 |---|---|---|---|
 | `BETTER_AUTH_SECRET` | **Yes** | — | Random string (min 32 chars) for signing auth tokens |
-| `TRUSTED_PROXIES` | No | — | Behind a reverse proxy, tunnel or Cloudflare: the proxies whose `X-Forwarded-For` to believe (space-separated CIDRs), so rate limits see real client IPs. See [Client IP addresses](https://github.com/Vibra-Labs/Atrium/blob/main/docs/configuration.md#client-ip-addresses) |
+| `TRUSTED_PROXIES` | No | — | Behind a reverse proxy, tunnel or Cloudflare: the proxies whose `X-Forwarded-For` to believe (comma-separated CIDRs; use spaces on 1.21.0 and earlier), so rate limits see real client IPs. See [Client IP addresses](https://github.com/Vibra-Labs/Atrium/blob/main/docs/configuration.md#client-ip-addresses) |
 | `WEB_URL` | **Yes** | — | The public URL users open Atrium at, e.g. `https://atrium.example.com`. Sign-in fails after the first login when this does not match. |
-| `USE_BUILT_IN_DB` | No | `true` | Set to `false` to use an external database |
-| `DATABASE_URL` | No | auto | PostgreSQL connection string (required when built-in DB is disabled) |
+| `USE_BUILT_IN_DB` | No | — | Not needed. Setting `DATABASE_URL` is what switches to an external database; `true` ignores `DATABASE_URL` and uses the built-in one |
+| `DATABASE_URL` | No | built-in database | PostgreSQL connection string. Set it to use an external database |
 | `DIRECT_URL` | No | — | Non-pooled connection used for schema sync, when `DATABASE_URL` points at a pooler such as PgBouncer |
 | `ALLOW_SIGNUPS` | No | `true` | Set to `false` to close public signup; invited users can still join |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | No | -- | Your own Google OAuth client, to offer "Continue with Google". Redirect URI: `<API_URL>/api/auth/callback/google` |

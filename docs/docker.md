@@ -43,14 +43,13 @@ volumes:
 
 ## Using an External Database
 
-If you already have a PostgreSQL instance, disable the built-in database and provide your connection string:
+If you already have a PostgreSQL instance, set `DATABASE_URL` and the container uses it instead of its own:
 
 ```bash
 docker run -d \
   --name atrium \
   -p 8080:8080 \
   -v atrium-uploads:/app/uploads \
-  -e USE_BUILT_IN_DB=false \
   -e DATABASE_URL=postgresql://user:password@your-db-host:5432/atrium \
   -e BETTER_AUTH_SECRET=$(openssl rand -base64 32) \
   -e WEB_URL=http://localhost:8080 \
@@ -66,7 +65,6 @@ services:
     ports:
       - "8080:8080"
     environment:
-      USE_BUILT_IN_DB: "false"
       DATABASE_URL: "postgresql://user:password@your-db-host:5432/atrium"
       BETTER_AUTH_SECRET: "${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET. Generate one with: openssl rand -base64 32}"
       WEB_URL: "http://localhost:8080"
@@ -148,9 +146,12 @@ same way: point them at port 8080 and set `WEB_URL` to the public address. Caddy
 inside the container speaks plain HTTP on 8080, on the assumption that TLS is
 terminated upstream.
 
-Nothing else is needed. The image serves the web app and the API from one origin,
-so `API_URL` defaults to `WEB_URL`, and Atrium does not read
-`TRUSTED_PROXY_HEADERS`.
+Also set `TRUSTED_PROXIES`, so Atrium sees each visitor's own IP address instead of
+the proxy's. Without it, sign-in works but all visitors share one rate limit. See
+[Client IP addresses](configuration.md#client-ip-addresses).
+
+The image serves the web app and the API from one origin, so `API_URL` defaults to
+`WEB_URL`. Atrium does not read `TRUSTED_PROXY_HEADERS`.
 
 ### Running over plain HTTP
 
@@ -185,15 +186,34 @@ for a tunnel, see [Cloudflare Tunnel](#cloudflare-tunnel)):
 1. Point the proxy or tunnel at port 8080.
 2. Set `WEB_URL` to the `https://` address, and remove `SECURE_COOKIES=false` if you
    set it.
-3. Redeploy the container (`docker compose up -d`, or Redeploy in Portainer or
+3. Set `TRUSTED_PROXIES` to the Docker subnet the proxy or tunnel connects from. See
+   [Client IP addresses](configuration.md#client-ip-addresses).
+4. Redeploy the container (`docker compose up -d`, or Redeploy in Portainer or
    Coolify). A plain `docker restart` keeps the old settings.
-4. From then on, sign in only through the `https://` address. Plain `http://`
+5. From then on, sign in only through the `https://` address. Plain `http://`
    addresses stop keeping you signed in, and everyone signs in once more.
 
 ### Cloudflare Tunnel
 
 If you reach Atrium through a Cloudflare Tunnel, set `WEB_URL` to the `https://`
 tunnel address. Atrium then treats the install as HTTPS and cookies are `Secure`.
+
+Set `TRUSTED_PROXIES` to the subnet of the Docker network `cloudflared` reaches
+Atrium through (`docker network inspect <network>` shows it):
+
+```
+WEB_URL=https://atrium.example.com
+TRUSTED_PROXIES=172.18.0.0/16
+```
+
+Use that subnet, not Cloudflare's IP ranges: with a tunnel, the connection comes from
+`cloudflared` on your side. Close port 8080 to everyone else as described below, or
+visitors who reach it directly could fake their address.
+
+**Do you need your own reverse proxy too?** Usually not. Cloudflare handles HTTPS, so
+the tunnel can point straight at port 8080. If you keep one in between, it needs an
+extra setting: see
+[Tunnel plus your own reverse proxy](configuration.md#tunnel-plus-your-own-reverse-proxy).
 
 **How secure is it?** Traffic from people's browsers is encrypted to Cloudflare,
 then through the tunnel to `cloudflared`. Only the last hop, from `cloudflared` to
@@ -258,8 +278,8 @@ That's all you need. Everything below is optional.
 
 | Variable | Default | Description |
 |---|---|---|
-| `USE_BUILT_IN_DB` | `true` | Set to `false` to use an external database |
-| `DATABASE_URL` | auto-generated | PostgreSQL connection string (required when built-in DB is disabled) |
+| `USE_BUILT_IN_DB` | -- | Not needed. Setting `DATABASE_URL` is what switches to an external database; `true` ignores `DATABASE_URL` and uses the built-in one |
+| `DATABASE_URL` | built-in database | PostgreSQL connection string. Set it to use an external database |
 | `DIRECT_URL` | -- | Direct (non-pooled) database URL for schema sync |
 | `SKIP_DB_MIGRATE` | `false` | Skip the database migrations applied on startup (`SKIP_DB_PUSH` still works). See [Database migrations](#database-migrations) |
 | `ATRIUM_ACCEPT_DATA_LOSS` | `false` | Let the one-time upgrade of an install from before migrations drop columns or tables that hold data. See [Database migrations](#database-migrations) |

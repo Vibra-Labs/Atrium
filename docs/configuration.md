@@ -59,6 +59,60 @@ So an operator who points their own workspace at a mail server on their network 
 
 A failed test email says only what kind of failure it was (could not connect, login rejected, TLS failed, message refused); the details are in the API log.
 
+**Accounts and sign-in**
+
+| Variable | Default | Description |
+|---|---|---|
+| `ALLOW_SIGNUPS` | `true` | Set to `false` to close public signup. People with a pending invitation can still join |
+| `SECURE_COOKIES` | from the public URL | Leave unset. Cookies are `Secure` in production unless `API_URL` (or, when that is unset, `WEB_URL`) starts with `http://`. Set `true` or `false` only to force it. See [docker.md](docker.md#running-over-plain-http) |
+| `BETTER_AUTH_SECRETS` | -- | Only for rotating the secret: `2:<new secret>,1:<previous secret>`, newest first, each at least 32 characters. Keep `BETTER_AUTH_SECRET` set as well |
+| `FIREBASE_HOSTING` | `false` | Only behind Firebase Hosting, which drops every cookie except `__session`. Turns passkeys off |
+
+**Database and startup**
+
+| Variable | Default | Description |
+|---|---|---|
+| `DIRECT_URL` | `DATABASE_URL` | A direct connection for migrations, when `DATABASE_URL` points at a pooler such as PgBouncer |
+| `SKIP_DB_MIGRATE` | `false` | Docker only. Set to `true` to apply migrations yourself. See [docker.md](docker.md#database-migrations) |
+| `ATRIUM_ACCEPT_DATA_LOSS` | `false` | Docker only, for one start. Lets the one-time upgrade of an install from before migrations drop columns or tables that hold data. Back up first. See [docker.md](docker.md#database-migrations) |
+
+**Integrations**
+
+| Variable | Default | Description |
+|---|---|---|
+| `INTEGRATIONS_ALLOW_PRIVATE_URLS` | `false` | Set to `true` to let every workspace send webhooks to private, loopback or link-local addresses, such as n8n on your network, and over plain `http://` in production. Doesn't affect SMTP, which has its own setting above |
+
+**Payments, analytics and error reporting**
+
+| Variables | See |
+|---|---|
+| `STRIPE_CONNECT_CLIENT_ID`, `STRIPE_CONNECT_WEBHOOK_SECRET`, `STRIPE_CURRENCY` | [stripe.md](stripe.md) |
+| `ATRIUM_TRACKERS`, `SENTRY_DSN`, `NEXT_PUBLIC_SENTRY_DSN` | [telemetry.md](telemetry.md) |
+
+**Rate limits**
+
+The defaults suit normal use. They are settings mainly so test runs can raise them.
+
+| Variable | Default | Description |
+|---|---|---|
+| `THROTTLE_LIMIT` | `100` | Requests per minute per IP address, for routes without a limit of their own |
+| `SIGNUP_THROTTLE_LIMIT` | `5` | Signups per minute per IP address |
+
+**Hosted service only**
+
+Self-hosted installs don't need these. `BILLING_ENABLED` and the Reddit variables are under "Other" below.
+
+| Variable | Default | Description |
+|---|---|---|
+| `TRIAL_DAYS` | `14` | Days of Pro a new workspace gets when billing is on. `0` turns the trial off |
+| `STRIPE_MODE` | `test` | `live` reads the `STRIPE_LIVE_*` variables, anything else reads `STRIPE_TEST_*` |
+| `STRIPE_TEST_*`, `STRIPE_LIVE_*` | -- | `SECRET_KEY`, `WEBHOOK_SECRET`, `PRO_PRICE_ID`, `PRO_YEARLY_PRICE_ID` and `LIFETIME_PRICE_ID` for each mode. `SECRET_KEY` is also needed for [Stripe Connect](stripe.md) on a self-hosted install |
+| `SENTRY_ENABLED` | `false` | Always reports errors and skips the consent banner. See [telemetry.md](telemetry.md) |
+
+**Demo instance only**
+
+`DEMO_MODE` and the other `DEMO_*` variables are for a throwaway public demo. `DEMO_MODE` permits anonymous sign-in, so never set it on an instance with real workspaces. See [demo.md](demo.md).
+
 **Other**
 
 | Variable | Default | Description |
@@ -70,7 +124,7 @@ A failed test email says only what kind of failure it was (could not connect, lo
 | `REDDIT_ADS_ACCOUNT_ID` | -- | Reddit pixel id (`a2_...`), shown in Events Manager. With `REDDIT_CONVERSIONS_TOKEN`, reports signups from Reddit, and the plans those workspaces buy, to Reddit's Conversions API (hosted only). See [telemetry.md](telemetry.md) |
 | `REDDIT_CONVERSIONS_TOKEN` | -- | Reddit Conversions API access token |
 | `LOG_LEVEL` | `info` | Pino log level |
-| `TRUSTED_PROXIES` | -- | Docker image only. Proxies in front of the container whose `X-Forwarded-For` Caddy should believe: space-separated CIDRs, or `private_ranges`. See [Client IP addresses](#client-ip-addresses) |
+| `TRUSTED_PROXIES` | -- | Docker image only. Proxies in front of the container whose `X-Forwarded-For` Caddy should believe: comma-separated CIDRs, or `private_ranges`. See [Client IP addresses](#client-ip-addresses) |
 | `TRUST_PROXY` | `1` | How many proxies directly in front of the API to trust (a number), or a comma-separated list of their addresses. Leave at `1` in the Docker image. See [Client IP addresses](#client-ip-addresses) |
 
 #### Client IP addresses
@@ -82,13 +136,39 @@ Per-IP rate limits (sign-in, failed API keys, magic links, OAuth client registra
 | Setup | `TRUSTED_PROXIES` |
 |---|---|
 | Container reached directly | Leave unset |
-| A reverse proxy or tunnel on the same Docker network (Coolify, Traefik, Nginx Proxy Manager, `cloudflared`) | That network's subnet, e.g. `172.18.0.0/16` (`docker network inspect <network>` shows it) |
-| Cloudflare proxying straight to the container | [Cloudflare's IP ranges](https://www.cloudflare.com/ips/), space-separated |
-| Cloudflare in front of a reverse proxy | The proxy's subnet plus Cloudflare's ranges, and have the reverse proxy trust Cloudflare too (Traefik: `forwardedHeaders.trustedIPs`) |
+| One reverse proxy or tunnel in front, on the same Docker network or the same machine (Coolify, Traefik, Nginx Proxy Manager, Caddy, `cloudflared`) | The subnet of the Docker network it reaches Atrium through, e.g. `172.18.0.0/16` (`docker network inspect <network>` shows it) |
+| A Cloudflare Tunnel in front of your own reverse proxy | The same subnet, plus a change to that proxy. See [Tunnel plus your own reverse proxy](#tunnel-plus-your-own-reverse-proxy) |
+| Cloudflare proxying straight to the container | [Cloudflare's IP ranges](https://www.cloudflare.com/ips/), comma-separated |
+| Cloudflare (no tunnel) in front of a reverse proxy | The proxy's subnet plus Cloudflare's ranges, and have the reverse proxy trust Cloudflare too (Traefik: `forwardedHeaders.trustedIPs`) |
+
+Separate several addresses with commas, e.g. `TRUSTED_PROXIES="172.18.0.0/16, 10.0.0.0/8"`. Spaces work too. **On 1.19.0 to 1.21.0, use spaces only:** a comma stops the container from starting.
 
 Unset, every request appears to come from whatever connected to the container. Behind a proxy that means all visitors share one rate-limit bucket.
 
 Trust only addresses that can't be reached by the public directly. Connections to a published port can arrive from the Docker bridge gateway (Docker Desktop, rootless Docker, IPv6), so trusting that subnet or `private_ranges` lets anyone who reaches the port choose their own address. Behind a proxy, publish the port on loopback only (`"127.0.0.1:8080:8080"`) or not at all.
+
+##### Tunnel plus your own reverse proxy
+
+You usually don't need both. Cloudflare already handles HTTPS, so the simplest setup points the tunnel straight at Atrium's port 8080 and sets `TRUSTED_PROXIES` to the Docker subnet.
+
+If you keep your own proxy between them, for example because it serves other sites, that proxy has to trust `cloudflared` and pass the visitor's address on. Cloudflare's IP ranges don't help here: the connection comes from `cloudflared` on your side, not from Cloudflare's network. With Caddy:
+
+```text
+{
+	servers {
+		trusted_proxies static private_ranges
+		trusted_proxies_strict
+	}
+}
+
+portal.example.com {
+	reverse_proxy 127.0.0.1:8080 {
+		header_up X-Forwarded-For {client_ip}
+	}
+}
+```
+
+Keep your existing site address and upstream; the `servers` block and the `header_up` line are the additions. `private_ranges` is only safe when nothing but the tunnel can reach that proxy. Otherwise list `cloudflared`'s own address.
 
 **Split deployment** (`api.Dockerfile`, no Caddy). Set `TRUST_PROXY` to the number of proxies in front of the API: `1` for one reverse proxy, `2` for Cloudflare plus a reverse proxy. Or list their addresses (`TRUST_PROXY="loopback, 10.0.0.0/8"`). `TRUST_PROXY=true`, the old behaviour, trusts any `X-Forwarded-For` a client sends.
 

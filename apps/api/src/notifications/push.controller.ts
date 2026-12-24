@@ -6,9 +6,10 @@ import {
   Req,
   UseGuards,
 } from "@nestjs/common";
-import { IsString, IsNotEmpty, IsDefined, ValidateNested, IsUrl } from "class-validator";
+import { IsString, IsNotEmpty, IsDefined, ValidateNested, IsUrl, MaxLength } from "class-validator";
 import { Type } from "class-transformer";
 import { PushService } from "./push.service";
+import { MAX_PUSH_ENDPOINT_LENGTH } from "./push-endpoint-guard";
 import { AuthGuard } from "../common";
 import type { AuthenticatedRequest } from "../common/types/authenticated-request";
 
@@ -24,6 +25,7 @@ class PushKeys {
 
 class SubscribeDto {
   @IsUrl({ require_tld: false })
+  @MaxLength(MAX_PUSH_ENDPOINT_LENGTH)
   endpoint!: string;
 
   @IsDefined()

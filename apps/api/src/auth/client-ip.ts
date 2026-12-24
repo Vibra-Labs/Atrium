@@ -1,4 +1,3 @@
-import type { IncomingHttpHeaders } from "node:http";
 import { getIP } from "better-auth/api";
 
 /** What Caddy's `private_ranges` stands for. Better Auth doesn't know the keyword. */
@@ -27,11 +26,11 @@ export function authIpAddressOptions(): { trustedProxies?: string[] } {
 
 /**
  * The request's IP exactly as Better Auth stores it on a session, so the two
- * can be compared. Null when no trustworthy IP can be read.
+ * can be compared. Takes `req.ip`, which AuthController hands to Better Auth as
+ * X-Forwarded-For. Null when no trustworthy IP can be read.
  */
-export function loginIpOf(headers: IncomingHttpHeaders): string | null {
-  const forwarded: string | string[] | undefined = headers["x-forwarded-for"];
+export function loginIpOf(ip: string | undefined): string | null {
   const webHeaders: Headers = new Headers();
-  if (typeof forwarded === "string") webHeaders.set("x-forwarded-for", forwarded);
+  if (ip) webHeaders.set("x-forwarded-for", ip);
   return getIP(webHeaders, { advanced: { ipAddress: authIpAddressOptions() } });
 }

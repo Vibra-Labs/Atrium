@@ -1,10 +1,18 @@
 import * as Sentry from "@sentry/nestjs";
-import { Injectable } from "@nestjs/common";
+import { BadRequestException, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
 import * as webPush from "web-push";
 import { createCipheriv, createDecipheriv, randomBytes, hkdfSync } from "crypto";
 import { PrismaService } from "../prisma/prisma.service";
+import { pinnedFetch, SsrfError, type PinnedFetchDeps } from "../embeds/safe-fetch";
+import {
+  assertPushEndpointAllowed,
+  isPushEndpointError,
+} from "./push-endpoint-guard";
+
+/** How long the server will wait on an outbound push request, start to finish. */
+const PUSH_REQUEST_TIMEOUT_MS = 10_000;
 
 const ENCRYPTION_ALGORITHM = "aes-256-gcm";
 
@@ -12,6 +20,15 @@ interface PushPayload {
   title: string;
   message: string;
   link?: string;
+}
+
+/** Host of an endpoint for logs, so a full push URL (with its token) is never logged. */
+function safeHost(endpoint: string): string {
+  try {
+    return new URL(endpoint).host;
+  } catch {
+    return "<invalid>";
+  }
 }
 
 interface VapidKeys {
@@ -117,6 +134,18 @@ export class PushService {
     orgId: string,
     subscription: { endpoint: string; keys: { p256dh: string; auth: string } },
   ) {
+    // Refuse non-https / private / loopback endpoints before storing one. The
+    // send path pins and re-checks too, so DNS rebinding after this point is
+    // caught there (see sendToUser).
+    try {
+      await assertPushEndpointAllowed(subscription.endpoint);
+    } catch (err) {
+      if (isPushEndpointError(err)) {
+        throw new BadRequestException("Invalid push endpoint");
+      }
+      throw err;
+    }
+
     await this.prisma.pushSubscription.upsert({
       where: {
         userId_endpoint: { userId, endpoint: subscription.endpoint },
@@ -146,6 +175,7 @@ export class PushService {
     orgId: string,
     payload: PushPayload,
     vapidKeys: VapidKeys,
+    deps: PinnedFetchDeps = {},
   ): Promise<void> {
     const subscriptions = await this.prisma.pushSubscription.findMany({
       where: { userId, organizationId: orgId },
@@ -161,30 +191,76 @@ export class PushService {
     };
 
     await Promise.allSettled(
-      subscriptions.map(async (sub) => {
-        try {
-          await webPush.sendNotification(
-            {
-              endpoint: sub.endpoint,
-              keys: { p256dh: sub.p256dh, auth: sub.auth },
-            },
-            body,
-            { vapidDetails },
-          );
-        } catch (err: any) {
-          // Remove expired/invalid subscriptions
-          if (err?.statusCode === 410 || err?.statusCode === 404) {
-            await this.prisma.pushSubscription.delete({ where: { id: sub.id } }).catch(() => {});
-          } else {
-            Sentry.captureException(err);
-          }
-          this.logger.warn(
-            { err: err?.message, endpoint: sub.endpoint },
-            "Failed to send push notification",
-          );
-        }
-      }),
+      subscriptions.map((sub) => this.deliver(sub, body, vapidDetails, deps)),
     );
+  }
+
+  /**
+   * Deliver one notification. web-push builds the encrypted body, VAPID headers
+   * and target URL (`generateRequestDetails`), but we do NOT let it open the
+   * socket: `pinnedFetch` resolves the host, refuses private/loopback addresses
+   * and connects to the address it checked (no redirects, hard timeout). A
+   * stored row whose endpoint now fails the check is deleted without being
+   * contacted, which cleans up anything saved before this guard existed.
+   */
+  private async deliver(
+    sub: { id: string; endpoint: string; p256dh: string; auth: string },
+    body: string,
+    vapidDetails: { subject: string; publicKey: string; privateKey: string },
+    deps: PinnedFetchDeps,
+  ): Promise<void> {
+    const host: string = safeHost(sub.endpoint);
+    try {
+      const details = webPush.generateRequestDetails(
+        { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+        body,
+        { vapidDetails },
+      );
+      const url = new URL(details.endpoint);
+      const headers: Record<string, string> = {};
+      for (const [k, v] of Object.entries(details.headers as Record<string, unknown>)) {
+        headers[k] = String(v);
+      }
+
+      const res: Response = await pinnedFetch(
+        url,
+        {
+          method: "POST",
+          headers,
+          body: details.body ?? undefined,
+          idleTimeoutMs: PUSH_REQUEST_TIMEOUT_MS,
+          signal: AbortSignal.timeout(PUSH_REQUEST_TIMEOUT_MS),
+        },
+        deps,
+      );
+      await res.body?.cancel().catch(() => undefined);
+
+      // Push services reply 404/410 for an endpoint that no longer exists.
+      if (res.status === 404 || res.status === 410) {
+        await this.deleteSubscription(sub.id);
+        return;
+      }
+      if (res.status < 200 || res.status > 299) {
+        const err = new Error(`Push endpoint returned ${res.status}`);
+        Sentry.captureException(err);
+        this.logger.warn({ status: res.status, host }, "Failed to send push notification");
+      }
+    } catch (err: unknown) {
+      // A private/non-public endpoint (blocked now, or a stored row from before
+      // the guard) is dropped rather than retried, and never contacted again.
+      if (err instanceof SsrfError) {
+        await this.deleteSubscription(sub.id);
+        this.logger.warn({ host }, "Dropped push subscription with a non-public endpoint");
+        return;
+      }
+      Sentry.captureException(err);
+      const message: string = err instanceof Error ? err.message : String(err);
+      this.logger.warn({ err: message, host }, "Failed to send push notification");
+    }
+  }
+
+  private async deleteSubscription(id: string): Promise<void> {
+    await this.prisma.pushSubscription.delete({ where: { id } }).catch(() => {});
   }
 
   async sendToMany(userIds: string[], orgId: string, payload: PushPayload): Promise<void> {

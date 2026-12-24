@@ -213,7 +213,7 @@ export async function assertHostnameIsPublic(host: string): Promise<void> {
 export interface PinnedRequestInit {
   method?: string;
   headers?: Record<string, string>;
-  body?: string;
+  body?: string | Uint8Array;
   signal?: AbortSignal;
   /** Fails the request when the socket sits idle this long (a backstop for `signal`). */
   idleTimeoutMs?: number;

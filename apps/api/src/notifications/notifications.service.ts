@@ -15,6 +15,7 @@ import {
   DocumentRespondedEmail,
   DocumentReminderEmail,
   DocumentSigningTurnEmail,
+  SigningLinkEmail,
 } from "@atrium/email";
 import { MailService } from "../mail/mail.service";
 import { PrismaService } from "../prisma/prisma.service";
@@ -24,6 +25,7 @@ import { calculateInvoiceTotal } from "../payments/invoice-total";
 import { IntegrationDispatcher } from "../integrations/integration-dispatcher.service";
 import { invoiceCurrency } from "../common/helpers/currency";
 import { formatMoney } from "@atrium/shared";
+import { clientsWithFieldsToSign } from "../documents/signing-rules";
 
 /**
  * Tab ids on the two project pages in apps/web. These mirror the `tabs` arrays
@@ -1109,7 +1111,8 @@ export class NotificationsService {
         projectId: true,
         organizationId: true,
         expiresAt: true,
-        responses: { select: { userId: true, action: true } },
+        responses: { select: { userId: true, action: true, fieldId: true } },
+        signatureFields: { select: { id: true, assignedTo: true } },
       },
     });
     if (!doc) return;
@@ -1120,12 +1123,16 @@ export class NotificationsService {
     });
     if (!project) return;
 
-    // Only remind clients who haven't responded
-    const respondedUserIds = new Set(doc.responses.map((r) => r.userId));
+    // Remind only clients with something left to do: a field they can still
+    // sign, or, on a document without fields, no response yet.
     const clients = await this.getProjectClients(doc.projectId);
-    const unrespondedClients = clients.filter(
-      (c) => !respondedUserIds.has(c.id),
+    const signedFieldIds = new Set(
+      doc.responses.flatMap((r) => (r.action === "signed" && r.fieldId ? [r.fieldId] : [])),
     );
+    const respondedUserIds = new Set(doc.responses.map((r) => r.userId));
+    const unrespondedClients = doc.signatureFields.length > 0
+      ? clientsWithFieldsToSign(doc.signatureFields, signedFieldIds, clients)
+      : clients.filter((c) => !respondedUserIds.has(c.id));
     if (unrespondedClients.length === 0) return;
 
     this.integrations.dispatch({
@@ -1199,6 +1206,45 @@ export class NotificationsService {
         }
       }),
     );
+  }
+
+  /**
+   * Email a direct signing link to the client it was made for. The link only
+   * ever goes to the client's inbox, so staff never see it.
+   * @returns whether the email was handed to the mail provider.
+   */
+  async sendSigningLinkEmail(documentId: string, userId: string, rawToken: string, expiresAt: Date): Promise<boolean> {
+    try {
+      const doc = await this.prisma.document.findUnique({
+        where: { id: documentId },
+        select: { title: true, type: true, organizationId: true, project: { select: { name: true } } },
+      });
+      const [user, org] = await Promise.all([
+        this.prisma.user.findUnique({ where: { id: userId }, select: { name: true, email: true } }),
+        doc ? this.prisma.organization.findUnique({ where: { id: doc.organizationId }, select: { name: true } }) : null,
+      ]);
+      if (!doc || !user) return false;
+
+      const html = await render(
+        SigningLinkEmail({
+          clientName: user.name,
+          senderName: org?.name ?? "Your service provider",
+          projectName: doc.project.name,
+          documentTitle: doc.title,
+          documentType: doc.type === "other" ? "document" : doc.type,
+          signUrl: `${this.webUrl}/portal/sign/${rawToken}`,
+          expiresOn: expiresAt.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" }),
+        }),
+      );
+      // The link signs as the client, so it goes like a magic link: never through a
+      // workspace's own mail settings, whose provider or server its admins can read.
+      const result = await this.mail.sendAuthEmail(user.email, `Please review: ${doc.title}`, html);
+      return result.sent;
+    } catch (err) {
+      Sentry.captureException(err);
+      this.logger.error({ err, documentId, userId }, "Failed to send signing link email");
+      return false;
+    }
   }
 
   /**

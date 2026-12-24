@@ -19,6 +19,7 @@ import { organization, magicLink, twoFactor } from "better-auth/plugins";
 import { mcp } from "@better-auth/mcp";
 import { passkey } from "@better-auth/passkey";
 import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
+import { authIpAddressOptions } from "./client-ip";
 import { seedDefaultPipelines } from "../projects/pursuit-stages.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { isAllowedRedirectUri } from "./oauth-redirect";
@@ -624,6 +625,7 @@ export class AuthService {
       ...(this.config.get("FIREBASE_HOSTING") === "true"
         ? {
             advanced: {
+              ipAddress: authIpAddressOptions(),
               useSecureCookies: false,
               cookies: {
                 session_token: {
@@ -640,6 +642,7 @@ export class AuthService {
           }
         : {
             advanced: {
+              ipAddress: authIpAddressOptions(),
               useSecureCookies: useSecure,
             },
           }),

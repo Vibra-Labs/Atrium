@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { PdfViewer } from "./pdf-viewer";
 import { apiFetch } from "@/lib/api";
@@ -46,6 +46,20 @@ const defaultFieldSizes: Record<FieldType, { width: number; height: number }> = 
   select: { width: 0.25, height: 0.035 },
 };
 
+interface AssignableSigner {
+  userId: string;
+  name: string;
+  role: string;
+}
+
+interface AssignableSigners {
+  clients: AssignableSigner[];
+  staff: AssignableSigner[];
+}
+
+/** Value of the "Any client" option: the field is left unassigned. */
+const ANY_CLIENT = "";
+
 interface SignatureFieldPlacerProps {
   documentId: string;
   onClose: () => void;
@@ -68,6 +82,49 @@ export function SignatureFieldPlacer({
   const [activeFieldType, setActiveFieldType] = useState<FieldType>("signature");
   const [editingFieldId, setEditingFieldId] = useState<string | null>(null);
   const [editingLabel, setEditingLabel] = useState("");
+  const [signers, setSigners] = useState<AssignableSigners>({ clients: [], staff: [] });
+  // Who newly placed fields are for. Unassigned fields can only be signed by a client.
+  const [activeSigner, setActiveSigner] = useState<string>(ANY_CLIENT);
+
+  useEffect(() => {
+    apiFetch<AssignableSigners>(`/documents/${documentId}/signers`)
+      .then(setSigners)
+      .catch((err: unknown) => {
+        console.error("Failed to load signers", err);
+        setLoadError("Couldn't load the list of signers");
+      });
+  }, [documentId]);
+
+  const signerLabel = useCallback(
+    (assignedTo: string | undefined): string => {
+      if (!assignedTo) return "Client";
+      const staff = signers.staff.find((s) => s.userId === assignedTo);
+      if (staff) return `${staff.name.split(" ")[0]} (staff)`;
+      const client = signers.clients.find((s) => s.userId === assignedTo);
+      return client ? client.name.split(" ")[0] : "Assigned";
+    },
+    [signers],
+  );
+
+  const signerOptions: ReactNode = (
+    <>
+      <option value={ANY_CLIENT}>Any client</option>
+      {signers.clients.map((c) => (
+        <option key={c.userId} value={c.userId}>{c.name}</option>
+      ))}
+      {signers.staff.length > 0 && (
+        <optgroup label="Staff (countersign)">
+          {signers.staff.map((s) => (
+            <option key={s.userId} value={s.userId}>{s.name}</option>
+          ))}
+        </optgroup>
+      )}
+    </>
+  );
+
+  const setFieldSigner = (fieldId: string, signer: string): void => {
+    setFields((prev) => prev.map((f) => (f.id === fieldId ? { ...f, assignedTo: signer || undefined } : f)));
+  };
 
   // Load existing fields using the admin document endpoint
   useEffect(() => {
@@ -151,6 +208,7 @@ export function SignatureFieldPlacer({
         height: sizes.height,
         type: activeFieldType,
         signerOrder: 0,
+        assignedTo: activeSigner || undefined,
       };
 
       setFields((prev) => [...prev, newField]);
@@ -161,7 +219,7 @@ export function SignatureFieldPlacer({
         setEditingLabel("");
       }
     },
-    [activeFieldType],
+    [activeFieldType, activeSigner],
   );
 
   const removeField = useCallback((id: string) => {
@@ -239,7 +297,7 @@ export function SignatureFieldPlacer({
         <div>
           <h2 className="text-lg font-semibold">Place Fields</h2>
           <p className="text-sm text-[var(--muted-foreground)]">
-            Select a field type and click on the document to place it.
+            Pick a field type and who signs it, then click on the document to place it.
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -285,6 +343,16 @@ export function SignatureFieldPlacer({
             </button>
           );
         })}
+        <label className="ml-auto flex items-center gap-2 text-xs font-medium text-[var(--muted-foreground)]">
+          Signer:
+          <select
+            value={activeSigner}
+            onChange={(e) => setActiveSigner(e.target.value)}
+            className="px-2 py-1 text-xs rounded-md border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]"
+          >
+            {signerOptions}
+          </select>
+        </label>
       </div>
 
       {/* Field label/options edit modal */}
@@ -401,6 +469,17 @@ export function SignatureFieldPlacer({
                           <span className="ml-1 text-[10px] opacity-70">#{field.signerOrder}</span>
                         )}
                       </span>
+                      <select
+                        aria-label="Who signs this field"
+                        title={`Signer: ${signerLabel(field.assignedTo)}`}
+                        value={field.assignedTo ?? ANY_CLIENT}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => setFieldSigner(field.id, e.target.value)}
+                        className={`absolute -bottom-5 left-0 max-w-full text-[10px] rounded border border-[var(--border)] bg-[var(--background)] ${colors.text} cursor-pointer`}
+                      >
+                        {signerOptions}
+                      </select>
                       {/* Edit button for select/text fields to configure label/options */}
                       {(field.type === "select" || field.type === "text") && (
                         <button

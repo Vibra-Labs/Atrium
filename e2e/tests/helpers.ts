@@ -321,6 +321,8 @@ export async function openProjectTab(page: Page, projectId: string, tab: Project
 export interface PortalClientProject {
   owner: Page;
   ownerHeaders: Record<string, string>;
+  ownerEmail: string;
+  ownerPassword: string;
   client: Page;
   clientEmail: string;
   projectId: string;
@@ -337,7 +339,8 @@ export async function createPortalClientProject(
   prefix: string,
   projectName: string,
 ): Promise<PortalClientProject> {
-  const { context: ownerContext, page: owner } = await createOwner(browser, `${prefix}-owner`);
+  const { context: ownerContext, page: owner, email: ownerEmail, password: ownerPassword } =
+    await createOwner(browser, `${prefix}-owner`);
   const { clientEmail, password } = await inviteAndAcceptClient(browser, owner, `${prefix}-client`);
   const ownerHeaders: Record<string, string> = {
     "x-csrf-token": await getCsrfTokenFromContext(ownerContext),
@@ -363,6 +366,8 @@ export async function createPortalClientProject(
   return {
     owner,
     ownerHeaders,
+    ownerEmail,
+    ownerPassword,
     client,
     clientEmail,
     projectId: project.id,

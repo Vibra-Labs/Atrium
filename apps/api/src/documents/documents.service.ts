@@ -12,6 +12,7 @@ import { randomBytes, createHash } from "crypto";
 import { Readable } from "stream";
 import { createReadStream } from "fs";
 import type { DocumentResponse } from "@atrium/database";
+import { ROLES } from "@atrium/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   paginationArgs,
@@ -38,6 +39,7 @@ import {
   VIA_SIGNING_LINK,
 } from "./signing-link-audit";
 import type { SigningLinkContext } from "./signing-link-audit";
+import { auditSignerRole, canSignField, signatureCaption, signerRoleLabel, type AssignableSigners } from "./signing-rules";
 import { BillingService } from "../billing/billing.service";
 import { planFeatureMessage } from "../common/helpers/plan-feature";
 
@@ -72,6 +74,8 @@ const RESPOND_BLOCKED_STATUSES = new Set(["draft", "voided", "expired", "accepte
 /** Deliverables can be re-decided; only these block a decision. */
 const DELIVERABLE_RESPOND_BLOCKED_STATUSES = new Set(["draft", "voided", "expired"]);
 const SIGN_BLOCKED_STATUSES = new Set(["draft", "voided", "expired", "signed"]);
+/** How far back a staff login counts when flagging a link signature made from the same IP. */
+const STAFF_IP_MATCH_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** Shared include shape for document queries that need full details. */
 const DOCUMENT_FULL_INCLUDE = {
@@ -676,6 +680,15 @@ export class DocumentsService {
       throw new BadRequestException("Signature fields can only be edited on draft documents");
     }
 
+    const assignees = fields.map((f) => f.assignedTo).filter((a): a is string => !!a);
+    if (assignees.length > 0) {
+      const { clients, staff } = await this.findAssignableSigners(doc);
+      const allowed = new Set([...clients, ...staff].map((s) => s.userId));
+      if (assignees.some((a) => !allowed.has(a))) {
+        throw new BadRequestException("A field is assigned to someone who is not a signer on this project");
+      }
+    }
+
     await this.prisma.$transaction(async (tx) => {
       await tx.signatureField.deleteMany({ where: { documentId: docId } });
       if (fields.length > 0) {
@@ -701,6 +714,62 @@ export class DocumentsService {
       where: { id: docId },
       include: DOCUMENT_FULL_INCLUDE,
     });
+  }
+
+  /**
+   * Staff of the workspace who signed in from this IP in the last 30 days. A link
+   * signature from one of their addresses may have been made by them, not the client.
+   */
+  private async findStaffLoginsFromIp(orgId: string, loginIp: string): Promise<string[]> {
+    try {
+      const staff = await this.prisma.member.findMany({
+        where: { organizationId: orgId, role: { in: [ROLES.OWNER, ROLES.ADMIN] } },
+        select: { userId: true },
+      });
+      if (staff.length === 0) return [];
+      const since = new Date(Date.now() - STAFF_IP_MATCH_WINDOW_MS);
+      const sessions = await this.prisma.session.findMany({
+        // createdAt: logins record their IP only when the session starts.
+        where: { ipAddress: loginIp, userId: { in: staff.map((m) => m.userId) }, createdAt: { gte: since } },
+        select: { userId: true },
+      });
+      return [...new Set(sessions.map((sess) => sess.userId))];
+    } catch (err) {
+      this.logger.error({ err }, "Failed to compare a link signature's IP with staff logins");
+      return [];
+    }
+  }
+
+  /** Who a signature field can be assigned to: the project's clients, or staff to countersign. */
+  async listAssignableSigners(docId: string, orgId: string): Promise<AssignableSigners> {
+    const doc = await this.prisma.document.findFirst({
+      where: { id: docId, organizationId: orgId },
+      select: { projectId: true, organizationId: true },
+    });
+    if (!doc) throw new NotFoundException("Document not found");
+    return this.findAssignableSigners(doc);
+  }
+
+  private async findAssignableSigners(doc: { projectId: string; organizationId: string }): Promise<AssignableSigners> {
+    const userSelect = { id: true, name: true, email: true } as const;
+    const [projectClients, staffMembers] = await Promise.all([
+      this.prisma.projectClient.findMany({
+        where: { projectId: doc.projectId },
+        select: { userId: true, user: { select: userSelect } },
+      }),
+      this.prisma.member.findMany({
+        where: { organizationId: doc.organizationId, role: { in: [ROLES.OWNER, ROLES.ADMIN] } },
+        select: { userId: true, role: true, user: { select: userSelect } },
+      }),
+    ]);
+    // Staff who were also added to the project as a client sign as staff.
+    const staffIds = new Set(staffMembers.map((m) => m.userId));
+    return {
+      clients: projectClients
+        .filter((c) => !staffIds.has(c.userId))
+        .map((c) => ({ userId: c.userId, name: c.user.name, email: c.user.email, role: ROLES.MEMBER })),
+      staff: staffMembers.map((m) => ({ userId: m.userId, name: m.user.name, email: m.user.email, role: m.role })),
+    };
   }
 
   async sign(
@@ -752,14 +821,21 @@ export class DocumentsService {
         throw new BadRequestException("Signature field not found on this document");
       }
 
-      const isAdmin = isPrivilegedRole(role);
+      const isStaff = isPrivilegedRole(role);
       const [assignment, existingResponse, signer] = await Promise.all([
-        isAdmin ? null : tx.projectClient.findFirst({ where: { projectId: doc.projectId, userId } }),
-        tx.documentResponse.findFirst({ where: { documentId: id, userId, fieldId: dto.fieldId } }),
+        tx.projectClient.findFirst({ where: { projectId: doc.projectId, userId } }),
+        // A field is signed once, by anyone: a second signature would be drawn over the first.
+        tx.documentResponse.findFirst({ where: { documentId: id, fieldId: dto.fieldId, action: "signed" } }),
         tx.user.findUnique({ where: { id: userId }, select: { name: true } }),
       ]);
-      if (!isAdmin && !assignment) throw new ForbiddenException("Not assigned to this project");
-      if (existingResponse) throw new BadRequestException("You have already signed this field");
+      if (!isStaff && !assignment) throw new ForbiddenException("Not assigned to this project");
+      if (field.assignedTo && field.assignedTo !== userId) {
+        throw new ForbiddenException("This field is assigned to another signer");
+      }
+      if (!canSignField(field, { userId, isStaff, isProjectClient: !!assignment })) {
+        throw new ForbiddenException("This field is for a client to sign");
+      }
+      if (existingResponse) throw new BadRequestException("This field has already been signed");
 
       // Check signing order if enabled
       if (doc.signingOrderEnabled && field.signerOrder > 0) {
@@ -777,11 +853,6 @@ export class DocumentsService {
             throw new BadRequestException("Previous signers must complete their fields first");
           }
         }
-      }
-
-      // Check assigned-to constraint
-      if (field.assignedTo && field.assignedTo !== userId) {
-        throw new ForbiddenException("This field is assigned to another signer");
       }
 
       const signerName = signer?.name || "Unknown";
@@ -876,9 +947,7 @@ export class DocumentsService {
         try { dateOpts.timeZone = dto.timezone; } catch { /* ignore invalid tz */ }
       }
       const formattedDate = signedDate.toLocaleDateString("en-US", dateOpts);
-      const annotText = field.type === "initials"
-        ? `Initialed by ${signerName} on ${formattedDate}`
-        : `Signed by ${signerName} on ${formattedDate}`;
+      const annotText: string = signatureCaption(field.type, signerName, role, formattedDate);
       page.drawText(annotText, {
         x: drawX,
         y: annotY,
@@ -933,6 +1002,10 @@ export class DocumentsService {
 
     await this.updateDocumentStatus(id);
 
+    const staffIpMatchIds: string[] = signingLink?.loginIp
+      ? await this.findStaffLoginsFromIp(orgId, signingLink.loginIp)
+      : [];
+
     // Signing audit is critical for compliance — log synchronously (not fire-and-forget)
     await this.prisma.documentAuditEvent.create({
       data: {
@@ -943,9 +1016,11 @@ export class DocumentsService {
         userAgent,
         metadata: JSON.stringify({
           fieldId: dto.fieldId,
+          signerRole: auditSignerRole(role),
           ...(signingLink
             ? { via: VIA_SIGNING_LINK, accessTokenId: signingLink.accessTokenId, linkIssuedById: signingLink.issuedById }
             : {}),
+          ...(staffIpMatchIds.length > 0 ? { staffIpMatchIds } : {}),
         }),
       },
     }).catch((err) => this.logger.error({ err }, "Failed to log signing audit event"));
@@ -1100,24 +1175,35 @@ export class DocumentsService {
 
     await assertProjectAccess(this.prisma, doc.projectId, userId, role);
 
-    // For admins, return all signed field IDs across all users.
-    // For clients, return only their own signed fields.
-    const isAdmin = isPrivilegedRole(role);
-    const responseFilter = isAdmin
-      ? { documentId: id, action: "signed" as const }
-      : { documentId: id, userId, action: "signed" as const };
+    // Every caller sees every signed field: a field is signed once, by anyone.
     const responses = await this.prisma.documentResponse.findMany({
-      where: responseFilter,
+      where: { documentId: id, action: "signed" },
     });
     const signedFieldIds = responses
       .filter((r) => r.fieldId)
       .map((r) => r.fieldId!);
+
+    // Clients passed assertProjectAccess, so they are on the project.
+    const isStaff = isPrivilegedRole(role);
+    const signed = new Set(signedFieldIds);
+    const signableFieldIds = doc.signatureFields
+      .filter((f) => !signed.has(f.id) && canSignField(f, { userId, isStaff, isProjectClient: !isStaff }))
+      .map((f) => f.id);
+
+    // So the viewer can say whose a field is, rather than "another signer".
+    const assigneeIds: string[] = [...new Set(doc.signatureFields.flatMap((f) => (f.assignedTo ? [f.assignedTo] : [])))];
+    const assignees: { id: string; name: string }[] = assigneeIds.length > 0
+      ? await this.prisma.user.findMany({ where: { id: { in: assigneeIds } }, select: { id: true, name: true } })
+      : [];
+    const signerNames: Record<string, string> = Object.fromEntries(assignees.map((u) => [u.id, u.name]));
 
     return {
       documentId: doc.id,
       requiresSignature: doc.requiresSignature,
       signatureFields: doc.signatureFields,
       signedFieldIds,
+      signableFieldIds,
+      signerNames,
       signedFileId: doc.signedFileId,
       signingOrderEnabled: doc.signingOrderEnabled,
       status: doc.status,
@@ -1554,9 +1640,10 @@ export class DocumentsService {
   }
 
   /**
-   * A direct signing link for a client, generated by staff (`issuedById`) and shared
-   * outside Atrium. Who generated it, for whom and when goes in the audit trail,
-   * in the same transaction, so a link never exists without that record.
+   * A direct signing link for a client, requested by staff (`issuedById`) and emailed
+   * only to the client, so staff never see it. Who requested it, for whom and when
+   * goes in the audit trail, in the same transaction, so a link never exists without
+   * that record. A link whose email fails is revoked straight away.
    */
   async generateAccessToken(documentId: string, userId: string, orgId: string, issuedById: string) {
     // Verify document belongs to org
@@ -1573,6 +1660,13 @@ export class DocumentsService {
     if (!assignment) {
       throw new BadRequestException("User is not a client on this project");
     }
+    const membership = await this.prisma.member.findFirst({
+      where: { organizationId: orgId, userId },
+      select: { role: true },
+    });
+    if (isPrivilegedRole(membership?.role)) {
+      throw new BadRequestException("Signing links are for clients, not staff");
+    }
 
     const rawToken = randomBytes(32).toString("hex");
     const tokenHash = this.hashToken(rawToken);
@@ -1581,7 +1675,7 @@ export class DocumentsService {
       ? new Date(Math.min(doc.expiresAt.getTime(), Date.now() + defaultExpiryMs))
       : new Date(Date.now() + defaultExpiryMs);
 
-    await this.prisma.$transaction(async (tx) => {
+    const tokenId: string = await this.prisma.$transaction(async (tx) => {
       const created = await tx.documentAccessToken.create({
         data: { documentId, userId, token: tokenHash, expiresAt, createdById: issuedById },
       });
@@ -1593,10 +1687,21 @@ export class DocumentsService {
           metadata: JSON.stringify({ signerId: userId, accessTokenId: created.id, expiresAt }),
         },
       });
+      return created.id;
     });
 
-    // Return the raw token only once — it's not stored
-    return { token: rawToken, expiresAt };
+    // The raw token goes only to the client's inbox: staff never see it, so they
+    // can't open the link and sign as the client. It isn't stored either.
+    const emailed: boolean = await this.notifications.sendSigningLinkEmail(documentId, userId, rawToken, expiresAt);
+    if (!emailed) {
+      // Nobody can use a link that never arrived: revoke it so the client can be sent a new one.
+      await this.prisma.documentAccessToken.update({ where: { id: tokenId }, data: { revokedAt: new Date() } });
+      this.auditService.log(documentId, SIGNING_LINK_REVOKED, {
+        userId: issuedById,
+        metadata: { signerId: userId, accessTokenId: tokenId, reason: "email_not_sent" },
+      });
+    }
+    return { expiresAt, emailed };
   }
 
   async revokeAccessToken(documentId: string, tokenId: string, orgId: string, revokedById: string) {
@@ -1617,7 +1722,11 @@ export class DocumentsService {
     return revoked;
   }
 
-  async validateAccessToken(rawToken: string) {
+  /**
+   * @param viewerUserId Whoever is signed in to Atrium in the browser opening the link, if anyone.
+   *   Staff of the document's workspace are refused: a link is only for its client.
+   */
+  async validateAccessToken(rawToken: string, viewerUserId?: string) {
     const tokenHash = this.hashToken(rawToken);
     const record = await this.prisma.documentAccessToken.findUnique({
       where: { token: tokenHash },
@@ -1643,6 +1752,18 @@ export class DocumentsService {
       throw new BadRequestException("This document is no longer available for signing");
     }
 
+    if (viewerUserId && viewerUserId !== record.userId) {
+      const viewer = await this.prisma.member.findFirst({
+        where: { organizationId: record.document.organizationId, userId: viewerUserId },
+        select: { role: true },
+      });
+      if (isPrivilegedRole(viewer?.role)) {
+        throw new ForbiddenException(
+          "You're signed in as staff of this workspace. Signing links are only for the client they were sent to.",
+        );
+      }
+    }
+
     const signingLink: SigningLinkContext = { accessTokenId: record.id, issuedById: record.createdById ?? null };
 
     // Mark as used
@@ -1653,11 +1774,19 @@ export class DocumentsService {
       });
     }
 
+    // Use the link holder's real role: a link must never let staff sign as a client.
+    const membership = await this.prisma.member.findFirst({
+      where: { organizationId: record.document.organizationId, userId: record.userId },
+      select: { role: true },
+    });
+    const signerRole: string = membership?.role ?? "member";
+
     return {
       document: record.document,
       userId: record.userId,
       documentId: record.documentId,
       signingLink,
+      signerRole,
     };
   }
 
@@ -1706,11 +1835,19 @@ export class DocumentsService {
 
     // How each signature was made, keyed by signer and field.
     const signingLinkNotes = new Map<string, string>();
+    // Client or staff, as recorded when each signature was made.
+    const signerRoleLabels = new Map<string, string>();
     for (const event of auditEvents) {
       const metadata = metadataById.get(event.id) ?? null;
       const note: string | null = signingLinkDetail(event.action, metadata, nameOf);
       if (event.action === "signed" && note && event.userId) {
         signingLinkNotes.set(`${event.userId}:${String(metadata?.fieldId ?? "")}`, note);
+      }
+      const roleLabel: string | null = signerRoleLabel(
+        typeof metadata?.signerRole === "string" ? metadata.signerRole : undefined,
+      );
+      if (event.action === "signed" && roleLabel && event.userId) {
+        signerRoleLabels.set(`${event.userId}:${String(metadata?.fieldId ?? "")}`, roleLabel);
       }
     }
 
@@ -1777,6 +1914,15 @@ export class DocumentsService {
         x: leftMargin + 10, y, size: 8, font, color: gray,
       });
       y -= 12;
+      const roleLabel: string | undefined = signerRoleLabels.get(`${resp.userId}:${resp.fieldId ?? ""}`);
+      const signerDetail: string = [
+        roleLabel ? `Role: ${roleLabel}` : null,
+        resp.ipAddress ? `IP: ${resp.ipAddress}` : null,
+      ].filter(Boolean).join("  |  ");
+      if (signerDetail) {
+        page.drawText(signerDetail, { x: leftMargin + 10, y, size: 8, font, color: gray });
+        y -= 12;
+      }
       const linkNote: string | undefined = signingLinkNotes.get(`${resp.userId}:${resp.fieldId ?? ""}`);
       if (linkNote) {
         page.drawText(linkNote, { x: leftMargin + 10, y, size: 8, font: boldFont, color: black });

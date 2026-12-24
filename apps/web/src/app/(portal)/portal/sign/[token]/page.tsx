@@ -29,6 +29,8 @@ export default function DirectSignPage() {
   const { token } = useParams<{ token: string }>();
   const [tokenData, setTokenData] = useState<TokenData | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // 403: someone signed in as staff opened a client's link; asking the sender for a new link makes no sense.
+  const [refusedAsStaff, setRefusedAsStaff] = useState(false);
   const [loading, setLoading] = useState(true);
   const [completed, setCompleted] = useState(false);
 
@@ -40,6 +42,7 @@ export default function DirectSignPage() {
         });
         if (!res.ok) {
           const body = await res.json().catch(() => ({}));
+          setRefusedAsStaff(res.status === 403);
           setError(body.message || "Invalid or expired signing link");
           return;
         }
@@ -68,7 +71,9 @@ export default function DirectSignPage() {
           <h1 className="text-xl font-semibold">Signing Link Error</h1>
           <p className="text-sm text-red-600">{error}</p>
           <p className="text-xs text-[var(--muted-foreground)]">
-            Please contact the sender for a new signing link.
+            {refusedAsStaff
+              ? "The client signs from the link in their own email."
+              : "Please contact the sender for a new signing link."}
           </p>
         </div>
       </div>

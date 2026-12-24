@@ -10,12 +10,16 @@ export interface SigningLinkContext {
   accessTokenId: string;
   /** The staff member who generated the link; null for links created before this was recorded. */
   issuedById: string | null;
+  /** The signer's IP as logins record it (see loginIpOf), for comparing with staff sessions. */
+  loginIp?: string | null;
 }
 
 export interface AuditMetadata {
   signerId?: string;
   via?: string;
   linkIssuedById?: string | null;
+  /** Staff whose recent login came from the IP a link signature was made from. */
+  staffIpMatchIds?: string[];
   [key: string]: unknown;
 }
 
@@ -32,7 +36,8 @@ export function parseAuditMetadata(raw: string | null): AuditMetadata | null {
 /** Users named in an event's metadata (the signer a link was for, the staff member who issued it). */
 export function auditMetadataUserIds(metadata: AuditMetadata | null): string[] {
   if (!metadata) return [];
-  return [metadata.signerId, metadata.linkIssuedById].filter((id): id is string => typeof id === "string");
+  const ipMatches: unknown[] = Array.isArray(metadata.staffIpMatchIds) ? metadata.staffIpMatchIds : [];
+  return [metadata.signerId, metadata.linkIssuedById, ...ipMatches].filter((id): id is string => typeof id === "string");
 }
 
 /**
@@ -56,4 +61,18 @@ export function signingLinkDetail(
       : "Signed through a direct signing link (issuer not recorded), not from the signer's own login";
   }
   return null;
+}
+
+/**
+ * Staff-only note on a link signature whose IP was also on a recent staff login.
+ * A weak signal (offices, VPNs and mobile carriers share addresses), so it is
+ * worded as a fact to check, shown only in the staff audit trail and never on
+ * the certificate the client can download. Null when there was no match.
+ */
+export function staffIpMatchNote(metadata: AuditMetadata | null, nameOf: (userId: string) => string): string | null {
+  const ids: string[] = Array.isArray(metadata?.staffIpMatchIds)
+    ? metadata.staffIpMatchIds.filter((id): id is string => typeof id === "string")
+    : [];
+  if (ids.length === 0) return null;
+  return `Check this signature: its IP address was also used to sign in by staff (${ids.map(nameOf).join(", ")}). Shared networks such as an office, VPN or mobile carrier can also cause this.`;
 }

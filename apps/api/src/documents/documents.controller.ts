@@ -48,6 +48,7 @@ import {
   setUserContentHeaders,
   Public,
 } from "../common";
+import { loginIpOf } from "../auth/client-ip";
 
 @Controller("documents")
 @UseGuards(AuthGuard, RolesGuard)
@@ -252,6 +253,16 @@ export class DocumentsController {
     return this.documentsService.findOne(id, orgId);
   }
 
+  @Get(":id/signers")
+  @Roles("owner", "admin")
+  @RequiresFeature("e_signatures")
+  listAssignableSigners(
+    @Param("id") id: string,
+    @CurrentOrg("id") orgId: string,
+  ) {
+    return this.documentsService.listAssignableSigners(id, orgId);
+  }
+
   @Put(":id/signature-fields")
   @Roles("owner", "admin")
   @RequiresFeature("e_signatures")
@@ -370,8 +381,9 @@ export class DocumentsController {
   @Throttle({ default: { limit: 10, ttl: 60000 } })
   async signViaToken(
     @Param("token") token: string,
+    @CurrentUser("id") viewerUserId: string | undefined,
   ) {
-    const { document, userId } = await this.documentsService.validateAccessToken(token);
+    const { document, userId } = await this.documentsService.validateAccessToken(token, viewerUserId);
     // Only expose fields needed by the signing UI — no internal IDs
     return {
       documentId: document.id,
@@ -397,18 +409,19 @@ export class DocumentsController {
     @UploadedFile() file: UploadedFileType | undefined,
     @Body() dto: SignDocumentDto,
     @Req() req: Request,
+    @CurrentUser("id") viewerUserId: string | undefined,
   ) {
-    const { userId, document, signingLink } = await this.documentsService.validateAccessToken(token);
+    const { userId, document, signingLink, signerRole } = await this.documentsService.validateAccessToken(token, viewerUserId);
     return this.documentsService.sign(
       document.id,
       userId,
       document.organizationId,
-      "member", // token-based signers are treated as members
+      signerRole,
       { method: dto.method, fieldId: dto.fieldId, timezone: dto.timezone, textValue: dto.textValue },
       file || null,
       req.ip,
       req.headers["user-agent"],
-      signingLink,
+      { ...signingLink, loginIp: loginIpOf(req.ip) },
     );
   }
 
@@ -417,11 +430,12 @@ export class DocumentsController {
   @Throttle({ default: { limit: 10, ttl: 60000 } })
   async signingInfoViaToken(
     @Param("token") token: string,
+    @CurrentUser("id") viewerUserId: string | undefined,
   ) {
-    const { userId, document } = await this.documentsService.validateAccessToken(token);
+    const { userId, document, signerRole } = await this.documentsService.validateAccessToken(token, viewerUserId);
     // Track view for token-based access
-    this.documentsService.trackView(document.id, userId, document.organizationId, "member").catch(() => {});
-    return this.documentsService.getSigningInfo(document.id, userId, document.organizationId, "member");
+    this.documentsService.trackView(document.id, userId, document.organizationId, signerRole).catch(() => {});
+    return this.documentsService.getSigningInfo(document.id, userId, document.organizationId, signerRole);
   }
 
   @Get("sign-via-token/:token/view")
@@ -430,8 +444,9 @@ export class DocumentsController {
   async viewViaToken(
     @Param("token") token: string,
     @Res() res: Response,
+    @CurrentUser("id") viewerUserId: string | undefined,
   ) {
-    const { userId, document } = await this.documentsService.validateAccessToken(token);
+    const { userId, document } = await this.documentsService.validateAccessToken(token, viewerUserId);
     const result = await this.documentsService.getViewStream(document.id, userId, document.organizationId, "member");
     if (result.kind === "link") {
       res.json({ url: result.url });
@@ -463,6 +478,8 @@ export class DocumentsController {
 
   @Post(":id/generate-access-token")
   @Roles("owner", "admin")
+  // Each call emails the client: cap it so a client's inbox can't be flooded.
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
   generateAccessToken(
     @Param("id") id: string,
     @Body() body: { userId: string },

@@ -1063,7 +1063,7 @@ describe("deliverable notifications", () => {
   test("reminder uses approval wording and a doc deep link", async () => {
     const { mail, service } = build({
       document: {
-        findUnique: mock((): Promise<unknown> => Promise.resolve({ title: "Homepage", type: "deliverable", projectId: "proj-1", organizationId: "org-1", expiresAt: null, responses: [] }),
+        findUnique: mock((): Promise<unknown> => Promise.resolve({ title: "Homepage", type: "deliverable", projectId: "proj-1", organizationId: "org-1", expiresAt: null, responses: [], signatureFields: [] }),
         ),
       },
     });
@@ -1078,6 +1078,24 @@ describe("deliverable notifications", () => {
         portalUrl: "http://localhost:3000/portal/projects/proj-1?tab=files&doc=doc-1",
       }),
     );
+  });
+
+  test("reminds only clients who still have a field to sign", async () => {
+    const { mail, service } = build({
+      document: {
+        findUnique: mock((): Promise<unknown> => Promise.resolve({
+          title: "MSA", type: "contract", projectId: "proj-1", organizationId: "org-1", expiresAt: null,
+          responses: [{ userId: "alice-id", action: "signed", fieldId: "f1" }],
+          signatureFields: [{ id: "f1", assignedTo: null }, { id: "f2", assignedTo: "staff-1" }],
+        })),
+      },
+    });
+
+    service.notifyDocumentReminder("doc-1");
+    await new Promise((r) => setTimeout(r, 10));
+
+    // Only the staff countersign field is open, so no client is reminded.
+    expect(mail.send).not.toHaveBeenCalled();
   });
 
   test("contracts keep the existing wording", async () => {
@@ -1123,5 +1141,43 @@ describe("form request notifications", () => {
     await new Promise((r) => setTimeout(r, 10));
 
     expect(mail.send).not.toHaveBeenCalled();
+  });
+});
+
+describe("signing link email", () => {
+  const OVERRIDES = {
+    document: {
+      findUnique: mock((): Promise<unknown> => Promise.resolve({
+        title: "MSA", type: "contract", organizationId: "org-1", project: { name: "Test Project" },
+      })),
+    },
+    user: { findUnique: mock((): Promise<unknown> => Promise.resolve({ name: "Alice", email: "alice@example.com" })) },
+    organization: { findUnique: mock((): Promise<unknown> => Promise.resolve({ name: "Acme Studio" })) },
+  };
+
+  test("emails the link only to the client it was made for", async () => {
+    const { mail, service } = build(OVERRIDES);
+    const sendAuthEmail = mock((_to: string, _subject: string, _html: string) => Promise.resolve({ sent: true, viaOrgConfig: false }));
+    (mail as unknown as { sendAuthEmail: typeof sendAuthEmail }).sendAuthEmail = sendAuthEmail;
+
+    const sent: boolean = await service.sendSigningLinkEmail("doc-1", "user-1", "a".repeat(64), new Date("2027-01-31T00:00:00Z"));
+
+    expect(sent).toBe(true);
+    // Only the instance's trusted channel, never the workspace's own mail settings.
+    expect(sendAuthEmail).toHaveBeenCalledWith("alice@example.com", "Please review: MSA", expect.any(String));
+    expect(mail.send).not.toHaveBeenCalled();
+    expect(emailProps<Record<string, unknown>>()).toEqual(expect.objectContaining({
+      clientName: "Alice",
+      senderName: "Acme Studio",
+      signUrl: `http://localhost:3000/portal/sign/${"a".repeat(64)}`,
+      expiresOn: "January 31, 2027",
+    }));
+  });
+
+  test("reports a failed send", async () => {
+    const { mail, service } = build(OVERRIDES);
+    (mail as unknown as { sendAuthEmail: unknown }).sendAuthEmail = mock(() => Promise.reject(new Error("SMTP down")));
+
+    expect(await service.sendSigningLinkEmail("doc-1", "user-1", "a".repeat(64), new Date())).toBe(false);
   });
 });

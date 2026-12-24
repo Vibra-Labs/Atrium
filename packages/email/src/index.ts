@@ -11,6 +11,7 @@ export { DocumentUploadedEmail } from "./templates/document-uploaded";
 export { DocumentRespondedEmail } from "./templates/document-responded";
 export { DocumentReminderEmail } from "./templates/document-reminder";
 export { DocumentSigningTurnEmail } from "./templates/document-signing-turn";
+export { SigningLinkEmail } from "./templates/signing-link";
 export { InvoicePaidEmail } from "./templates/invoice-paid";
 export { RecurringInvoiceReadyEmail } from "./templates/recurring-invoice-ready";
 export { TrialEndingEmail } from "./templates/trial-ending";

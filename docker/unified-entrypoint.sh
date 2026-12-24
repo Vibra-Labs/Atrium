@@ -22,6 +22,34 @@ if [ -z "${API_URL}" ] && [ -n "${WEB_URL}" ]; then
 fi
 
 PG_RUNNING=false
+API_PID=
+WEB_PID=
+CADDY_PID=
+
+# Stop everything, Postgres last. The fast mode disconnects any client that is
+# left, so a slow one can't push this past Docker's 10-second stop timeout.
+cleanup() {
+  trap '' TERM INT
+  for pid in $CADDY_PID $WEB_PID $API_PID; do
+    kill "$pid" 2>/dev/null || true
+  done
+  if [ "$PG_RUNNING" = "true" ]; then
+    echo "Stopping PostgreSQL..."
+    if /usr/lib/postgresql/16/bin/pg_ctl -D "$PGDATA" -w -m fast stop >/dev/null 2>&1; then
+      echo "PostgreSQL stopped."
+    else
+      echo "WARNING: PostgreSQL did not stop cleanly; it will recover on the next start."
+    fi
+  fi
+}
+
+# Run cleanup however the script ends: docker stop, a failed migration, or Caddy
+# exiting. Called only once the database is set up, because a stop between the
+# setup steps would leave it half-created.
+stop_cleanly() {
+  trap cleanup EXIT
+  trap 'exit 0' TERM INT
+}
 
 # Start built-in PostgreSQL if no external DATABASE_URL is provided
 if [ "${USE_BUILT_IN_DB}" = "true" ] || [ -z "${DATABASE_URL}" ]; then
@@ -48,13 +76,15 @@ if [ "${USE_BUILT_IN_DB}" = "true" ] || [ -z "${DATABASE_URL}" ]; then
     "$PG_BIN/pg_ctl" -D "$PGDATA" -w stop >/dev/null 2>&1
   fi
 
-  "$PG_BIN/pg_ctl" -D "$PGDATA" -w start -o "-k /tmp" >/dev/null 2>&1
   PG_RUNNING=true
+  stop_cleanly
+  "$PG_BIN/pg_ctl" -D "$PGDATA" -w start -o "-k /tmp" >/dev/null 2>&1
   echo "PostgreSQL started."
   export DATABASE_URL="postgresql://${DB_USER}:${DB_PASS}@127.0.0.1:5432/${DB_NAME}"
 else
   # Print no part of the URL: it carries credentials, and logs get shared.
   echo "Using external database."
+  stop_cleanly
 fi
 
 # Ensure DIRECT_URL is set (Prisma schema references it; falls back to DATABASE_URL)
@@ -91,17 +121,6 @@ cd /app
 INTERNAL_API_URL="${INTERNAL_API_URL:-http://127.0.0.1:3001}" HOSTNAME=127.0.0.1 PORT=3000 node apps/web/server.js &
 WEB_PID=$!
 
-# Graceful shutdown
-cleanup() {
-  kill $API_PID $WEB_PID 2>/dev/null
-  wait $API_PID $WEB_PID 2>/dev/null
-  if [ "$PG_RUNNING" = "true" ]; then
-    echo "Stopping PostgreSQL..."
-    /usr/lib/postgresql/16/bin/pg_ctl -D "$PGDATA" -w stop >/dev/null 2>&1
-  fi
-}
-trap cleanup TERM INT
-
 # Wait for API to be ready
 echo "Waiting for API..."
 for i in $(seq 1 30); do
@@ -109,13 +128,19 @@ for i in $(seq 1 30); do
     echo "API failed to start. Check logs above."
     break
   fi
-  if wget -qO- http://127.0.0.1:3001/api/health >/dev/null 2>&1; then
+  if curl -sf http://127.0.0.1:3001/api/health >/dev/null 2>&1; then
     echo "API ready (took ${i}s)"
     break
   fi
   sleep 1
 done
 
-# Start Caddy reverse proxy in foreground
+# Start Caddy reverse proxy. Not with exec: this shell has to stay to run cleanup.
 echo "Starting reverse proxy on :8080..."
-exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+caddy run --config /etc/caddy/Caddyfile --adapter caddyfile &
+CADDY_PID=$!
+
+# The container lives as long as Caddy does
+STATUS=0
+wait "$CADDY_PID" || STATUS=$?
+exit "$STATUS"

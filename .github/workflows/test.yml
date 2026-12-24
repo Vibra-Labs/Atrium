@@ -178,10 +178,16 @@ jobs:
 
       # Issue #133: uploads must be in the volume, so they survive the recreate
       # every image update does.
-      - name: Check the upload is on the volume, then remove the container
+      - name: Check the upload is on the volume
+        run: test "$(docker exec atrium sh -c 'find /app/uploads -type f | wc -l')" -gt 0
+
+      # Otherwise the built-in database needs crash recovery after every update
+      - name: Stopping the container shuts Postgres down cleanly
         run: |
-          test "$(docker exec atrium sh -c 'find /app/uploads -type f | wc -l')" -gt 0
-          docker rm -f atrium
+          docker stop atrium
+          docker run --rm -v atrium-db:/data --entrypoint /usr/lib/postgresql/16/bin/pg_controldata \
+            atrium:smoke /data | tee /dev/stderr | grep -qE 'cluster state: +shut down$'
+          docker rm atrium
 
       - name: Recreate container on the same volumes
         run: *start-container

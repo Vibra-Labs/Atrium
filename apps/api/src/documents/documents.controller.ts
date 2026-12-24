@@ -421,7 +421,7 @@ export class DocumentsController {
       file || null,
       req.ip,
       req.headers["user-agent"],
-      { ...signingLink, loginIp: loginIpOf(req.headers) },
+      { ...signingLink, loginIp: loginIpOf(req.ip) },
     );
   }
 

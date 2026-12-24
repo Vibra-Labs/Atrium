@@ -9,6 +9,7 @@ import {
   getPlanFeatures,
   markEmailVerified,
   openProjectTab,
+  signIn,
   withDb,
 } from "./helpers";
 import type { PortalClientProject } from "./helpers";
@@ -1349,6 +1350,8 @@ test.describe.serial("Direct signing links are attributed in the audit trail", (
   });
 
   test("a signature through the link says who issued it", async ({ browser }) => {
+    // Signing up records no IP on the session; signing in does.
+    await (await signIn(browser, portal.ownerEmail, portal.ownerPassword)).context.close();
     const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
     try {
       const page: Page = await context.newPage();

@@ -27,6 +27,19 @@ describe("client-ip", () => {
     expect(loginIpOf({ "x-forwarded-for": "1.2.3.4, 198.51.100.1, 10.0.0.5" })).toBe("198.51.100.1");
   });
 
+  it("takes commas, spaces or both between proxies", () => {
+    for (const value of ["10.0.0.0/8,192.168.0.1", "10.0.0.0/8 192.168.0.1", " 10.0.0.0/8 ,  192.168.0.1, "]) {
+      process.env.TRUSTED_PROXIES = value;
+      expect(authIpAddressOptions()).toEqual({ trustedProxies: ["10.0.0.0/8", "192.168.0.1"] });
+    }
+  });
+
+  it("understands private_ranges", () => {
+    process.env.TRUSTED_PROXIES = "203.0.113.0/24, private_ranges";
+    const chain: string = "1.2.3.4, 198.51.100.1, 203.0.113.9, 172.18.0.3, 127.0.0.1, ::1";
+    expect(loginIpOf({ "x-forwarded-for": chain })).toBe("198.51.100.1");
+  });
+
   it("passes trusted proxies to Better Auth", () => {
     process.env.TRUSTED_PROXIES = "10.0.0.0/8, 192.168.0.1";
     expect(authIpAddressOptions()).toEqual({ trustedProxies: ["10.0.0.0/8", "192.168.0.1"] });

@@ -6,6 +6,8 @@
 
 <p align="center"><strong>A self-hosted client portal for agencies and freelancers.</strong></p>
 
+**[Try it free (hosted)](https://atriumapp.vibralabs.co/signup?utm_source=github&utm_medium=readme)**, or [self-host it](#getting-started) with Docker in a few minutes.
+
 [Website](https://atrium.vibralabs.co) | [Documentation](docs/configuration.md) | [GitHub Issues](https://github.com/Vibra-Labs/Atrium/issues)
 
 Created by [@edgarjc](https://github.com/edgarjc) -- Built out of frustration with the tools I was using to manage client work.

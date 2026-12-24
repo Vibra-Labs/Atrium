@@ -1,8 +1,9 @@
 "use client";
 
-import { Suspense, useState, useEffect } from "react";
+import { Suspense, useState, useEffect, useRef } from "react";
 import { useSearchParams } from "next/navigation";
 import { ApiError, apiFetch } from "@/lib/api";
+import { trackCheckoutCompleted } from "@/lib/checkout-return";
 import { StepOrgProfile } from "./step-org-profile";
 import { StepEmailConfig } from "./step-email-config";
 import { StepFirstProject } from "./step-first-project";
@@ -31,11 +32,17 @@ function SetupWizardContent() {
   const [orgs, setOrgs] = useState<SwitchableOrg[]>([]);
   const [activeOrgId, setActiveOrgId] = useState<string | null>(null);
   const [checkoutBanner, setCheckoutBanner] = useState<"success" | "cancelled" | null>(null);
+  // The query is cleared right after, but effects can run twice in development.
+  const checkoutCounted = useRef<boolean>(false);
 
   useEffect(() => {
     // Show checkout status banner
     const checkout = searchParams.get("checkout");
     if (checkout === "success" || checkout === "cancelled") {
+      if (checkout === "success" && !checkoutCounted.current) {
+        checkoutCounted.current = true;
+        trackCheckoutCompleted(searchParams.get("purchased"), "signup");
+      }
       setCheckoutBanner(checkout);
       window.history.replaceState({}, "", "/setup");
     }

@@ -167,13 +167,15 @@ When someone signs up from a link that carries campaign parameters, the web
 app sends them with the signup and the API stores them on the new workspace
 (`Organization.signupAttribution`). Only these keys are kept: `utm_source`,
 `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `ref`, `src`,
-`campaign` and `rdt_cid`. The `signup_started` and `signup_completed` analytics
+`campaign` and `rdt_cid`. It also keeps the `plan` from the signup URL and the
+site the visitor arrived from (`referrer`: its origin only, never a path or
+query string). The `signup_started` and `signup_completed` analytics
 events also carry a `source` and the `ref` of the button that was clicked.
-Google Tag Manager still receives only `plan`.
+Google Tag Manager still receives only `plan`, plus a random `conversion_id` on
+`signup_completed` (see below).
 
 This runs on every install, but it only records something when the signup URL
-carries those parameters, which normally only links from the Atrium marketing
-site do.
+carries those parameters or the visitor came from another site.
 
 ## Reddit Ads conversions (hosted)
 
@@ -181,6 +183,17 @@ If `REDDIT_ADS_ACCOUNT_ID` and `REDDIT_CONVERSIONS_TOKEN` are set, a signup
 that followed a Reddit ad click (it carries Reddit's `rdt_cid` click id) is
 reported to Reddit's Conversions API as a `SignUp`. Only the click id, a
 SHA-256 hash of the lowercased email, and the browser's user agent are sent.
+For a signup with Google, the email is left out.
+When such a workspace later pays for a plan, the payment is reported as a
+`Purchase` with the click id recorded at signup, the amount and currency, and a
+SHA-256 hash of the checkout email. Trials that take no payment are not sent.
 Organic Reddit traffic and signups from any other source are never sent, and the demo instance sends
 nothing. Unset, nothing is sent; self-hosted installs never set it.
+
+The signup page (or, after Google sign-in, the "Name your workspace" page) makes
+a random UUID for each signup and sends it both to the
+server and, as `conversion_id`, to Google Tag Manager with `signup_completed`.
+The server uses it as the Reddit conversion id, so a signup that both the
+Reddit pixel and the Conversions API report is counted once. It is random,
+tied to nothing in the database, never stored, and never sent to Umami.
 

@@ -59,3 +59,10 @@ export function resetCountdown(now: Date = new Date()): string {
   if (minutesLeft === 1) return "in 1 minute";
   return `in ${minutesLeft} minutes`;
 }
+
+/** What the banner says once the API has announced a reset. */
+export function resetWarning(resetAt: Date, now: Date = new Date()): string {
+  const secondsLeft: number = Math.ceil((resetAt.getTime() - now.getTime()) / 1000);
+  if (secondsLeft <= 0) return "Resetting the demo…";
+  return `The demo resets in ${secondsLeft} ${secondsLeft === 1 ? "second" : "seconds"}.`;
+}

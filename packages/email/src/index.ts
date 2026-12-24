@@ -23,3 +23,4 @@ export { MondayDigestEmail } from "./templates/monday-digest";
 export { ScheduledEmailsPausedEmail } from "./templates/scheduled-emails-paused";
 export { FormRequestEmail } from "./templates/form-request";
 export { SecurityAlertEmail } from "./templates/security-alert";
+export { InviteNudgeEmail } from "./templates/invite-nudge";

@@ -65,7 +65,7 @@ test.describe("Customize dashboard", () => {
   test("hiding every card shows a way back", async ({ browser }) => {
     const { context, page } = await createOwner(browser, "dash-empty");
     const put = await page.request.put(`${API}/dashboard-layout`, {
-      data: { hidden: ["stats", "attention", "weeklyUpdates", "recentProjects", "activity", "pipeline", "thisWeek"] },
+      data: { hidden: ["gettingStarted", "stats", "attention", "weeklyUpdates", "recentProjects", "activity", "pipeline", "thisWeek"] },
       headers: { "x-csrf-token": await getCsrfTokenFromContext(context) },
     });
     expect(put.ok()).toBe(true);

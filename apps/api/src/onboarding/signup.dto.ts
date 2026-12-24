@@ -1,5 +1,6 @@
-import { IsString, IsEmail, IsOptional, MinLength, MaxLength, Matches, ValidateNested } from "class-validator";
+import { IsIn, IsString, IsEmail, IsOptional, IsUUID, MinLength, MaxLength, Matches, ValidateNested } from "class-validator";
 import { Type } from "class-transformer";
+import { BILLING_INTERVALS, type BillingInterval } from "../billing/billing.dto";
 
 /** Must match MAX_ATTRIBUTION_LENGTH in apps/web/src/lib/signup-attribution.ts. */
 const MAX_ATTRIBUTION_LENGTH = 200;
@@ -53,6 +54,17 @@ export class SignupAttributionDto {
   @IsString()
   @MaxLength(MAX_ATTRIBUTION_LENGTH)
   rdt_cid?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(MAX_ATTRIBUTION_LENGTH)
+  plan?: string;
+
+  /** The origin of the external site the visitor arrived from. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(MAX_ATTRIBUTION_LENGTH)
+  referrer?: string;
 }
 
 export class SignupDto {
@@ -80,8 +92,43 @@ export class SignupDto {
   @IsString()
   planSlug?: string;
 
+  /** With planSlug: how often to bill. Leaving it out means monthly. */
+  @IsOptional()
+  @IsIn(BILLING_INTERVALS)
+  interval?: BillingInterval;
+
   @IsOptional()
   @ValidateNested()
   @Type(() => SignupAttributionDto)
   attribution?: SignupAttributionDto;
+
+  /**
+   * A random id the browser also gives the Reddit pixel, so Reddit counts a
+   * signup reported by both once. A UUID only, so it can carry nothing else.
+   */
+  @IsOptional()
+  @IsUUID()
+  conversionId?: string;
+}
+
+/** "Name your workspace", for someone who signed in with Google and has none. */
+export class CreateWorkspaceDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(100)
+  orgName: string;
+
+  @IsOptional()
+  @IsString()
+  planSlug?: string;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => SignupAttributionDto)
+  attribution?: SignupAttributionDto;
+
+  /** As on SignupDto: a random UUID the browser also gives the Reddit pixel. */
+  @IsOptional()
+  @IsUUID()
+  conversionId?: string;
 }

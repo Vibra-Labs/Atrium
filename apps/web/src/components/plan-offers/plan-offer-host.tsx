@@ -9,6 +9,7 @@ import {
   loadDueOffer,
   offerCheckout,
   recordOffer,
+  type BillingInterval,
   type CheckoutPlan,
   type DueOffer,
   type PlanOfferKind,
@@ -80,16 +81,16 @@ export function PlanOfferHost(): React.ReactElement | null {
     setDue(null);
   };
 
-  const choose = async (slug: CheckoutPlan): Promise<void> => {
+  const choose = async (slug: CheckoutPlan, interval: BillingInterval = "month"): Promise<void> => {
     setBusySlug(slug);
-    track("plan_offer_checkout_started", { offer, plan: slug });
+    track("plan_offer_checkout_started", { offer, plan: slug, interval });
     try {
       await recordOffer(offer, "checkout");
     } catch (err) {
       console.error("Failed to record plan offer checkout", err);
     }
     try {
-      await offerCheckout(slug);
+      await offerCheckout(slug, interval);
     } catch (err) {
       console.error("Failed to start checkout from a plan offer", err);
       showError(err instanceof Error ? err.message : "Could not start checkout");
@@ -112,7 +113,7 @@ export function PlanOfferHost(): React.ReactElement | null {
     <PlanOfferModal
       offer={offer}
       busySlug={busySlug}
-      onChoose={(slug: CheckoutPlan) => void choose(slug)}
+      onChoose={(slug: CheckoutPlan, interval: BillingInterval) => void choose(slug, interval)}
       onSkip={dismiss}
     />
   );

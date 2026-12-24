@@ -61,6 +61,12 @@ describe("DemoGuard", () => {
     expect(touch).toHaveBeenCalled();
   });
 
+  it("does not count the banner's reset poll as activity", async () => {
+    const { guard: g, touch } = guard();
+    expect(await g.canActivate(context("GET", "/api/demo/status", DEMO_ORG))).toBe(true);
+    expect(touch).not.toHaveBeenCalled();
+  });
+
   it("refuses a file upload with a message the UI can show", async () => {
     const { guard: g } = guard();
     await expect(g.canActivate(context("POST", "/api/files/upload", DEMO_ORG))).rejects.toThrow(
@@ -208,6 +214,39 @@ describe("DemoGuard", () => {
       ];
       for (const [method, url] of allowed) {
         expect(await g.canActivate(context(method, url, DEMO_ORG, "application/json"))).toBe(true);
+      }
+    });
+
+    it("lets a visitor sign in or sign up with their own account", async () => {
+      // The demo shares its host with the real app, so these arrive carrying the demo's session.
+      const { guard: g } = guard();
+      const own: string[] = [
+        "/api/auth/sign-in/social",
+        "/api/auth/sign-in/email",
+        "/api/auth/sign-in/magic-link",
+        "/api/auth/passkey/verify-authentication",
+        "/api/auth/sign-up/email",
+        "/api/auth/request-password-reset",
+        "/api/auth/reset-password",
+        "/api/onboarding/signup",
+      ];
+      for (const url of own) {
+        expect(await g.canActivate(context("POST", url, DEMO_ORG, "application/json"))).toBe(true);
+      }
+    });
+
+    it("refuses adding a sign-in method or a workspace to the demo's own account", async () => {
+      const { guard: g } = guard();
+      const refused: string[] = [
+        "/api/auth/link-social",
+        "/api/auth/passkey/verify-registration",
+        "/api/auth/set-password",
+        "/api/onboarding/workspace",
+      ];
+      for (const url of refused) {
+        await expect(
+          g.canActivate(context("POST", url, DEMO_ORG, "application/json")),
+        ).rejects.toBeInstanceOf(ForbiddenException);
       }
     });
 

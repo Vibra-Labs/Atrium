@@ -1217,6 +1217,7 @@ describe("AuthService magic-link sign-in into an unproven account", () => {
       mcpPendingGrant: { deleteMany: count(0) },
       oauthAccessToken: { deleteMany: count(0) },
       oauthRefreshToken: { deleteMany: count(0) },
+      pushSubscription: { deleteMany: count(0) },
       $transaction: mock((ops: Promise<unknown>[]) => Promise.all(ops)),
     };
     const cache = new SessionCache();
@@ -1262,6 +1263,7 @@ describe("AuthService magic-link sign-in into an unproven account", () => {
       mcpPendingGrant: { deleteMany: mock((_args: unknown) => Promise.resolve({ count: 0 })) },
       oauthAccessToken: { deleteMany: mock((_args: unknown) => Promise.resolve({ count: 0 })) },
       oauthRefreshToken: { deleteMany: mock((_args: unknown) => Promise.resolve({ count: 0 })) },
+      pushSubscription: { deleteMany: mock((_args: unknown) => Promise.resolve({ count: 0 })) },
     };
     const cache = new SessionCache();
     cache.set("owner-token", { user: { id: "u-1" }, session: {}, expiresAt: Date.now() + 60_000 } as never);
@@ -1306,6 +1308,7 @@ describe("AuthService magic-link sign-in into an unproven account", () => {
       mcpPendingGrant: { deleteMany: mock((_args: unknown) => Promise.resolve({ count: 0 })) },
       oauthAccessToken: { deleteMany: mock((_args: unknown) => Promise.resolve({ count: 0 })) },
       oauthRefreshToken: { deleteMany: mock((_args: unknown) => Promise.resolve({ count: 0 })) },
+      pushSubscription: { deleteMany: mock((_args: unknown) => Promise.resolve({ count: 0 })) },
     };
     const service = new AuthService(
       mockConfig as unknown as ConfigService,
@@ -1524,6 +1527,7 @@ describe("AuthService password reset as first proof of the email", () => {
       mcpPendingGrant: { deleteMany: count(0) },
       oauthAccessToken: { deleteMany: count(0) },
       oauthRefreshToken: { deleteMany: count(0) },
+      pushSubscription: { deleteMany: count(0) },
       $transaction: mock((ops: Promise<unknown>[]): Promise<unknown> =>
         transactionFails ? Promise.reject(new Error("db down")) : Promise.all(ops),
       ),

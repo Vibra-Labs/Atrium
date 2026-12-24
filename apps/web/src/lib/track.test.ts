@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { track, trackThenNavigate, setDemoAnalytics } from "./track";
+import { track, trackThenNavigate, trackUmamiOnly, setDemoAnalytics } from "./track";
 
 type TrackedData = Record<string, string | number | boolean>;
 
@@ -104,7 +104,7 @@ describe("track", () => {
 
 describe("what reaches Google", () => {
   // Umami is self-hosted, so it gets everything. The dataLayer leaves the
-  // browser, so it gets the four conversion events and nothing else.
+  // browser, so it gets the funnel events ads use and nothing else.
   it("sends product telemetry to Umami but never to dataLayer", () => {
     const { win, sent } = umamiWindow();
     setWindow(win);
@@ -131,6 +131,16 @@ describe("what reaches Google", () => {
     expect(win.dataLayer).toBeUndefined();
   });
 
+  // The attempt goes to GTM too, but its source and ref stay in Umami.
+  it("sends a signup attempt to dataLayer with only the plan", () => {
+    const win: StubWindow = gtmWindow();
+    setWindow(win);
+
+    track("signup_started", { plan: "pro", source: "newsletter", ref: "hero" });
+
+    expect(win.dataLayer).toEqual([{ event: "signup_started", plan: "pro" }]);
+  });
+
   // Allowlisted rather than filtered, so a field added to a call site later
   // cannot start leaving the browser on its own.
   it("drops event data Google has no business receiving", () => {
@@ -149,6 +159,27 @@ describe("what reaches Google", () => {
     track("signup_completed", { event: "spoofed", plan: "free" } as unknown as TrackedData);
 
     expect(win.dataLayer).toEqual([{ event: "signup_completed", plan: "free" }]);
+  });
+
+  // The pixel and the server send the same id so Reddit counts one signup once.
+  it("passes the conversion id to dataLayer", () => {
+    const win: StubWindow = gtmWindow();
+    setWindow(win);
+
+    track("signup_completed", { plan: "free", conversion_id: "c-123" });
+
+    expect(win.dataLayer).toEqual([{ event: "signup_completed", plan: "free", conversion_id: "c-123" }]);
+  });
+
+  // An id that joins an ad conversion to a product event is an identifier, and
+  // Umami events must never carry one.
+  it("keeps the conversion id out of Umami", () => {
+    const { win, sent } = umamiWindow();
+    setWindow(win);
+
+    track("signup_completed", { plan: "free", conversion_id: "c-123" });
+
+    expect(sent).toEqual([["signup_completed", { plan: "free" }]]);
   });
 
   // Nothing drains the queue without a container, so entries would pile up in
@@ -263,6 +294,17 @@ describe("trackThenNavigate", () => {
     expect(pushed.plan).toBe("lifetime");
     expect(pushed.eventTimeout).toBe(1500);
   });
+
+  it("passes the conversion id to dataLayer but not to Umami", () => {
+    const { win, sent } = umamiWindow();
+    setWindow(win);
+
+    trackThenNavigate("signup_completed", { plan: "pro", conversion_id: "c-456" }, "/setup");
+
+    const pushed = win.dataLayer?.[0] as Record<string, unknown>;
+    expect(pushed.conversion_id).toBe("c-456");
+    expect(sent).toEqual([["signup_completed", { plan: "pro" }]]);
+  });
 });
 
 describe("track in the public demo", () => {
@@ -363,5 +405,19 @@ describe("track on the demo deployment", () => {
     trackThenNavigate("signup_completed", { plan: "pro" }, "/setup");
 
     expect(hrefs).toEqual(["/setup"]);
+  });
+});
+
+describe("trackUmamiOnly", () => {
+  it("records an ad conversion's event in Umami without telling Google", () => {
+    const { win, sent } = umamiWindow();
+    const pushed: unknown[] = [];
+    Object.assign(win, { google_tag_manager: {}, dataLayer: pushed });
+    (globalThis as { window?: unknown }).window = win;
+
+    trackUmamiOnly("client_invited", { source: "won" });
+
+    expect(sent).toEqual([["client_invited", { source: "won" }]]);
+    expect(pushed).toEqual([]);
   });
 });

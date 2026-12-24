@@ -17,6 +17,7 @@ describe("revokeUnprovenAccess", () => {
       mcpPendingGrant: { deleteMany: count(0) },
       oauthAccessToken: { deleteMany: count(2) },
       oauthRefreshToken: { deleteMany: count(1) },
+      pushSubscription: { deleteMany: count(1) },
       $transaction: mock((ops: Promise<unknown>[]) => Promise.all(ops)),
     };
   }
@@ -27,9 +28,12 @@ describe("revokeUnprovenAccess", () => {
     const revoked = await revokeUnprovenAccess(prisma as unknown as UnprovenAccessClient, "u-1", {
       sessionToken: "new-token",
       password: false,
+      googleId: null,
     });
 
     expect(prisma.account.deleteMany.mock.calls[0][0]).toEqual({ where: { userId: "u-1", providerId: "credential" } });
+    // A Google account Google couldn't vouch for may belong to whoever had the address before.
+    expect(prisma.account.deleteMany.mock.calls[1][0]).toEqual({ where: { userId: "u-1", providerId: { not: "credential" } } });
     expect(prisma.session.deleteMany.mock.calls[0][0]).toEqual({ where: { userId: "u-1", token: { not: "new-token" } } });
     expect(prisma.passkey.deleteMany.mock.calls[0][0]).toEqual({ where: { userId: "u-1" } });
     expect(prisma.twoFactor.deleteMany.mock.calls[0][0]).toEqual({ where: { userId: "u-1" } });
@@ -41,9 +45,11 @@ describe("revokeUnprovenAccess", () => {
     expect(prisma.mcpPendingGrant.deleteMany.mock.calls[0][0]).toEqual({ where: { userId: "u-1" } });
     expect(prisma.oauthAccessToken.deleteMany.mock.calls[0][0]).toEqual({ where: { userId: "u-1" } });
     expect(prisma.oauthRefreshToken.deleteMany.mock.calls[0][0]).toEqual({ where: { userId: "u-1" } });
+    expect(prisma.pushSubscription.deleteMany.mock.calls[0][0]).toEqual({ where: { userId: "u-1" } });
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
     expect(revoked).toEqual({
       passwords: 1,
+      socialLinks: 1,
       sessions: 2,
       passkeys: 1,
       twoFactor: 1,
@@ -56,16 +62,36 @@ describe("revokeUnprovenAccess", () => {
   it("can keep the password just set and revoke every session, for a password reset", async () => {
     const prisma = fakePrisma();
 
-    await revokeUnprovenAccess(prisma as unknown as UnprovenAccessClient, "u-1", { sessionToken: null, password: true });
+    await revokeUnprovenAccess(prisma as unknown as UnprovenAccessClient, "u-1", {
+      sessionToken: null,
+      password: true,
+      googleId: null,
+    });
 
     // Matches no row: the password the reset just set stays.
     expect(prisma.account.deleteMany.mock.calls[0][0]).toEqual({ where: { id: { in: [] } } });
+    expect(prisma.account.deleteMany.mock.calls[1][0]).toEqual({ where: { userId: "u-1", providerId: { not: "credential" } } });
     expect(prisma.session.deleteMany.mock.calls[0][0]).toEqual({ where: { userId: "u-1" } });
     expect(prisma.passkey.deleteMany.mock.calls[0][0]).toEqual({ where: { userId: "u-1" } });
     expect(prisma.twoFactor.deleteMany.mock.calls[0][0]).toEqual({ where: { userId: "u-1" } });
     expect(prisma.apiKey.updateMany).toHaveBeenCalled();
     expect(prisma.mcpGrant.deleteMany.mock.calls[0][0]).toEqual({ where: { userId: "u-1" } });
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the Google account that did the proving, and only that one", async () => {
+    const prisma = fakePrisma();
+
+    await revokeUnprovenAccess(prisma as unknown as UnprovenAccessClient, "u-1", {
+      sessionToken: "new-token",
+      password: false,
+      googleId: "g-1",
+    });
+
+    expect(prisma.account.deleteMany.mock.calls[0][0]).toEqual({ where: { userId: "u-1", providerId: "credential" } });
+    expect(prisma.account.deleteMany.mock.calls[1][0]).toEqual({
+      where: { userId: "u-1", providerId: { not: "credential" }, NOT: { providerId: "google", accountId: "g-1" } },
+    });
   });
 });
 

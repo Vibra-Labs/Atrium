@@ -12,6 +12,8 @@ import { PlanOfferHost } from "@/components/plan-offers/plan-offer-host";
 import { PlainHttpNotice } from "./plain-http-notice";
 import { TimezoneSync } from "./timezone-sync";
 import { TelemetryConsentBanner } from "@/components/telemetry-consent-banner";
+import type { GettingStarted } from "@atrium/shared";
+import { checklistShowing } from "./dashboard/getting-started";
 import { MobileNav } from "./mobile-nav";
 import { OrgSwitcher, type SwitchableOrg } from "@/components/org-switcher";
 import { NotificationBell, NotificationProvider } from "@/components/notification-bell";
@@ -106,6 +108,20 @@ async function getOrgs(): Promise<SwitchableOrg[]> {
   }
 }
 
+/** True only when the list loaded and was empty, so an API hiccup never sends someone to create one. */
+async function confirmedNoWorkspace(): Promise<boolean> {
+  try {
+    const res: Response = await serverFetch("/api/auth/organization/list");
+    if (!res.ok) return false;
+    const orgs: unknown = await res.json();
+    return Array.isArray(orgs) && orgs.length === 0;
+  } catch (err) {
+    unstable_rethrow(err);
+    console.error("Failed to check for workspaces", err);
+    return false;
+  }
+}
+
 async function getSetupStatus() {
   try {
     const res: Response = await serverFetch("/api/setup/status");
@@ -116,6 +132,24 @@ async function getSetupStatus() {
     unstable_rethrow(err);
     console.error("Failed to load setup status", err);
     return null;
+  }
+}
+
+/** The getting-started checklist is still on the dashboard; false on any failure. */
+async function getChecklistShowing(): Promise<boolean> {
+  try {
+    const [progressRes, layoutRes]: Response[] = await Promise.all([
+      serverFetch("/api/getting-started"),
+      serverFetch("/api/dashboard-layout"),
+    ]);
+    if (!progressRes.ok || !layoutRes.ok) return false;
+    const progress = (await progressRes.json()) as GettingStarted;
+    const layout = (await layoutRes.json()) as { hidden: string[] };
+    return checklistShowing(progress, layout.hidden);
+  } catch (err) {
+    unstable_rethrow(err);
+    console.error("Failed to load the getting-started checklist", err);
+    return false;
   }
 }
 
@@ -156,6 +190,9 @@ export default async function DashboardLayout({
   // A session that has not passed its second factor, or staff who owe setup.
   if (gatePage) redirect(gatePage);
 
+  // Signed in, but in no workspace yet: a Google signup that hasn't named one.
+  if (!activeOrg && orgs.length === 0 && (await confirmedNoWorkspace())) redirect("/create-workspace");
+
   // Clients (members) should use the portal, not the dashboard
   if (role === "member") {
     redirect("/portal");
@@ -163,6 +200,7 @@ export default async function DashboardLayout({
 
   // Redirect owners to setup wizard if setup is not completed
   let telemetryEnabled: boolean | null = null;
+  let askTelemetry: boolean = false;
   let timezoneMissing: boolean = false;
   const isHostedDeployment: boolean = isSentryAlwaysOn(process.env);
   if (role === "owner") {
@@ -170,6 +208,9 @@ export default async function DashboardLayout({
       redirect("/setup");
     }
     telemetryEnabled = isHostedDeployment ? true : (settings?.telemetryEnabled ?? null);
+    // One ask at a time: the crash-report question waits until the checklist is done or dismissed.
+    // Fetched only while the question is still open, which is rare (self-hosted, undecided).
+    askTelemetry = telemetryEnabled === null && !(await getChecklistShowing());
     timezoneMissing = settings !== null && !settings.timezone;
   }
 
@@ -196,7 +237,7 @@ export default async function DashboardLayout({
         } as React.CSSProperties
       }
     >
-      <DynamicFavicon href={logoSrc || "/icon-64.png"} />
+      {logoSrc && <DynamicFavicon href={logoSrc} />}
       {/* Desktop sidebar - hidden on mobile */}
       <aside className="hidden md:flex w-64 border-r border-[var(--border)] p-4 flex-col sticky top-0 h-screen overflow-y-auto">
         <div className="flex items-center mb-6">
@@ -275,7 +316,7 @@ export default async function DashboardLayout({
               which the demo refuses, and a visitor's zone must not stick to a
               workspace everyone shares. */}
           {timezoneMissing && !isDemo && <TimezoneSync />}
-          {role === "owner" && telemetryEnabled === null && (
+          {role === "owner" && askTelemetry && (
             <TelemetryConsentBanner isDemo={isDemo} />
           )}
           {children}

@@ -2,6 +2,7 @@ import { describe, expect, it, mock, beforeEach } from "bun:test";
 import { ProjectsService } from "./projects.service";
 import { BadRequestException, NotFoundException } from "@nestjs/common";
 import type { PrismaService } from "../prisma/prisma.service";
+import { SAMPLE_INVOICE_NUMBER } from "../onboarding/sample-project";
 
 interface PrismaArgs {
   where?: Record<string, unknown>;
@@ -22,6 +23,9 @@ const mockPrisma = {
     updateMany: mock((): Promise<unknown> => Promise.resolve({ count: 1 })),
     delete: mock((args: PrismaArgs): Promise<unknown> => Promise.resolve({ id: args.where?.id })),
     deleteMany: mock((): Promise<unknown> => Promise.resolve({ count: 1 })),
+  },
+  invoice: {
+    deleteMany: mock((): Promise<unknown> => Promise.resolve({ count: 0 })),
   },
   projectClient: {
     findMany: mock((_args: unknown): Promise<unknown> => Promise.resolve([] as { userId: string }[])),
@@ -294,6 +298,29 @@ describe("ProjectsService", () => {
     expect(mockContactSync.linkProjectClients).toHaveBeenCalledWith("p1", "org-1", ["u1"]);
   });
 
+  it("giving the sample project a client makes it a real project", async () => {
+    mockPrisma.project.findFirst.mockReturnValue(
+      Promise.resolve({ id: "p1", organizationId: "org-1", archivedAt: null, isSample: true }),
+    );
+    mockPrisma.member.count.mockReturnValue(Promise.resolve(1));
+
+    await service.update("p1", { clientUserIds: ["u1"] }, "org-1");
+
+    const data = (mockPrisma.project.update.mock.calls.at(-1) as unknown as [{ data: Record<string, unknown> }])[0].data;
+    expect(data.isSample).toBe(false);
+  });
+
+  it("taking every client off a project does not touch the sample flag", async () => {
+    mockPrisma.project.findFirst.mockReturnValue(
+      Promise.resolve({ id: "p1", organizationId: "org-1", archivedAt: null }),
+    );
+
+    await service.update("p1", { clientUserIds: [] }, "org-1");
+
+    const data = (mockPrisma.project.update.mock.calls.at(-1) as unknown as [{ data: Record<string, unknown> }])[0].data;
+    expect(data).not.toHaveProperty("isSample");
+  });
+
   it("update ends the contact links of clients taken off the project", async () => {
     mockPrisma.project.findFirst.mockReturnValue(
       Promise.resolve({ id: "p1", organizationId: "org-1", archivedAt: null }),
@@ -400,6 +427,20 @@ describe("ProjectsService", () => {
     await service.remove("1", "org-1");
     expect(mockPrisma.project.deleteMany).toHaveBeenCalledWith({
       where: { id: "1", organizationId: "org-1" },
+    });
+  });
+
+  it("remove also deletes only the sample's seeded draft invoice", async () => {
+    await service.remove("1", "org-1");
+    // A real project's invoices, and the owner's own ones on the sample, are kept.
+    expect(mockPrisma.invoice.deleteMany).toHaveBeenCalledWith({
+      where: {
+        organizationId: "org-1",
+        projectId: "1",
+        invoiceNumber: SAMPLE_INVOICE_NUMBER,
+        status: "draft",
+        project: { isSample: true },
+      },
     });
   });
 
@@ -652,6 +693,21 @@ describe("ProjectsService", () => {
       expect(mockPrisma.projectLabel.createMany).toHaveBeenCalled();
     });
 
+    it("a copy of the sample is a real project", async () => {
+      mockPrisma.project.findFirst.mockReturnValue(Promise.resolve({ ...sourceProject, isSample: true }));
+      mockPrisma.project.create.mockReturnValue(
+        Promise.resolve({ id: "new-s", name: "Mine", organizationId: "org-1" }),
+      );
+      mockPrisma.project.findUnique.mockReturnValue(
+        Promise.resolve({ id: "new-s", name: "Mine", organizationId: "org-1", clients: [] }),
+      );
+
+      await service.duplicate("src-1", { name: "Mine", includeTasks: false }, "org-1");
+
+      const data = (mockPrisma.project.create.mock.calls.at(-1) as unknown as [{ data: Record<string, unknown> }])[0].data;
+      expect(data).not.toHaveProperty("isSample");
+    });
+
     it("copies clients when includeClients is true", async () => {
       mockPrisma.project.findFirst.mockReturnValue(Promise.resolve(sourceProject));
       mockPrisma.project.create.mockReturnValue(
@@ -798,6 +854,52 @@ describe("ProjectsService", () => {
       await service.findAll("org-1", { pursuit: "exclude" });
       const where = (mockPrisma.project.findMany.mock.calls.at(-1) as [PrismaArgs])[0].where!;
       expect(where.OR).toEqual([{ pursuit: { is: null } }, { pursuit: { is: { outcome: "won" } } }]);
+    });
+  });
+
+  describe("update on a project archived mid-edit", () => {
+    const active = { id: "p1", organizationId: "org-1", archivedAt: null };
+    const archived = { ...active, archivedAt: new Date() };
+
+    it("only writes while the project is still active", async () => {
+      mockPrisma.project.findFirst.mockReturnValueOnce(Promise.resolve(active));
+
+      await service.update("p1", { name: "New" }, "org-1");
+
+      expect(mockPrisma.project.updateMany).toHaveBeenCalledWith({
+        where: { id: "p1", organizationId: "org-1", archivedAt: null },
+        data: { name: "New" },
+      });
+    });
+
+    it("refuses the edit when the project was archived after the first check", async () => {
+      mockPrisma.project.findFirst
+        .mockReturnValueOnce(Promise.resolve(active))
+        .mockReturnValueOnce(Promise.resolve(archived));
+      mockPrisma.project.updateMany.mockReturnValueOnce(Promise.resolve({ count: 0 }));
+
+      await expect(service.update("p1", { name: "New" }, "org-1")).rejects.toThrow("Cannot update an archived project");
+    });
+
+    it("still answers not found when the project was deleted after the first check", async () => {
+      mockPrisma.project.findFirst
+        .mockReturnValueOnce(Promise.resolve(active))
+        .mockReturnValueOnce(Promise.resolve(null));
+      mockPrisma.project.updateMany.mockReturnValueOnce(Promise.resolve({ count: 0 }));
+
+      await expect(service.update("p1", { name: "New" }, "org-1")).rejects.toThrow("Project not found");
+    });
+
+    it("re-checks after locking when clients change, and writes nothing if archived", async () => {
+      mockPrisma.project.findFirst
+        .mockReturnValueOnce(Promise.resolve(active))
+        .mockReturnValueOnce(Promise.resolve(archived));
+      mockPrisma.member.count.mockReturnValueOnce(Promise.resolve(1));
+
+      await expect(service.update("p1", { clientUserIds: ["u1"] }, "org-1")).rejects.toThrow("Cannot update an archived project");
+      expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(1);
+      expect(mockPrisma.project.update).not.toHaveBeenCalled();
+      expect(mockContactSync.linkProjectClients).not.toHaveBeenCalled();
     });
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { uploadDisabledReason, DEMO_UPLOADS_OFF, resetCountdown } from "./demo";
+import { uploadDisabledReason, DEMO_UPLOADS_OFF, resetCountdown, resetWarning } from "./demo";
 
 describe("uploadDisabledReason", () => {
   it("is null outside the demo, so uploads work normally", () => {
@@ -41,5 +41,24 @@ describe("resetCountdown", () => {
       const value: number = Number(text.replace(/\D/g, "")) || 0;
       expect(value).toBeLessThanOrEqual(30);
     }
+  });
+});
+
+describe("resetWarning", () => {
+  const resetAt: Date = new Date("2026-12-16T15:00:30.000Z");
+  const before = (ms: number): Date => new Date(resetAt.getTime() - ms);
+
+  it("counts down in whole seconds, rounding up", () => {
+    expect(resetWarning(resetAt, before(25_000))).toBe("The demo resets in 25 seconds.");
+    expect(resetWarning(resetAt, before(24_200))).toBe("The demo resets in 25 seconds.");
+  });
+
+  it("says a second without the plural", () => {
+    expect(resetWarning(resetAt, before(1_000))).toBe("The demo resets in 1 second.");
+  });
+
+  it("says it is resetting once the time has come", () => {
+    expect(resetWarning(resetAt, resetAt)).toBe("Resetting the demo…");
+    expect(resetWarning(resetAt, before(-5_000))).toBe("Resetting the demo…");
   });
 });

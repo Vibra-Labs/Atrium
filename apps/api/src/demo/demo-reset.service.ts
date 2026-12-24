@@ -19,11 +19,21 @@ export const DEMO_QUIET_PERIOD_MS = 5 * 60 * 1000;
  */
 export const DEMO_MAX_STALENESS_MS = 60 * 60 * 1000;
 
+/**
+ * How far ahead a reset is announced. The banner polls for it and counts
+ * down, so a visitor mid-flow sees the reset coming instead of watching their
+ * work vanish.
+ */
+export const DEMO_RESET_WARNING_MS = 30 * 1000;
+
 export type DemoSeeder = typeof seedDemo;
 
 @Injectable()
 export class DemoResetService {
   private readonly logger = new Logger(DemoResetService.name);
+  /** Overridable so unit tests need not sit through the warning. */
+  warningMs: number = DEMO_RESET_WARNING_MS;
+  wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
   constructor(
     private prisma: PrismaService,
@@ -58,6 +68,18 @@ export class DemoResetService {
       return { reset: false };
     }
 
+    this.demo.announceReset(new Date(now + this.warningMs));
+    try {
+      await this.wait(this.warningMs);
+      await this.reseed(slug);
+    } catch (error) {
+      this.demo.clearPendingReset();
+      throw error;
+    }
+    return { reset: true };
+  }
+
+  private async reseed(slug: string): Promise<void> {
     // Re-read rather than trust the memoised id: the row is what gets deleted.
     //
     // The assertion is about the workspace's OWNER, not its slug. Checking the
@@ -99,6 +121,5 @@ export class DemoResetService {
     });
     this.demo.markReset();
     this.logger.log(`Demo workspace "${slug}" reset.`);
-    return { reset: true };
   }
 }

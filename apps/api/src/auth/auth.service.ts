@@ -14,6 +14,7 @@ import {
 import { ConfigService } from "@nestjs/config";
 import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
+import { decryptOAuthToken } from "better-auth/oauth2";
 import { organization, magicLink, twoFactor } from "better-auth/plugins";
 import { mcp } from "@better-auth/mcp";
 import { passkey } from "@better-auth/passkey";
@@ -49,8 +50,11 @@ import { hashOAuthToken, mcpOAuthUnavailableReason, mcpResourceUrl } from "../co
 import { isPrivilegedRole } from "../common/helpers/privileged-role";
 import { passkeyRelyingParty, passkeyUnavailableReason } from "../common/helpers/passkeys";
 import { SendLimiter } from "./send-limiter";
+import { googleCredentials, googleProfile, googleVouchesForEmail, keepOnlyRefreshToken, revokeGoogleToken } from "./google";
+import type { GoogleCredentials } from "./google";
+import type { GoogleProfile } from "better-auth/social-providers";
 import { SessionCache } from "./session-cache";
-import { credentialsResetLocation, firstProofErrorUrl, revokeUnprovenAccess } from "./unproven-access";
+import { credentialsResetLocation, FIRST_PROOF_FAILED, firstProofErrorUrl, revokeUnprovenAccess } from "./unproven-access";
 import type { RevokedAccess } from "./unproven-access";
 import { readVerifyEmailToken } from "./verify-email-token";
 import type { VerifyEmailClaims } from "./verify-email-token";
@@ -97,15 +101,24 @@ interface MagicLinkCapture {
 }
 
 /**
- * Set before /magic-link/verify or /verify-email runs: the account the link
- * proves the email of, when that address had never been proven (and, for
- * /verify-email, the link was opened away from that account's own session).
- * Read by the after-hook.
+ * Set while /magic-link/verify, /verify-email or a Google sign-in runs: the
+ * account whose email is being proven, when that address had never been proven
+ * (and, for /verify-email, the link was opened away from that account's own
+ * session). Read by the after-hook.
  */
 interface FirstEmailProof {
   unprovenUserId: string | null;
+  /** The Google account signing in, which stays linked, and the address Google vouches for; null otherwise. */
+  googleId: string | null;
+  googleEmail: string | null;
   /** The token a /reset-password request used; read by onPasswordReset (see proveEmailByPasswordReset). */
   resetToken: string | null;
+}
+
+/** What Google granted during this request's callback. See endRefusedGoogleGrant. */
+interface GoogleGrant {
+  token: string | null;
+  googleId: string | null;
 }
 
 /** Endpoints that add a way to sign in, refused until the email is confirmed (see needsEmailProof). */
@@ -171,6 +184,7 @@ export class AuthService {
   private readonly adminResetStorage = new AsyncLocalStorage<AdminResetContext>();
   private readonly magicLinkCapture = new AsyncLocalStorage<MagicLinkCapture>();
   private readonly firstEmailProof = new AsyncLocalStorage<FirstEmailProof>();
+  private readonly googleGrant = new AsyncLocalStorage<GoogleGrant>();
   private readonly emailRenderer = new EmailRenderer();
   private readonly magicLinkEmails = new SendLimiter(MAGIC_LINK_EMAILS_PER_WINDOW, MAGIC_LINK_EMAIL_WINDOW_MS);
 
@@ -369,6 +383,7 @@ export class AuthService {
 
     // Cast: better-auth >=1.6 makes Auth<Options> invariant, so the concrete
     // instance no longer assigns to the default-typed field.
+    const google: GoogleCredentials | null = googleCredentials(this.config);
     this.auth = betterAuth({
       database: prismaAdapter(this.prisma, { provider: "postgresql" }),
       secret: betterAuthSecret,
@@ -385,6 +400,52 @@ export class AuthService {
           passkeyVerifiedAt: { type: "date", required: false, input: false },
         },
       },
+      // Only when the operator configured their own Google OAuth client. Google links to
+      // an existing account only when it vouches for the email (googleVouchesForEmail:
+      // Gmail or Google Workspace only). An account whose email was never confirmed is
+      // linked too, but loses every earlier way in, since someone else may have set them
+      // up (see stripBeforeGoogleProof). A Google session doesn't count as a second factor: a
+      // user with 2FA is still asked for their code.
+      // Google's refresh token is stored encrypted with the auth secret.
+      account: { encryptOAuthTokens: true, accountLinking: { requireLocalEmailVerified: false } },
+      socialProviders: google
+        ? {
+            google: {
+              clientId: google.clientId,
+              clientSecret: google.clientSecret,
+              prompt: "select_account",
+              // A refresh token, so GoogleGrantCheckTask can notice a deleted or suspended Google account.
+              accessType: "offline",
+              // Better Auth's own, plus the vouching rule and a note of the grant (see endRefusedGoogleGrant).
+              getUserInfo: async (tokens) => {
+                if (!tokens.idToken) return null;
+                const profile: GoogleProfile = googleProfile(tokens.idToken);
+                const grant: GoogleGrant | undefined = this.googleGrant.getStore();
+                if (grant) {
+                  grant.token = tokens.refreshToken ?? tokens.accessToken ?? null;
+                  grant.googleId = profile.sub;
+                }
+                const vouched: boolean = googleVouchesForEmail(profile);
+                if (vouched) {
+                  const proof: FirstEmailProof | undefined = this.firstEmailProof.getStore();
+                  if (!proof) throw new Error("Google sign-in outside handleRequest");
+                  proof.googleId = profile.sub;
+                  // The exact form Better Auth looks the account up by.
+                  proof.googleEmail = profile.email.toLowerCase();
+                }
+                return {
+                  user: {
+                    name: profile.name,
+                    email: profile.email,
+                    image: profile.picture,
+                    emailVerified: vouched,
+                  },
+                  data: profile,
+                };
+              },
+            },
+          }
+        : {},
       rateLimit: {
         // Dynamic client registration is unauthenticated by design, so cap it
         // well below the global default.
@@ -393,7 +454,28 @@ export class AuthService {
         },
       },
       databaseHooks: {
+        // Only Google's refresh token is kept, encrypted, for the daily check (see keepOnlyRefreshToken).
+        account: {
+          create: { before: async (account) => ({ data: keepOnlyRefreshToken(account) }) },
+          update: { before: async (account) => ({ data: keepOnlyRefreshToken(account) }) },
+          delete: {
+            // Unlinking Google also ends Atrium's grant at Google.
+            after: async (account, ctx) => {
+              if (account.providerId !== "google" || !account.refreshToken || !ctx) return;
+              try {
+                await revokeGoogleToken(await decryptOAuthToken(account.refreshToken, ctx.context));
+              } catch (err) {
+                this.logger.error(`Could not revoke the Google grant of account ${account.id}: ${err instanceof Error ? err.message : String(err)}`);
+              }
+            },
+          },
+        },
         user: {
+          update: {
+            before: async (user) => {
+              if (user.emailVerified === true) await this.stripBeforeGoogleProof();
+            },
+          },
           create: {
             // Every route that can mint a user funnels through here: the
             // email/password endpoint /accept-invite posts to directly, the
@@ -403,11 +485,17 @@ export class AuthService {
                 // Two reasons land here, and telling an operator "signups are
                 // disabled" while signups are open would send them to the
                 // wrong setting entirely.
-                throw new APIError("FORBIDDEN", {
-                  message: isDemoDomainAddress(user.email)
-                    ? "That address is reserved for the public demo and cannot be registered."
-                    : "Signups are disabled on this instance. Ask the workspace owner for an invitation.",
-                });
+                // A code, so the Google callback redirects to the error page with it
+                // instead of answering with bare JSON on the API's address.
+                throw new APIError("FORBIDDEN", isDemoDomainAddress(user.email)
+                  ? {
+                      message: "That address is reserved for the public demo and cannot be registered.",
+                      code: "DEMO_ADDRESS_RESERVED",
+                    }
+                  : {
+                      message: "Signups are disabled on this instance. Ask the workspace owner for an invitation.",
+                      code: "SIGNUP_DISABLED",
+                    });
               }
               return { data: user };
             },
@@ -474,6 +562,7 @@ export class AuthService {
               {
                 path: ctx.path,
                 userId: session?.user.id ?? null,
+                isDemoUser: isDemoDomainAddress(session?.user.email ?? ""),
                 body: (ctx.body ?? {}) as Record<string, unknown>,
               },
               passkeyDeps,
@@ -503,27 +592,29 @@ export class AuthService {
           await twoFactorAfterHook(ctx as unknown as AuthHookContext, twoFactorDeps);
           if (ctx.path.startsWith("/passkey/")) await passkeyAfterHook(await this.passkeyAfterInput(ctx), passkeyDeps);
           if (mcpOAuthEnabled) await mcpOAuthAfterHook(ctx);
-          if (ctx.path === "/magic-link/verify" || ctx.path === "/verify-email") {
-            // Only a sign-in that worked sets newSession; a bad token redirects without one.
-            const unprovenUserId: string | null = this.firstEmailProof.getStore()?.unprovenUserId ?? null;
-            const newSession = ctx.context.newSession as { session: { token: string }; user: { id: string } } | null;
-            if (unprovenUserId && newSession?.user.id === unprovenUserId) {
-              try {
-                await this.stripUnprovenAccess(unprovenUserId, newSession.session.token, ctx.path);
-              } catch (err) {
-                // The endpoint was about to redirect to its callback; send the browser to the error page instead.
-                const errorUrl: string | null = firstProofErrorUrl(ctx.path, ctx.query ?? {}, ctx.context.baseURL);
-                if (errorUrl) throw ctx.redirect(errorUrl);
-                throw err;
-              }
-              if (ctx.path === "/verify-email") {
-                // Tell the landing page why other devices were signed out, so it can say how to sign in there again.
-                const location: string | null = credentialsResetLocation(
-                  ctx.context.responseHeaders?.get("location"),
-                  new URL(webUrl).origin,
-                );
-                if (location) ctx.setHeader("location", location);
-              }
+          // Not tied to a path: Google signs in through its callback or an id token posted to /sign-in/social.
+          const proof: FirstEmailProof | undefined = this.firstEmailProof.getStore();
+          // Only a sign-in that worked sets newSession; a bad token redirects without one.
+          const newSession = ctx.context.newSession as { session: { token: string }; user: { id: string } } | null;
+          if (proof?.unprovenUserId && newSession?.user.id === proof.unprovenUserId) {
+            const googleCallback: boolean = ctx.path.startsWith("/callback/");
+            try {
+              await this.stripUnprovenAccess(proof.unprovenUserId, newSession.session.token, ctx.path, proof.googleId);
+            } catch (err) {
+              // The endpoint was about to redirect to its callback; send the browser to the error page instead.
+              const errorUrl: string | null = googleCallback
+                ? `${new URL(webUrl).origin}/login?via=google&error=${FIRST_PROOF_FAILED}`
+                : firstProofErrorUrl(ctx.path, ctx.query ?? {}, ctx.context.baseURL);
+              if (errorUrl) throw ctx.redirect(errorUrl);
+              throw err;
+            }
+            if (ctx.path === "/verify-email" || googleCallback) {
+              // Tell the landing page why other devices were signed out, so it can say how to sign in there again.
+              const location: string | null = credentialsResetLocation(
+                ctx.context.responseHeaders?.get("location"),
+                new URL(webUrl).origin,
+              );
+              if (location) ctx.setHeader("location", location);
             }
           }
         }),
@@ -893,8 +984,34 @@ export class AuthService {
     return stampFor({ path, currentSecondFactor, userHasTotp, sameUser });
   }
 
-  async handleRequest(request: Request) {
-    return this.firstEmailProof.run({ unprovenUserId: null, resetToken: null }, () => this.auth.handler(request));
+  async handleRequest(request: Request): Promise<Response> {
+    const grant: GoogleGrant = { token: null, googleId: null };
+    const proof: FirstEmailProof = { unprovenUserId: null, googleId: null, googleEmail: null, resetToken: null };
+    const response: Response = await this.googleGrant.run(grant, () =>
+      this.firstEmailProof.run(proof, () => this.auth.handler(request)),
+    );
+    await this.endRefusedGoogleGrant(grant, response);
+    return response;
+  }
+
+  /**
+   * Google sends a refresh token only when the person consents, so a refused
+   * sign-in would use it up and a later one that works would have none for
+   * GoogleGrantCheckTask. Ending the grant makes Google ask again next time.
+   * Not when the Google account is already linked: its stored token would die too.
+   */
+  private async endRefusedGoogleGrant(grant: GoogleGrant, response: Response): Promise<void> {
+    if (!grant.token || !grant.googleId) return;
+    const location: string = response.headers.get("location") ?? "";
+    if (response.status < 400 && !/[?&]error=/.test(location)) return;
+    try {
+      const linked: number = await this.prisma.account.count({
+        where: { providerId: "google", accountId: grant.googleId },
+      });
+      if (linked === 0) await revokeGoogleToken(grant.token);
+    } catch (err) {
+      this.logger.error(`Could not end a refused Google grant: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   /** Refuses adding a passkey, authenticator app or API key until the email is confirmed. See needsEmailProof. */
@@ -990,12 +1107,45 @@ export class AuthService {
   }
 
   /**
-   * A link just proved the email of an account nobody had proven before.
+   * Better Auth is about to mark an email confirmed. When Google is what proves
+   * it, everything set up on the account before goes first, so a failure in
+   * between can never leave it confirmed with an earlier password still working.
+   * The after-hook then clears any session created meanwhile. Throwing here
+   * fails the sign-in with the email still unconfirmed, so a retry starts over.
+   */
+  private async stripBeforeGoogleProof(): Promise<void> {
+    const proof: FirstEmailProof | undefined = this.firstEmailProof.getStore();
+    if (!proof?.googleEmail) return;
+    try {
+      const user: { id: string; emailVerified: boolean } | null = await this.prisma.user.findUnique({
+        where: { email: proof.googleEmail },
+        select: { id: true, emailVerified: true },
+      });
+      if (!user || user.emailVerified) return;
+      await revokeUnprovenAccess(this.prisma, user.id, { sessionToken: null, password: false, googleId: proof.googleId });
+      this.sessionCache.deleteUser(user.id);
+      proof.unprovenUserId = user.id;
+      this.logger.warn(`Google is confirming the email of an unverified account (${user.id}); removed its earlier ways in`);
+    } catch (err) {
+      Sentry.captureException(err);
+      this.logger.error(
+        `Could not strip access from an unverified account before Google confirmed it: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      throw new APIError("INTERNAL_SERVER_ERROR", {
+        message: "We couldn't confirm your email address. Please try again.",
+        code: FIRST_PROOF_FAILED,
+      });
+    }
+  }
+
+  /**
+   * A link or a Google sign-in just proved the email of an account nobody had proven before.
    * Everything set up on it so far (password, sessions, passkeys, authenticator
    * app, API keys, connected apps) may belong to someone who only knew the
-   * address, so it goes; only the new session stays. The session cache
-   * (cookie and bearer entries) is flushed too, or a revoked session or key
-   * would keep working until its entry expires.
+   * address, so it goes; only the new session (and the Google account that
+   * did the proving, `keepGoogleId`) stays. The session cache (cookie and
+   * bearer entries) is flushed too, or a revoked session or key would keep
+   * working until its entry expires.
    *
    * Fails closed. This runs after Better Auth has already marked the email
    * verified and created the new session, so if revoking fails both are undone
@@ -1003,16 +1153,22 @@ export class AuthService {
    * the link again (a verify-email link is reusable until it expires) or ask
    * for a new one (a magic link is used up).
    */
-  async stripUnprovenAccess(userId: string, keepSessionToken: string, via: string = "/magic-link/verify"): Promise<void> {
+  async stripUnprovenAccess(
+    userId: string,
+    keepSessionToken: string,
+    via: string = "/magic-link/verify",
+    keepGoogleId: string | null = null,
+  ): Promise<void> {
     try {
       const revoked: RevokedAccess = await revokeUnprovenAccess(this.prisma, userId, {
         sessionToken: keepSessionToken,
         password: false,
+        googleId: keepGoogleId,
       });
       this.sessionCache.deleteUser(userId);
       this.logger.warn(
         `First proof of email (${via}) for an unverified account (${userId}); removed ` +
-          `${revoked.passwords} password(s), ${revoked.sessions} other session(s), ${revoked.passkeys} passkey(s), ` +
+          `${revoked.passwords} password(s), ${revoked.socialLinks} Google sign-in(s), ${revoked.sessions} other session(s), ${revoked.passkeys} passkey(s), ` +
           `${revoked.twoFactor} authenticator app(s), ${revoked.apiKeys} API key(s), ` +
           `${revoked.mcpGrants} connected app(s) and ${revoked.oauthTokens} OAuth token(s)`,
       );
@@ -1050,12 +1206,16 @@ export class AuthService {
     if (user.emailVerified || !token) return;
     try {
       if (await isAdminResetLink(this.prisma, token)) return;
-      const revoked: RevokedAccess = await revokeUnprovenAccess(this.prisma, user.id, { sessionToken: null, password: true });
+      const revoked: RevokedAccess = await revokeUnprovenAccess(this.prisma, user.id, {
+        sessionToken: null,
+        password: true,
+        googleId: null,
+      });
       this.sessionCache.deleteUser(user.id);
       await this.prisma.user.update({ where: { id: user.id }, data: { emailVerified: true } });
       this.logger.warn(
         `First proof of email (/reset-password) for an unverified account (${user.id}); removed ` +
-          `${revoked.sessions} session(s), ${revoked.passkeys} passkey(s), ${revoked.twoFactor} authenticator app(s), ` +
+          `${revoked.socialLinks} Google sign-in(s), ${revoked.sessions} session(s), ${revoked.passkeys} passkey(s), ${revoked.twoFactor} authenticator app(s), ` +
           `${revoked.apiKeys} API key(s), ${revoked.mcpGrants} connected app(s) and ${revoked.oauthTokens} OAuth token(s)`,
       );
     } catch (err) {
@@ -1162,6 +1322,11 @@ export class AuthService {
    *   `organization/create` to every logged-in user, and a client of an
    *   agency has no business creating organizations on its deploy
    */
+  /** A provider token Better Auth stored encrypted (encryptOAuthTokens), in plain text. */
+  async decryptProviderToken(token: string): Promise<string> {
+    return decryptOAuthToken(token, await this.auth.$context);
+  }
+
   async mayCreateOrganization(userId: string): Promise<boolean> {
     if (this.config.get("ALLOW_SIGNUPS") === "false") return false;
 

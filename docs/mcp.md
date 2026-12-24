@@ -126,9 +126,10 @@ visible to clients and may trigger email notifications.
   connections), returning `429` with
   `Retry-After: 60`. Invalid and revoked keys are limited to 30 per minute per client IP
   in `SessionMiddleware`, before the key is looked up in the database; once an IP is
-  limited, MCP answers `429` and the REST API answers the usual `401`. Per-IP limits
-  assume your reverse proxy overwrites `X-Forwarded-For` with the real client address;
-  if it appends to or passes through a client-supplied value, the limit can be evaded.
+  limited, MCP answers `429` and the REST API answers the usual `401`. Behind a reverse
+  proxy, set `TRUSTED_PROXIES` (Docker image) or `TRUST_PROXY` (split deployment) so the
+  limit sees real client addresses; see
+  [Client IP addresses](configuration.md#client-ip-addresses).
 - Treat keys like passwords. Anyone holding a key can do what you can do in that workspace.
 - Keys also authenticate the REST API (`/api/*`) with the same permissions. Keys cannot
   create or revoke keys; both require a dashboard session.

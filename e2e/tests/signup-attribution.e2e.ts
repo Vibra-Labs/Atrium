@@ -53,8 +53,25 @@ test.describe("signup attribution", () => {
     await expect.poll(sentAttribution).toEqual({ utm_source: "github" });
   });
 
+  test("sends the plan and the site the visitor came from, as its origin only", async ({ page }) => {
+    const sentAttribution: () => unknown = await stubSignup(page);
+
+    await page.goto("/signup?plan=pro&utm_source=reddit", {
+      referer: "https://atrium.vibralabs.co/pricing?token=private",
+    });
+    await fillSignup(page, `attr-plan-${Date.now()}@test.local`);
+
+    await expect.poll(sentAttribution).toEqual({
+      utm_source: "reddit",
+      plan: "pro",
+      referrer: "https://atrium.vibralabs.co",
+    });
+  });
+
   test("the API accepts a signup that carries attribution", async ({ page }) => {
-    await page.goto("/signup?utm_source=reddit&ref=vs-assembly&rdt_cid=click-real");
+    await page.goto("/signup?utm_source=reddit&ref=vs-assembly&rdt_cid=click-real&plan=pro", {
+      referer: "https://atrium.vibralabs.co/",
+    });
     await fillSignup(page, `attr-real-${Date.now()}@test.local`);
     await expect(page).toHaveURL(/\/setup/, { timeout: 15000 });
   });

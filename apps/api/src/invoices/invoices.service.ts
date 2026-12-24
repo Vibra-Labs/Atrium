@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   BadRequestException,
   Logger,
+  type OnApplicationBootstrap,
 } from "@nestjs/common";
 import * as Sentry from "@sentry/nestjs";
 import type { Invoice, InvoiceLineItem } from "@atrium/database";
@@ -15,6 +16,8 @@ import { paginationArgs, paginatedResponse } from "../common";
 import { localDate } from "../common/helpers/local-time";
 import { CreateInvoiceDto, CreateUploadedInvoiceDto, UpdateInvoiceDto, InvoiceListQueryDto } from "./invoices.dto";
 import { newRepeat, repeatChanges, type RepeatFields } from "./repeat-changes";
+import { ConfigService } from "@nestjs/config";
+import { getCurrency, inWorkspaceCurrencySql, workspaceCurrency } from "../common/helpers/currency";
 
 interface InvoiceWhereInput {
   organizationId?: string;
@@ -31,19 +34,42 @@ function parsePaidAt(value: string): Date {
 export const CLIENT_HIDDEN_STATUSES: string[] = ["draft", "cancelled"];
 
 @Injectable()
-export class InvoicesService {
+export class InvoicesService implements OnApplicationBootstrap {
   private readonly logger = new Logger(InvoicesService.name);
 
   constructor(
     private prisma: PrismaService,
     private notifications: NotificationsService,
     private contactSync: ContactSyncService,
+    private config: ConfigService,
   ) {}
+
+  async onApplicationBootstrap(): Promise<void> {
+    try {
+      await this.stampMissingCurrencies();
+    } catch (err) {
+      this.logger.error("Failed to record the currency of existing invoices", err);
+    }
+  }
+
+  /**
+   * Invoices from before currencies were recorded were issued in the instance currency of
+   * the time. Record it once, so a later STRIPE_CURRENCY change can't relabel them.
+   */
+  async stampMissingCurrencies(): Promise<number> {
+    const { count } = await this.prisma.invoice.updateMany({
+      where: { currency: null },
+      data: { currency: getCurrency(this.config) },
+    });
+    if (count > 0) this.logger.log(`Recorded the currency of ${count} existing invoices`);
+    return count;
+  }
 
   async create(
     dto: CreateInvoiceDto,
     orgId: string,
-    origin: { recurringFromId?: string } = {},
+    // A repeating invoice's copy keeps the template's currency.
+    origin: { recurringFromId?: string; currency?: string | null } = {},
     retries: number = 0,
   ): Promise<Invoice & { lineItems: InvoiceLineItem[] }> {
     if (dto.projectId) {
@@ -85,6 +111,7 @@ export class InvoicesService {
             organizationId: orgId,
             ...repeat,
             recurringFromId: origin.recurringFromId,
+            currency: origin.currency || (await workspaceCurrency(tx, orgId, this.config)),
             lineItems: {
               create: dto.lineItems.map((item) => ({
                 description: item.description,
@@ -139,6 +166,7 @@ export class InvoicesService {
             type: "uploaded",
             status: "draft",
             amount: dto.amount,
+            currency: await workspaceCurrency(tx, orgId, this.config),
             dueDate: dto.dueDate ? new Date(dto.dueDate) : undefined,
             notes: dto.notes,
             uploadedFileId: fileId,
@@ -376,6 +404,13 @@ export class InvoicesService {
     }
 
     if (isTransitionToSent) {
+      if (invoice.projectId) {
+        // Sending the sample's invoice makes it a real project.
+        await this.prisma.project.updateMany({
+          where: { id: invoice.projectId, organizationId: orgId, isSample: true },
+          data: { isSample: false },
+        });
+      }
       this.notifications.notifyInvoiceSent(id);
     }
 
@@ -418,8 +453,10 @@ export class InvoicesService {
   async getStats(orgId: string, projectId?: string) {
     const where: InvoiceWhereInput = { organizationId: orgId };
     if (projectId) where.projectId = projectId;
+    const currency: string = await workspaceCurrency(this.prisma, orgId, this.config);
 
-    const [counts, totals] = await Promise.all([
+    // Amounts below only add invoices in the workspace's currency; say how many were left out.
+    const [counts, totals, otherCurrencyCount] = await Promise.all([
       this.prisma.invoice.groupBy({
         by: ["status"],
         where,
@@ -438,6 +475,7 @@ export class InvoicesService {
           FROM "invoice" i
           LEFT JOIN "invoice_line_item" li ON li."invoiceId" = i.id
           WHERE i."organizationId" = ${orgId} AND i."projectId" = ${projectId}
+            AND ${inWorkspaceCurrencySql(orgId, this.config)}
           GROUP BY i.status
         `
         : this.prisma.$queryRaw<
@@ -452,8 +490,12 @@ export class InvoicesService {
           FROM "invoice" i
           LEFT JOIN "invoice_line_item" li ON li."invoiceId" = i.id
           WHERE i."organizationId" = ${orgId}
+            AND ${inWorkspaceCurrencySql(orgId, this.config)}
           GROUP BY i.status
         `,
+      this.prisma.invoice.count({
+        where: { ...where, status: { in: ["sent", "overdue", "paid"] }, currency: { not: currency } },
+      }),
     ]);
 
     const totalInvoices = counts.reduce((sum, c) => sum + c._count, 0);
@@ -476,6 +518,15 @@ export class InvoicesService {
     const sentCount = counts.find((c) => c.status === "sent")?._count ?? 0;
     const openCount = sentCount + overdueCount;
 
-    return { totalInvoices, totalAmount, paidAmount, outstandingAmount, openCount, overdueCount };
+    return {
+      totalInvoices,
+      totalAmount,
+      paidAmount,
+      outstandingAmount,
+      openCount,
+      overdueCount,
+      currency,
+      otherCurrencyCount,
+    };
   }
 }

@@ -36,6 +36,8 @@ export type PasskeyHookDeps = Pick<
 export interface PasskeyBeforeInput {
   path: string;
   userId: string | null;
+  /** The caller is the public demo's shared account. */
+  isDemoUser?: boolean;
   body: Record<string, unknown>;
 }
 
@@ -53,7 +55,9 @@ export async function passkeyBeforeHook(
 
   // A signed-in browser (including a pending one stepping up) may only confirm with its
   // own user's passkey; another account's would silently switch who is signed in.
+  // A demo visitor isn't signed in as themselves, so they may switch to their own account.
   if (input.path === "/passkey/verify-authentication") {
+    if (input.isDemoUser) return;
     const response: unknown = input.body.response;
     const credentialId: unknown = typeof response === "object" && response !== null ? (response as { id?: unknown }).id : null;
     if (typeof credentialId === "string") {

@@ -8,23 +8,22 @@ import { calculateInvoiceTotal } from "../payments/invoice-total";
 import { splitName } from "../contacts/contact-fields";
 import { isPrismaUniqueViolation } from "../common/helpers/prisma-errors";
 import { addContactEvent } from "./contact-events";
+import { invoiceCurrency } from "../common/helpers/currency";
+import { formatMoney } from "@atrium/shared";
+import { ConfigService } from "@nestjs/config";
 
 export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
-}
-
-function formatDollars(cents: number): string {
-  return `$${(cents / 100).toLocaleString("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
 }
 
 @Injectable()
 export class ContactSyncService {
   private readonly logger = new Logger(ContactSyncService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly config: ConfigService,
+  ) {}
 
   /**
    * Gives a portal client (role "member") a contact linked to their user. Staff and non-members
@@ -287,7 +286,7 @@ export class ContactSyncService {
     });
     const skip = new Set(done.map((e) => e.contactId));
     const amount = invoice.paidAmount ?? calculateInvoiceTotal(invoice);
-    const detail = `Invoice ${invoice.invoiceNumber} paid · ${formatDollars(amount)}`;
+    const detail = `Invoice ${invoice.invoiceNumber} paid · ${formatMoney(amount, invoiceCurrency(invoice, this.config))}`;
 
     for (const { contactId } of links) {
       if (skip.has(contactId)) continue;

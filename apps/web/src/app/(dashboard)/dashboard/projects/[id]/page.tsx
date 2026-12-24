@@ -9,12 +9,13 @@ import { useConfirm } from "@/components/confirm-modal";
 import { useToast } from "@/components/toast";
 import { ProjectDetailSkeleton } from "@/components/skeletons";
 import { useRouter } from "next/navigation";
-import { Archive, ArchiveRestore, Trash2, ChevronDown, Tag, Copy, Eye, Lock, X } from "lucide-react";
+import { Archive, ArchiveRestore, Trash2, ChevronDown, Tag, Copy, Eye, Lock, X, Sparkles } from "lucide-react";
 import { track } from "@/lib/track";
 import { startPreview } from "@/lib/preview-mode";
 import { LabelBadge } from "@/components/label-badge";
 import { LabelPicker } from "@/components/label-picker";
 import { StatusPipeline } from "./components/status-pipeline";
+import { ProjectTitle } from "./components/project-title";
 import { ClientAssignment } from "./components/client-assignment";
 import { TasksSection } from "./components/tasks-section";
 import { UpdatesSection } from "./components/updates-section";
@@ -27,7 +28,7 @@ import { useSession } from "@/lib/session-context";
 import { useCachedApi } from "@/lib/cached";
 import { useProjectStatuses } from "@/lib/project-status";
 import type { ProjectStatus } from "@/lib/project-status";
-import { formatCurrency } from "@/lib/format";
+import { formatCurrency, otherCurrencyNote } from "@/lib/format";
 import { useCurrency } from "@/lib/app-config";
 import { DealCard, LostDialog, PursuitContactsCard, PursuitPipeline, WonDialog } from "../_pursuit/pursuit-ui";
 import { formatDay, reopenPursuit as reopenPursuitApi } from "@/lib/pursuit";
@@ -66,6 +67,7 @@ interface Project {
   labels?: { label: LabelRecord }[];
   pursuit?: Pursuit | null;
   contacts?: ProjectContactRow[];
+  isSample?: boolean;
 }
 
 interface ClientMember {
@@ -221,6 +223,8 @@ export default function ProjectDetailPage() {
     totalAmount: number;
     paidAmount: number;
     outstandingAmount: number;
+    currency?: string;
+    otherCurrencyCount?: number;
   } | null>(null);
   const currency = useCurrency();
 
@@ -446,6 +450,24 @@ export default function ProjectDetailPage() {
     }
   };
 
+  const handleDeleteSample = async (): Promise<void> => {
+    const ok: boolean = await confirm({
+      title: "Delete sample project",
+      message: "Delete the sample project and its example tasks, update, file and invoice?",
+      confirmLabel: "Delete sample",
+      variant: "danger",
+    });
+    if (!ok) return;
+    try {
+      await apiFetch(`/projects/${id}`, { method: "DELETE" });
+      track("sample_project_deleted");
+      success("Sample project deleted");
+      router.push("/dashboard/projects");
+    } catch (err) {
+      showError(err instanceof Error ? err.message : "Failed to delete the sample project");
+    }
+  };
+
   if (!project) return <ProjectDetailSkeleton />;
 
   async function reopenPursuit(): Promise<void> {
@@ -584,6 +606,31 @@ export default function ProjectDetailPage() {
         </div>
       )}
 
+      {project.isSample && (currentRole === "owner" || currentRole === "admin") && (
+        <div
+          data-testid="sample-banner"
+          className="p-3 text-sm bg-[var(--muted)] border border-[var(--border)] rounded-lg flex items-start sm:items-center justify-between gap-3 flex-wrap"
+        >
+          <p className="flex items-start sm:items-center gap-2 text-[var(--foreground)]">
+            <Sparkles size={14} className="text-[var(--primary)] shrink-0 mt-0.5 sm:mt-0" />
+            <span>
+              This is a sample project. Click <strong>View as client</strong> to see what your clients see. Make
+              it your own by adding a client, or delete it to free up the project slot.
+            </span>
+          </p>
+          {isOwner && (
+            <button
+              type="button"
+              onClick={handleDeleteSample}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-rose-600 hover:text-rose-700 transition-colors"
+            >
+              <Trash2 size={13} />
+              Delete sample
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Breadcrumb */}
       <nav aria-label="Breadcrumb" className="text-xs text-[var(--muted-foreground)] flex items-center gap-1.5">
         <Link href="/dashboard/projects" className="hover:text-[var(--foreground)] transition-colors">
@@ -596,9 +643,14 @@ export default function ProjectDetailPage() {
       {/* Header */}
       <div className="flex items-start justify-between gap-4 flex-wrap">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--foreground)]">
-            {project.name}
-          </h1>
+          <ProjectTitle
+            key={project.id}
+            projectId={project.id}
+            name={project.name}
+            editable={!isArchived && (currentRole === "owner" || currentRole === "admin")}
+            onSaved={(name) => setProject((current) =>
+              current?.id === project.id ? { ...current, name } : current)}
+          />
           <p className="text-xs sm:text-sm text-[var(--muted-foreground)] mt-1">
             {assignedClients.length > 0 && (
               <span>{assignedClients.map((c) => c.user.name).join(", ")} &middot; </span>
@@ -869,21 +921,26 @@ export default function ProjectDetailPage() {
                   <div className="flex justify-between items-center text-sm">
                     <span className="text-[var(--muted-foreground)]">Invoiced</span>
                     <span className="font-semibold text-[var(--foreground)]">
-                      {formatCurrency(billingStats?.totalAmount ?? 0, currency)}
+                      {formatCurrency(billingStats?.totalAmount ?? 0, billingStats?.currency ?? currency)}
                     </span>
                   </div>
                   <div className="flex justify-between items-center text-sm">
                     <span className="text-[var(--muted-foreground)]">Paid</span>
                     <span className="text-[var(--foreground)]">
-                      {formatCurrency(billingStats?.paidAmount ?? 0, currency)}
+                      {formatCurrency(billingStats?.paidAmount ?? 0, billingStats?.currency ?? currency)}
                     </span>
                   </div>
                   <div className="flex justify-between items-center px-2.5 py-1.5 rounded-lg bg-amber-500/10 text-amber-800 dark:text-amber-300 font-medium text-sm">
                     <span>Outstanding</span>
                     <span className="font-bold">
-                      {formatCurrency(outstanding, currency)}
+                      {formatCurrency(outstanding, billingStats?.currency ?? currency)}
                     </span>
                   </div>
+                  {otherCurrencyNote(billingStats?.otherCurrencyCount) && (
+                    <p className="text-xs text-[var(--muted-foreground)]">
+                      {otherCurrencyNote(billingStats?.otherCurrencyCount)}
+                    </p>
+                  )}
                   <div className="pt-1">
                     <button
                       type="button"

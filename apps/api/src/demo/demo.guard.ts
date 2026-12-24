@@ -24,7 +24,8 @@ const GENERIC_OFF = "That's turned off in the demo.";
  *
  * Anything added here must be something a reset can undo. Rows that survive a
  * reset on purpose — `User`, `SystemSettings`, `Organization` — are exactly
- * what must stay out.
+ * what must stay out. The exception is signing in or up, which never touches
+ * the demo's own rows.
  */
 const ALLOWED_WRITES: readonly string[] = [
   "/projects",
@@ -56,10 +57,20 @@ const ALLOWED_WRITES: readonly string[] = [
   "/clients/me/profile",
   // The demo's own controls.
   "/demo",
-  // So a visitor can leave. Every other /auth route is refused: the
-  // organization routes can rename or delete the workspace, and change-email
+  // So a visitor can leave. Apart from the sign-in routes below, every other
+  // /auth route is refused: the organization routes can rename or delete the workspace, and change-email
   // would strand the seeded user behind an address the reset no longer knows.
   "/auth/sign-out",
+  // Signing in or up with one's own account. The demo can share its host with
+  // the real app, so a visitor who decides to sign up arrives here still
+  // carrying the demo's session. Each of these is open to anyone without a
+  // session, so refusing them would protect nothing.
+  "/auth/sign-in",
+  "/auth/sign-up",
+  "/auth/passkey/verify-authentication",
+  "/auth/request-password-reset",
+  "/auth/reset-password",
+  "/onboarding/signup",
 ];
 
 /**
@@ -113,14 +124,17 @@ export class DemoGuard implements CanActivate {
     if (!organizationId) return true;
     if (!(await this.demo.isDemoOrg(organizationId))) return true;
 
+    const path: string = this.pathOf(request);
+    // The banner polls this from every open tab; counting it would let an idle
+    // tab hold off resets until the staleness cap.
+    if (path === "/demo/status") return true;
+
     // Anyone in the demo counts as activity, reads included: a visitor reading
     // the dashboard for six minutes must not be reseeded under.
     this.demo.touch();
 
     const method: string = request.method.toUpperCase();
     if (SAFE_METHODS.has(method)) return true;
-
-    const path: string = this.pathOf(request);
 
     // Uploads are refused by capability rather than by route, so this covers
     // every endpoint that takes a file — including ones added later.

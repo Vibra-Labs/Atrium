@@ -1,10 +1,22 @@
 import { Injectable, NotFoundException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { formatMoney } from "@atrium/shared";
-import { getCurrency } from "../common/helpers/currency";
+import { invoiceCurrency } from "../common/helpers/currency";
 import { PrismaService } from "../prisma/prisma.service";
 import PDFDocument from "pdfkit";
 import { PassThrough } from "stream";
+
+/**
+ * An amount for the PDF. Its built-in Helvetica font covers Latin-1 and the euro
+ * sign only, so symbols like ₹ and ₩ would print as garbage: use the code instead.
+ */
+export function pdfMoney(cents: number, currency: string): string {
+  const formatted: string = formatMoney(cents, currency);
+  if (!/[^\u0000-\u00ff\u20ac]/.test(formatted)) return formatted;
+  return new Intl.NumberFormat("en-US", { style: "currency", currency, currencyDisplay: "code" })
+    .format(cents / 100)
+    .replace(/\u00a0/g, " ");
+}
 
 @Injectable()
 export class InvoicePdfService {
@@ -36,8 +48,8 @@ export class InvoicePdfService {
     const primaryColor = branding?.primaryColor || "#2563eb";
     const orgName = org?.name || "Organization";
 
-    const currency: string = getCurrency(this.config);
-    const money = (cents: number): string => formatMoney(cents, currency);
+    const currency: string = invoiceCurrency(invoice, this.config);
+    const money = (cents: number): string => pdfMoney(cents, currency);
     const doc = new PDFDocument({ size: "A4", margin: 50 });
     const stream = new PassThrough();
     doc.pipe(stream);

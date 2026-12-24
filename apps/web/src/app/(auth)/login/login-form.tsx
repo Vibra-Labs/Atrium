@@ -10,6 +10,10 @@ import { oauthResumeUrl } from "@/lib/oauth-resume";
 import { postAuth } from "@/lib/auth-fetch";
 import { signInWithPasskey, startPasskeyAutofill } from "@/lib/passkeys";
 import { LAST_EMAIL_KEY, magicLinkErrorMessage, safeNextPath } from "@/lib/magic-link";
+import { linkOpensOutsideApp } from "@/lib/web-app";
+import { GOOGLE_ERROR_MARKER, createWorkspacePath, googleErrorMessage } from "@/lib/google-sign-in";
+import { GoogleSignInButton } from "@/components/google-sign-in-button";
+import { PasswordInput } from "@/components/password-input";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "";
 
@@ -25,17 +29,28 @@ export function LoginForm({ orgName, logoSrc, hideLogo, onCustomDomain }: LoginF
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  // Better Auth gives the same answer for a wrong password and an account with no
+  // password at all (invited clients and link sign-ins never set one), so both get the hint.
+  const [passwordRejected, setPasswordRejected] = useState<boolean>(false);
   const [loading, setLoading] = useState(false);
   const [redirecting, setRedirecting] = useState(false);
   const [sendingLink, setSendingLink] = useState(false);
   const [linkSentTo, setLinkSentTo] = useState<string | null>(null);
+  const [inIosApp, setInIosApp] = useState<boolean>(false);
   const [next, setNext] = useState<string | null>(null);
   // Hidden until the server confirms it can send email, so it never offers a link that can't arrive.
   const [linksAvailable, setLinksAvailable] = useState(false);
   const [passkeysAvailable, setPasskeysAvailable] = useState(false);
   const [passkeyBusy, setPasskeyBusy] = useState(false);
+  const [googleAvailable, setGoogleAvailable] = useState<boolean>(false);
   // Bumped to start passkey autofill again after the "Use a passkey" button replaced it.
   const [autofillRun, setAutofillRun] = useState<number>(0);
+
+  // Every error goes through here so the no-password hint never outlives the error it explains.
+  const showError = (message: string, rejectedPassword: boolean = false): void => {
+    setError(message);
+    setPasswordRejected(rejectedPassword);
+  };
 
   useEffect(() => {
     fetch(`${API_URL}/api/sign-in-options`)
@@ -63,7 +78,7 @@ export function LoginForm({ orgName, logoSrc, hideLogo, onCustomDomain }: LoginF
       .then(async (result) => {
         if (!active || !result) return;
         if (result.ok) await afterPasskey();
-        else setError(result.message || "Passkey sign-in didn't work. Try another way.");
+        else showError(result.message || "Passkey sign-in didn't work. Try another way.");
       })
       .catch((err: unknown) => console.error("Passkey autofill failed", err));
     return () => {
@@ -76,11 +91,11 @@ export function LoginForm({ orgName, logoSrc, hideLogo, onCustomDomain }: LoginF
   // For a passkey on a phone, or a browser without autofill.
   const handlePasskey = async (): Promise<void> => {
     setPasskeyBusy(true);
-    setError("");
+    showError("");
     const result = await signInWithPasskey();
     if (!result.ok) {
       setPasskeyBusy(false);
-      if (!("cancelled" in result)) setError(result.message || "Passkey sign-in didn't work. Try another way.");
+      if (!("cancelled" in result)) showError(result.message || "Passkey sign-in didn't work. Try another way.");
       // The button's prompt cancelled the autofill one; bring passkeys back to the email field.
       setAutofillRun((n: number) => n + 1);
       return;
@@ -92,10 +107,20 @@ export function LoginForm({ orgName, logoSrc, hideLogo, onCustomDomain }: LoginF
   // magic link comes back with ?error=. The remembered address saves a client
   // whose session lapsed from typing it again.
   useEffect(() => {
+    setInIosApp(
+      linkOpensOutsideApp(
+        navigator.userAgent,
+        navigator.maxTouchPoints,
+        window.matchMedia("(display-mode: standalone)").matches,
+      ),
+    );
     const params = new URLSearchParams(window.location.search);
     setNext(safeNextPath(params.get("next")));
-    const linkError: string | null = magicLinkErrorMessage(params.get("error"));
-    if (linkError) setError(linkError);
+    const linkError: string | null =
+      params.get("via") === GOOGLE_ERROR_MARKER
+        ? googleErrorMessage(params.get("error"))
+        : magicLinkErrorMessage(params.get("error"));
+    if (linkError) showError(linkError);
     try {
       const remembered: string | null = localStorage.getItem(LAST_EMAIL_KEY);
       if (remembered) setEmail((current) => current || remembered);
@@ -114,11 +139,12 @@ export function LoginForm({ orgName, logoSrc, hideLogo, onCustomDomain }: LoginF
 
   const handleSendLink = async () => {
     if (!email) {
-      setError("Enter your email and we'll send you a sign-in link.");
+      showError("Enter your email and we'll send you a sign-in link.");
       return;
     }
+    const afterFailedLogin: boolean = passwordRejected;
+    // The error stays up until the link is sent: the hint's button lives in it and shows the progress.
     setSendingLink(true);
-    setError("");
     const origin: string = window.location.origin;
     const back = new URL(window.location.pathname, origin);
     back.searchParams.set("error", "link");
@@ -141,11 +167,12 @@ export function LoginForm({ orgName, logoSrc, hideLogo, onCustomDomain }: LoginF
         throw new Error(data.message || "Could not send a sign-in link");
       }
       rememberEmail(email);
-      track("magic_link_requested", { branded: Boolean(orgName) });
+      track("magic_link_requested", { branded: Boolean(orgName), after_failed_login: afterFailedLogin });
+      showError("");
       setLinkSentTo(email);
     } catch (err) {
       console.error("Failed to request a sign-in link", err);
-      setError(err instanceof Error ? err.message : "Could not send a sign-in link");
+      showError(err instanceof Error ? err.message : "Could not send a sign-in link");
     } finally {
       setSendingLink(false);
     }
@@ -154,13 +181,17 @@ export function LoginForm({ orgName, logoSrc, hideLogo, onCustomDomain }: LoginF
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
-    setError("");
+    showError("");
+    let rejectedPassword: boolean = false;
 
     try {
       const resumeUrl: string | null = oauthResumeUrl(window.location.search, API_URL);
 
       const result = await postAuth("/sign-in/email", { email, password });
-      if (!result.ok) throw new Error(result.message || "Invalid credentials");
+      if (!result.ok) {
+        rejectedPassword = result.code === "INVALID_EMAIL_OR_PASSWORD";
+        throw new Error(result.message || "Invalid credentials");
+      }
       if (result.twoFactorRedirect) {
         // Password was right; the code screen finishes the sign-in and redirects on.
         rememberEmail(email);
@@ -180,7 +211,7 @@ export function LoginForm({ orgName, logoSrc, hideLogo, onCustomDomain }: LoginF
     } catch (err) {
       const reason = err instanceof Error ? err.message : "Login failed";
       track("login_failed", { reason, branded: Boolean(orgName) });
-      setError(reason);
+      showError(reason, rejectedPassword);
       setLoading(false);
     }
   };
@@ -205,6 +236,13 @@ export function LoginForm({ orgName, logoSrc, hideLogo, onCustomDomain }: LoginF
             If <strong>{linkSentTo}</strong> has an account, a sign-in link is on its way. It works
             once and expires in an hour.
           </p>
+          {inIosApp && (
+            <p className="text-sm text-[var(--muted-foreground)]" data-testid="link-opens-in-safari">
+              The link opens in Safari, not this app. To sign in here, use your password
+              {passkeysAvailable ? " or a passkey" : ""}. No password yet? Open the link, then set one
+              in Settings.
+            </p>
+          )}
           <button
             type="button"
             onClick={() => setLinkSentTo(null)}
@@ -232,37 +270,47 @@ export function LoginForm({ orgName, logoSrc, hideLogo, onCustomDomain }: LoginF
               />
             </div>
           )}
+          {!orgName && (
+            <div className="flex justify-center mb-4">
+              <Image src="/icon.png" alt="Atrium" width={48} height={48} />
+            </div>
+          )}
           <h1 className="text-2xl font-bold">
             {orgName ? `Sign in to ${orgName}` : "Sign in to Atrium"}
           </h1>
-          <p className="text-[var(--muted-foreground)] mt-2">
-            Enter your credentials to continue
-          </p>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           {error && (
-            <div className="p-3 text-sm text-red-600 bg-red-50 rounded-lg">
-              {error}
+            <div className="p-3 text-sm text-red-600 bg-red-50 rounded-lg space-y-2">
+              <p>{error}</p>
+              {passwordRejected && (
+                <p>
+                  If you joined from an invite or usually sign in with an emailed link, your
+                  account may not have a password.{" "}
+                  {linksAvailable ? (
+                    <button
+                      type="button"
+                      data-testid="send-link-hint"
+                      onClick={handleSendLink}
+                      disabled={sendingLink}
+                      className="font-medium underline disabled:opacity-50"
+                    >
+                      {sendingLink ? "Sending..." : "Email me a sign-in link instead"}
+                    </button>
+                  ) : (
+                    // No sign-in links means no reset email either, so only an admin can help.
+                    "Ask your workspace admin to send you a new invite."
+                  )}
+                </p>
+              )}
             </div>
           )}
 
           <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <label htmlFor="email" className="text-sm font-medium">
-                Email
-              </label>
-              {passkeysAvailable && (
-                <button
-                  type="button"
-                  onClick={handlePasskey}
-                  disabled={passkeyBusy}
-                  className="text-xs text-[var(--primary)] hover:underline disabled:opacity-50"
-                >
-                  {passkeyBusy ? "Waiting for your passkey..." : "Use a passkey"}
-                </button>
-              )}
-            </div>
+            <label htmlFor="email" className="text-sm font-medium">
+              Email
+            </label>
             <input
               id="email"
               type="email"
@@ -287,13 +335,12 @@ export function LoginForm({ orgName, logoSrc, hideLogo, onCustomDomain }: LoginF
                 Forgot password?
               </Link>
             </div>
-            <input
+            <PasswordInput
               id="password"
-              type="password"
+              autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
-              className="w-full px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]"
             />
           </div>
 
@@ -309,14 +356,23 @@ export function LoginForm({ orgName, logoSrc, hideLogo, onCustomDomain }: LoginF
           </button>
         </form>
 
-        {linksAvailable && (
-          <>
-            <div className="flex items-center gap-3 text-xs text-[var(--muted-foreground)]">
-              <span className="h-px flex-1 bg-[var(--border)]" />
-              or
-              <span className="h-px flex-1 bg-[var(--border)]" />
-            </div>
-
+        {/* Every other way to sign in; add new ones here. */}
+        <div className={googleAvailable || linksAvailable ? "space-y-3" : "hidden"}>
+          <div className="flex items-center gap-3 text-xs text-[var(--muted-foreground)]">
+            <span className="h-px flex-1 bg-[var(--border)]" />
+            or
+            <span className="h-px flex-1 bg-[var(--border)]" />
+          </div>
+          {!onCustomDomain && (
+            <GoogleSignInButton
+              next={next ?? "/dashboard"}
+              newUser={createWorkspacePath(next)}
+              onError={(m: string) => showError(m)}
+              onAvailability={setGoogleAvailable}
+              divider={false}
+            />
+          )}
+          {linksAvailable && (
             <button
               type="button"
               onClick={handleSendLink}
@@ -325,7 +381,18 @@ export function LoginForm({ orgName, logoSrc, hideLogo, onCustomDomain }: LoginF
             >
               {sendingLink ? "Sending..." : "Email me a sign-in link"}
             </button>
-          </>
+          )}
+        </div>
+
+        {passkeysAvailable && (
+          <button
+            type="button"
+            onClick={handlePasskey}
+            disabled={passkeyBusy}
+            className="block mx-auto text-sm text-[var(--primary)] hover:underline disabled:opacity-50"
+          >
+            {passkeyBusy ? "Waiting for your passkey..." : "Use a passkey"}
+          </button>
         )}
 
         <p className="text-center text-sm text-[var(--muted-foreground)]">

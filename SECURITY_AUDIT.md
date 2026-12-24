@@ -79,6 +79,8 @@ Setting `trust proxy` to `true` means Express trusts *all* `X-Forwarded-For` hea
 
 **Recommendation:** Set to a specific number (e.g., `1`) or list of trusted proxy IPs when possible, depending on deployment topology.
 
+**Status:** Fixed (VRB-281). `TRUST_PROXY` defaults to `1`, and Caddy in the Docker image reads `X-Forwarded-For` only from `TRUSTED_PROXIES`. A CI smoke step checks that a spoofed header doesn't change the rate-limit bucket.
+
 #### M4: Health Endpoint Skips All Rate Limiting
 
 **File:** `apps/api/src/health.controller.ts:5`

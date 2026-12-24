@@ -88,6 +88,9 @@ export class AuthController {
       if (SKIPPED_REQUEST_HEADERS.has(key.toLowerCase())) continue;
       if (value) headers.set(key, Array.isArray(value) ? value[0] : value);
     }
+    // Better Auth's own rate limits key on X-Forwarded-For. Give it the client
+    // IP that TRUST_PROXY resolved, so a client-supplied entry can't pick the bucket.
+    if (req.ip) headers.set("x-forwarded-for", req.ip);
 
     // Query strings and some paths carry one-time tokens (magic links, resets, OAuth codes).
     this.logger.log(`${req.method} ${redactUrl(req.originalUrl)}`);

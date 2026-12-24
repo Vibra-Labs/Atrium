@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   attributionSource,
+  externalReferrer,
   pickSignupAttribution,
   rememberSignupAttribution,
   type SignupAttribution,
@@ -48,7 +49,36 @@ describe("pickSignupAttribution", () => {
   });
 });
 
+describe("externalReferrer", () => {
+  const own: string = "https://atriumapp.vibralabs.co";
+
+  it("keeps only another site's origin, never its path or query", () => {
+    expect(externalReferrer("https://www.reddit.com/r/agency/comments/abc?share_id=secret", own)).toBe(
+      "https://www.reddit.com",
+    );
+  });
+
+  it("ignores the app's own pages, empty and malformed referrers", () => {
+    expect(externalReferrer(`${own}/login`, own)).toBeUndefined();
+    expect(externalReferrer("", own)).toBeUndefined();
+    expect(externalReferrer("not a url", own)).toBeUndefined();
+  });
+
+  it("ignores non-web referrers", () => {
+    expect(externalReferrer("android-app://com.reddit.frontpage/", own)).toBeUndefined();
+  });
+});
+
 describe("rememberSignupAttribution", () => {
+  it("adds the referrer without replacing remembered campaign params", () => {
+    const storage: Storage = memoryStorage();
+    rememberSignupAttribution("?utm_source=reddit", storage);
+    expect(rememberSignupAttribution("", storage, "https://www.google.com")).toEqual({
+      utm_source: "reddit",
+      referrer: "https://www.google.com",
+    });
+  });
+
   it("stores fresh params and returns them", () => {
     const storage: Storage = memoryStorage();
     const result: SignupAttribution = rememberSignupAttribution("?utm_source=reddit", storage);
@@ -65,7 +95,11 @@ describe("rememberSignupAttribution", () => {
   it("does not let a plain visit wipe the stored source", () => {
     const storage: Storage = memoryStorage();
     rememberSignupAttribution("?ref=pricing&utm_source=reddit", storage);
-    expect(rememberSignupAttribution("?plan=pro", storage)).toEqual({ ref: "pricing", utm_source: "reddit" });
+    expect(rememberSignupAttribution("?plan=pro", storage)).toEqual({
+      ref: "pricing",
+      utm_source: "reddit",
+      plan: "pro",
+    });
   });
 
   it("ignores unreadable storage and still returns fresh params", () => {

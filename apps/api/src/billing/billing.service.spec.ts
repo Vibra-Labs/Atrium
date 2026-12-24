@@ -10,6 +10,7 @@ const FREE_PLAN = {
   name: "Free",
   slug: "free",
   stripePriceId: null,
+  stripeYearlyPriceId: null,
   priceMonthly: 0,
   priceYearly: 0,
   priceLifetime: 0,
@@ -30,6 +31,7 @@ const PRO_PLAN = {
   name: "Pro",
   slug: "pro",
   stripePriceId: "price_pro_123",
+  stripeYearlyPriceId: "price_pro_yearly_123",
   priceMonthly: 2900,
   priceYearly: 29000,
   priceLifetime: 0,
@@ -50,6 +52,7 @@ const LIFETIME_PLAN = {
   name: "Lifetime",
   slug: "lifetime",
   stripePriceId: "price_lifetime_123",
+  stripeYearlyPriceId: null,
   priceMonthly: 0,
   priceYearly: 0,
   priceLifetime: 49900,
@@ -141,7 +144,12 @@ function clearAllMocks() {
   }
 }
 
-type CheckoutArgs = { mode?: string; allow_promotion_codes?: boolean };
+type CheckoutArgs = {
+  mode?: string;
+  allow_promotion_codes?: boolean;
+  line_items?: Array<{ price: string; quantity: number }>;
+  metadata?: Record<string, string>;
+};
 
 function lastCheckoutArgs(): CheckoutArgs {
   // The mock types `calls` as an empty tuple, so go through unknown.
@@ -292,6 +300,48 @@ describe("BillingService", () => {
     const args = lastCheckoutArgs();
     expect(args.mode).toBe("payment");
     expect(args.allow_promotion_codes).toBe(false);
+  });
+
+  it("createCheckoutSession bills Pro monthly when no interval is given", async () => {
+    mockPrisma.subscriptionPlan.findUnique.mockImplementation(() =>
+      Promise.resolve(PRO_PLAN),
+    );
+    await service.createCheckoutSession("org-1", "pro", "http://ok", "http://cancel");
+    const args = lastCheckoutArgs();
+    expect(args.line_items?.[0]?.price).toBe("price_pro_123");
+    expect(args.metadata?.interval).toBe("month");
+  });
+
+  it("createCheckoutSession bills Pro yearly on the yearly price", async () => {
+    mockPrisma.subscriptionPlan.findUnique.mockImplementation(() =>
+      Promise.resolve(PRO_PLAN),
+    );
+    await service.createCheckoutSession("org-1", "pro", "http://ok", "http://cancel", "year");
+    const args = lastCheckoutArgs();
+    expect(args.mode).toBe("subscription");
+    expect(args.line_items?.[0]?.price).toBe("price_pro_yearly_123");
+    expect(args.metadata?.planSlug).toBe("pro");
+    expect(args.metadata?.interval).toBe("year");
+    // The founding code has to be enterable on the yearly plan too.
+    expect(args.allow_promotion_codes).toBe(true);
+  });
+
+  it("createCheckoutSession refuses yearly when the plan has no yearly price", async () => {
+    mockPrisma.subscriptionPlan.findUnique.mockImplementation(() =>
+      Promise.resolve({ ...PRO_PLAN, stripeYearlyPriceId: null }),
+    );
+    await expect(
+      service.createCheckoutSession("org-1", "pro", "http://ok", "http://cancel", "year"),
+    ).rejects.toThrow("Plan has no yearly price configured");
+  });
+
+  it("createCheckoutSession refuses yearly for a one-time plan", async () => {
+    mockPrisma.subscriptionPlan.findUnique.mockImplementation(() =>
+      Promise.resolve(LIFETIME_PLAN),
+    );
+    await expect(
+      service.createCheckoutSession("org-1", "lifetime", "http://ok", "http://cancel", "year"),
+    ).rejects.toThrow("Yearly billing is only for recurring plans");
   });
 
   it("createPortalSession returns portal URL", async () => {

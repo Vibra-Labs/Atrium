@@ -68,7 +68,7 @@ describe("ContactSyncService", () => {
 
   beforeEach(() => {
     reset();
-    service = new ContactSyncService(mockPrisma as unknown as PrismaService);
+    service = new ContactSyncService(mockPrisma as unknown as PrismaService, { get: () => undefined } as never);
   });
 
   it("normalizeEmail trims and lowercases", () => {
@@ -575,6 +575,18 @@ describe("ContactSyncService", () => {
           refId: "inv-1",
         },
       });
+    });
+
+    it("writes the amount in the invoice's own currency", async () => {
+      mockPrisma.invoice.findUnique.mockImplementation(() =>
+        Promise.resolve({ ...invoice, paidAmount: 400000, currency: "eur" }),
+      );
+      mockPrisma.projectContact.findMany.mockImplementation(() => Promise.resolve([{ contactId: "c-1" }]));
+
+      await service.recordInvoicePaid("inv-1");
+
+      const arg = mockPrisma.contactEvent.create.mock.calls[0][0] as { data: { detail: string } };
+      expect(arg.data.detail).toBe("Invoice INV-0042 paid · €4,000.00");
     });
 
     it("prefers paidAmount over the computed total", async () => {

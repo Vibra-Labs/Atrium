@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import type { Page } from "@playwright/test";
+import { createOwner, getCsrfTokenFromContext } from "./helpers";
 
 /**
  * Analytics instrumentation.
@@ -75,6 +76,14 @@ async function stubGtmContainer(page: Page): Promise<void> {
         return seen.length;
       },
     } as unknown as Record<string, unknown>[];
+  });
+}
+
+/** A GTM container that is loaded and records what it is told, alongside Umami. */
+async function stubDataLayer(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    window.google_tag_manager = {};
+    window.dataLayer = [];
   });
 }
 
@@ -178,12 +187,19 @@ test.describe("Analytics instrumentation", () => {
     await page.waitForURL(/\/setup/, { timeout: 20000 });
 
     const pushes = await dataLayerPushes(page);
-    // Exactly one: signup_started fired on the same submit and must NOT be here.
-    expect(pushes).toHaveLength(1);
-    expect(pushes[0].event).toBe("signup_completed");
-    // The allowlist, asserted as a whole -- any extra key is a field that
-    // started reaching Google without anyone deciding it should.
-    expect(Object.keys(pushes[0]).sort()).toEqual(["event", "plan"]);
+    // The attempt, then the conversion.
+    expect(pushes.map((p) => p.event)).toEqual(["signup_started", "signup_completed"]);
+    // The allowlist, asserted as a whole -- any extra key (the attempt's
+    // source and ref, say) is a field that started reaching Google without
+    // anyone deciding it should.
+    const [started, completed] = pushes;
+    expect(Object.keys(started).sort()).toEqual(["event", "plan"]);
+    // The conversion also carries a random per-signup id the server shares, so
+    // a signup reported twice is counted once. Only ever a UUID.
+    expect(Object.keys(completed).sort()).toEqual(["conversion_id", "event", "plan"]);
+    expect(String(completed.conversion_id)).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+    );
   });
 
   // Umami is self-hosted and gets everything. The dataLayer leaves the
@@ -201,10 +217,7 @@ test.describe("Analytics instrumentation", () => {
     });
     expect(created.ok(), "the first signup must succeed for the second to clash").toBe(true);
 
-    await page.addInitScript(() => {
-      window.google_tag_manager = {};
-      window.dataLayer = [];
-    });
+    await stubDataLayer(page);
     await stubTracker(page);
     await page.goto("/signup");
 
@@ -220,8 +233,189 @@ test.describe("Analytics instrumentation", () => {
     expect((failure?.data?.reason as string).length).toBeGreaterThan(0);
 
     // Google gets none of it: not the reason, not the fact that it happened.
+    // Only the attempt that preceded it, which carries nothing but the plan.
     const entries = await page.evaluate(() => window.dataLayer ?? []);
-    expect(entries).toEqual([]);
+    expect(entries).toEqual([{ event: "signup_started", plan: "free" }]);
+  });
+});
+
+/** Creates a lead with an email through the API and returns its id. */
+async function createLead(page: Page, email: string): Promise<string> {
+  const csrf: string = await getCsrfTokenFromContext(page.context());
+  const res = await page.request.post(`${API_URL}/api/contacts`, {
+    data: { name: "Invite Event Lead", email },
+    headers: { "x-csrf-token": csrf },
+  });
+  expect(res.ok()).toBe(true);
+  return ((await res.json()) as { id: string }).id;
+}
+
+/** Creates a deal linked to the contact and returns its id. */
+async function createDeal(page: Page, contactId: string): Promise<string> {
+  const csrf: string = await getCsrfTokenFromContext(page.context());
+  const created = await page.request.post(`${API_URL}/api/projects`, {
+    data: { name: "Won event deal", potential: true },
+    headers: { "x-csrf-token": csrf },
+  });
+  expect(created.ok()).toBe(true);
+  const projectId: string = ((await created.json()) as { id: string }).id;
+  const linked = await page.request.post(`${API_URL}/api/contacts/${contactId}/projects/${projectId}`, {
+    headers: { "x-csrf-token": csrf },
+  });
+  expect(linked.ok(), await linked.text()).toBe(true);
+  return projectId;
+}
+
+/** Marks the deal won with portal access, which sends the client an invite. */
+async function winWithInvite(page: Page, projectId: string, email: string): Promise<void> {
+  await page.goto(`/dashboard/projects/${projectId}`);
+  await page.getByRole("button", { name: "Won" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel(/Invite to the portal now/).check();
+  await dialog.getByRole("button", { name: "Mark won" }).click();
+  await expect(page.getByText(`Portal invite sent to ${email}`)).toBeVisible({ timeout: 15000 });
+}
+
+function invitedEvents(events: TrackedEvent[]): TrackedEvent[] {
+  return events.filter((e) => e.name === "client_invited");
+}
+
+test.describe("Client invite events", () => {
+  test("a new invite from a contact's page is counted, a renewal is not", async ({ browser }) => {
+    const { context, page } = await createOwner(browser, "invite-event");
+    const email: string = `invite-event-${Date.now()}@test.local`;
+    const id: string = await createLead(page, email);
+    await stubTracker(page);
+    await stubDataLayer(page);
+
+    await page.goto(`/dashboard/contacts/${id}`);
+    await page.getByRole("button", { name: "Invite to portal" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Send invite" }).click();
+    await expect(page.getByText("Invitation created")).toBeVisible();
+    expect(invitedEvents(await trackedEvents(page))).toEqual([
+      { name: "client_invited", data: { source: "contact" } },
+    ]);
+
+    await page.getByRole("button", { name: "Resend invite" }).click();
+    await expect(page.getByText("Invitation renewed")).toBeVisible();
+    expect(invitedEvents(await trackedEvents(page))).toHaveLength(1);
+    expect(await page.evaluate(() => window.dataLayer)).toEqual([]);
+    await context.close();
+  });
+
+  test("an invite sent by marking a deal won is counted", async ({ browser }) => {
+    const { context, page } = await createOwner(browser, "won-event");
+    const email: string = `won-event-${Date.now()}@test.local`;
+    const contactId: string = await createLead(page, email);
+    const projectId: string = await createDeal(page, contactId);
+    await stubTracker(page);
+    await stubDataLayer(page);
+
+    await winWithInvite(page, projectId, email);
+
+    expect(invitedEvents(await trackedEvents(page))).toEqual([
+      { name: "client_invited", data: { source: "won" } },
+    ]);
+    // Only setup's first invite is an ad conversion.
+    expect(await page.evaluate(() => window.dataLayer)).toEqual([]);
+    await context.close();
+  });
+
+  test("winning a deal for a client with an open invite isn't counted again", async ({ browser }) => {
+    const { context, page } = await createOwner(browser, "won-renewal");
+    const email: string = `won-renewal-${Date.now()}@test.local`;
+    const contactId: string = await createLead(page, email);
+    const projectId: string = await createDeal(page, contactId);
+    const invited = await page.request.post(`${API_URL}/api/auth/organization/invite-member`, {
+      data: { email, role: "member" },
+      headers: { "x-csrf-token": await getCsrfTokenFromContext(context), origin: "http://localhost:3000" },
+    });
+    expect(invited.ok(), await invited.text()).toBe(true);
+    await stubTracker(page);
+
+    await winWithInvite(page, projectId, email);
+
+    expect(invitedEvents(await trackedEvents(page))).toEqual([]);
+    await context.close();
+  });
+});
+
+function checkoutEvents(events: TrackedEvent[]): TrackedEvent[] {
+  return events.filter((e) => e.name === "plan_checkout_completed");
+}
+
+test.describe("Plan checkout events", () => {
+  test("returning to billing from a checkout is counted once", async ({ browser }) => {
+    const { context, page } = await createOwner(browser, "checkout-billing");
+    await stubTracker(page);
+
+    await page.goto("/dashboard/settings/billing?success=true&purchased=pro&source=offer");
+    await expect
+      .poll(async () => checkoutEvents(await trackedEvents(page)))
+      .toEqual([{ name: "plan_checkout_completed", data: { plan: "pro", source: "offer" } }]);
+    // The query is cleared, so a refresh can't count it again.
+    await expect(page).toHaveURL(/\/dashboard\/settings\/billing$/);
+
+    await page.reload({ waitUntil: "networkidle" });
+    expect(checkoutEvents(await trackedEvents(page))).toEqual([]);
+    await context.close();
+  });
+
+  test("a checkout is still counted when the tracker script is slow to load", async ({ browser }) => {
+    const { context, page } = await createOwner(browser, "checkout-slow");
+    await page.route("**/__e2e-tracker.js", async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+      await route.fulfill({
+        contentType: "application/javascript",
+        body: "window.__trackedEvents = []; window.umami = { track: (name, data) => window.__trackedEvents.push({ name, data }) };",
+      });
+    });
+
+    await page.goto("/dashboard/settings/billing?success=true&purchased=pro&source=billing");
+    await expect
+      .poll(async () => checkoutEvents(await trackedEvents(page)))
+      .toEqual([{ name: "plan_checkout_completed", data: { plan: "pro", source: "billing" } }]);
+    await context.close();
+  });
+
+  test("an unknown plan in the URL is left out", async ({ browser }) => {
+    const { context, page } = await createOwner(browser, "checkout-unknown");
+    await stubTracker(page);
+
+    await page.goto("/dashboard/settings/billing?success=true&purchased=not-a-plan");
+    await expect
+      .poll(async () => checkoutEvents(await trackedEvents(page)))
+      .toEqual([{ name: "plan_checkout_completed", data: { source: "billing" } }]);
+    await context.close();
+  });
+
+  test("returning to setup from a signup checkout is counted once, a cancelled one is not", async ({ browser }) => {
+    const context = await browser.newContext({ storageState: undefined });
+    const page: Page = await context.newPage();
+    const res = await page.request.post(`${API_URL}/api/onboarding/signup`, {
+      data: {
+        name: "Checkout Setup",
+        email: `checkout-setup-${Date.now()}@test.local`,
+        password: "CheckoutSetup123!",
+        orgName: `Checkout Setup ${Date.now().toString(36)}`,
+      },
+    });
+    expect(res.ok()).toBe(true);
+    await stubTracker(page);
+
+    await page.goto("/setup?checkout=cancelled");
+    await expect(page).toHaveURL(/\/setup$/);
+    expect(checkoutEvents(await trackedEvents(page))).toEqual([]);
+
+    await page.goto("/setup?checkout=success&purchased=pro");
+    await expect
+      .poll(async () => checkoutEvents(await trackedEvents(page)))
+      .toEqual([{ name: "plan_checkout_completed", data: { plan: "pro", source: "signup" } }]);
+    await expect(page).toHaveURL(/\/setup$/);
+
+    await page.reload({ waitUntil: "networkidle" });
+    expect(checkoutEvents(await trackedEvents(page))).toEqual([]);
+    await context.close();
   });
 });
 

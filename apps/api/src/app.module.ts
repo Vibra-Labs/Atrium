@@ -4,6 +4,7 @@ import { ConfigModule } from "@nestjs/config";
 import { APP_FILTER, APP_GUARD } from "@nestjs/core";
 import { SecondFactorGuard } from "./two-factor/second-factor.guard";
 import { TwoFactorModule } from "./two-factor/two-factor.module";
+import { SessionsModule } from "./sessions/sessions.module";
 import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
 import { LoggerModule } from "nestjs-pino";
 import { IncomingMessage, ServerResponse } from "http";
@@ -28,6 +29,7 @@ import { TrialModule } from "./trial/trial.module";
 import { PlanOffersModule } from "./plan-offers/plan-offers.module";
 import { DigestModule } from "./digest/digest.module";
 import { DashboardLayoutModule } from "./dashboard-layout/dashboard-layout.module";
+import { GettingStartedModule } from "./getting-started/getting-started.module";
 import { AccountModule } from "./account/account.module";
 import { DocumentsModule } from "./documents/documents.module";
 import { ActivityModule } from "./activity/activity.module";
@@ -105,6 +107,7 @@ import { redactUrl } from "./common/helpers/redact-url";
     PlanOffersModule,
     DigestModule,
     DashboardLayoutModule,
+    GettingStartedModule,
     AccountModule,
     DocumentsModule,
     ActivityModule,
@@ -122,6 +125,7 @@ import { redactUrl } from "./common/helpers/redact-url";
     McpAuthModule,
     OrganizationModule,
     TwoFactorModule,
+    SessionsModule,
   ],
   controllers: [HealthController],
   providers: [

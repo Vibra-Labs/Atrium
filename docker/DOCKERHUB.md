@@ -125,11 +125,13 @@ environment:
 | Variable | Required | Default | Description |
 |---|---|---|---|
 | `BETTER_AUTH_SECRET` | **Yes** | — | Random string (min 32 chars) for signing auth tokens |
+| `TRUSTED_PROXIES` | No | — | Behind a reverse proxy, tunnel or Cloudflare: the proxies whose `X-Forwarded-For` to believe (space-separated CIDRs), so rate limits see real client IPs. See [Client IP addresses](https://github.com/Vibra-Labs/Atrium/blob/main/docs/configuration.md#client-ip-addresses) |
 | `WEB_URL` | **Yes** | — | The public URL users open Atrium at, e.g. `https://atrium.example.com`. Sign-in fails after the first login when this does not match. |
 | `USE_BUILT_IN_DB` | No | `true` | Set to `false` to use an external database |
 | `DATABASE_URL` | No | auto | PostgreSQL connection string (required when built-in DB is disabled) |
 | `DIRECT_URL` | No | — | Non-pooled connection used for schema sync, when `DATABASE_URL` points at a pooler such as PgBouncer |
 | `ALLOW_SIGNUPS` | No | `true` | Set to `false` to close public signup; invited users can still join |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | No | -- | Your own Google OAuth client, to offer "Continue with Google". Redirect URI: `<API_URL>/api/auth/callback/google` |
 | `STORAGE_PROVIDER` | No | `local` | File storage: `local`, `s3`, `minio`, or `r2` |
 | `UPLOAD_DIR` | No | `/app/uploads` | Directory for local file storage. If you change it, mount a volume at the new path, or uploads are saved inside the container and lost when it's recreated |
 | `S3_ENDPOINT` | No | — | S3-compatible endpoint URL |

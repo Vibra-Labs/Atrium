@@ -288,6 +288,21 @@ describe("NotificationsService", () => {
     expect(capturedSubject).toContain("$130.00");
   });
 
+  test("notifyInvoiceSent formats the amount in the invoice's own currency", async () => {
+    const base = (await prisma.invoice.findUnique()) as Record<string, unknown>;
+    prisma.invoice.findUnique.mockImplementationOnce(() => Promise.resolve({ ...base, currency: "eur" }) as never);
+    let capturedSubject = "";
+    mail.send.mockImplementation(async (_to: string, subject: string) => {
+      capturedSubject = subject;
+    });
+
+    const done = new Promise<void>((resolve) => setTimeout(resolve, 50));
+    service.notifyInvoiceSent("inv-1");
+    await done;
+
+    expect(capturedSubject).toContain("€130.00");
+  });
+
   test("notifyInvoiceSent does nothing when invoice is not found", async () => {
     prisma.invoice.findUnique.mockImplementation(() => Promise.resolve(null));
 

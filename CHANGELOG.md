@@ -2,6 +2,28 @@
 
 All notable changes to Atrium will be documented in this file.
 
+## [1.21.1] — 2026-12-25
+
+Security release for [GHSA-m29c-34p4-j7jv](https://github.com/Vibra-Labs/Atrium/security/advisories/GHSA-m29c-34p4-j7jv) (moderate).
+
+### Changed
+
+- **Choose who signs each field** — A signature field can be assigned to a client or to a member of your team. Staff signatures are labeled as staff on the PDF and certificate.
+- **Smaller Docker image** — About 413 MB, down from 1,081 MB.
+- **Commas in `TRUSTED_PROXIES`** — Separate addresses with commas or spaces. A comma used to stop the container from starting.
+
+### Security
+
+- Owners and admins can no longer sign a client's signature fields. Staff can only sign fields assigned to them.
+- Signing links are emailed straight to the client, and staff can't see or open them.
+- Push notifications are only sent to public HTTPS addresses, so a signed-in user can't point them at your internal network.
+
+### Upgrading
+
+- **Contracts already sent with a line for your own signature:** void and resend them, with that field assigned to you.
+- **Signing links need email to be set up.** Use `RESEND_API_KEY` or, on a self-hosted install, the first workspace's email settings.
+- **Running the API without the bundled Docker image, behind more than one proxy?** Set `TRUST_PROXY` to the number of proxies.
+
 ## [1.21.0] — 2026-12-23
 
 ### Added

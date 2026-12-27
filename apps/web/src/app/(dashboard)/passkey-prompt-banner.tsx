@@ -98,7 +98,7 @@ export function PasskeyPromptBanner(): React.ReactElement | null {
             type="button"
             onClick={() => void create()}
             disabled={state === "busy"}
-            className="rounded-md bg-[var(--primary)] px-3 py-1.5 font-medium text-[var(--primary-foreground)] disabled:opacity-50"
+            className="rounded-md bg-[var(--primary)] px-3 py-1.5 font-medium text-white disabled:opacity-50"
           >
             {state === "busy" ? "Waiting for your device…" : "Create a passkey"}
           </button>

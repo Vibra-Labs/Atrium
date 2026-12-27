@@ -102,7 +102,7 @@ export function TwoFactorSetup({ onDone }: TwoFactorSetupProps): React.ReactElem
           </div>
         )}
         {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
-        <button type="submit" disabled={busy} className="rounded-lg bg-[var(--primary)] px-4 py-2 text-sm font-medium text-[var(--primary-foreground)] disabled:opacity-50">
+        <button type="submit" disabled={busy} className="rounded-lg bg-[var(--primary)] px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
           {busy ? "Starting…" : "Set up authenticator app"}
         </button>
       </form>
@@ -127,7 +127,7 @@ export function TwoFactorSetup({ onDone }: TwoFactorSetupProps): React.ReactElem
           type="button"
           disabled={!saved}
           onClick={() => setStep("scan")}
-          className="rounded-lg bg-[var(--primary)] px-4 py-2 text-sm font-medium text-[var(--primary-foreground)] disabled:opacity-50"
+          className="rounded-lg bg-[var(--primary)] px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
         >
           Continue
         </button>
@@ -161,7 +161,7 @@ export function TwoFactorSetup({ onDone }: TwoFactorSetupProps): React.ReactElem
         />
       </div>
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
-      <button type="submit" disabled={busy} className="rounded-lg bg-[var(--primary)] px-4 py-2 text-sm font-medium text-[var(--primary-foreground)] disabled:opacity-50">
+      <button type="submit" disabled={busy} className="rounded-lg bg-[var(--primary)] px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
         {busy ? "Checking…" : "Turn on two-factor"}
       </button>
     </form>

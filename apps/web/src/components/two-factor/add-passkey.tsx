@@ -49,7 +49,7 @@ export function AddPasskey({ onAdded, label = "Add a passkey" }: AddPasskeyProps
         <button
           type="submit"
           disabled={busy}
-          className="rounded-lg bg-[var(--primary)] px-4 py-2 text-sm font-medium text-[var(--primary-foreground)] disabled:opacity-50"
+          className="rounded-lg bg-[var(--primary)] px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
         >
           {busy ? "Waiting for your passkey…" : label}
         </button>

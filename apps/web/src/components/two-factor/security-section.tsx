@@ -136,7 +136,7 @@ export function SecuritySection({ onChange }: SecuritySectionProps): React.React
         <button
           type="button"
           onClick={() => setSettingUp(true)}
-          className="rounded-lg bg-[var(--primary)] px-4 py-2 text-sm font-medium text-[var(--primary-foreground)]"
+          className="rounded-lg bg-[var(--primary)] px-4 py-2 text-sm font-medium text-white"
         >
           Turn on two-factor
         </button>
@@ -217,7 +217,7 @@ export function SecuritySection({ onChange }: SecuritySectionProps): React.React
                 <button
                   type="submit"
                   disabled={busy}
-                  className="rounded-lg bg-[var(--primary)] px-4 py-2 text-sm font-medium text-[var(--primary-foreground)] disabled:opacity-50"
+                  className="rounded-lg bg-[var(--primary)] px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
                 >
                   {action === "off" ? "Turn off two-factor" : "Make new codes"}
                 </button>

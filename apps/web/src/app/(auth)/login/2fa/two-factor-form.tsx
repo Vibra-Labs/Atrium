@@ -190,7 +190,7 @@ export function TwoFactorForm({ onCustomDomain, webUrl }: TwoFactorFormProps): R
           <button
             type="submit"
             disabled={busy}
-            className="w-full py-2 px-4 bg-[var(--primary)] text-[var(--primary-foreground)] rounded-lg font-medium disabled:opacity-50"
+            className="w-full py-2 px-4 bg-[var(--primary)] text-white rounded-lg font-medium disabled:opacity-50"
           >
             {busy ? "Checking…" : "Verify"}
           </button>

@@ -2,7 +2,7 @@
 
 All notable changes to Atrium will be documented in this file.
 
-## [1.21.1] — 2026-12-25
+## [1.21.1] — 2026-12-27
 
 Security release for [GHSA-m29c-34p4-j7jv](https://github.com/Vibra-Labs/Atrium/security/advisories/GHSA-m29c-34p4-j7jv) (moderate).
 
@@ -11,6 +11,10 @@ Security release for [GHSA-m29c-34p4-j7jv](https://github.com/Vibra-Labs/Atrium/
 - **Choose who signs each field** — A signature field can be assigned to a client or to a member of your team. Staff signatures are labeled as staff on the PDF and certificate.
 - **Smaller Docker image** — About 413 MB, down from 1,081 MB.
 - **Commas in `TRUSTED_PROXIES`** — Separate addresses with commas or spaces. A comma used to stop the container from starting.
+
+### Fixed
+
+- **Two-factor and passkey buttons are readable** — Their text was near-black in light mode. It's now white.
 
 ### Security
 

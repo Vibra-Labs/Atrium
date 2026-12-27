@@ -125,6 +125,25 @@ test.describe("Two-factor authentication", () => {
     await second.context.close();
   });
 
+  for (const colorScheme of ["light", "dark"] as const) {
+    test(`primary buttons have white text in ${colorScheme} mode`, async ({ browser }) => {
+      const { page, email, password } = await createOwner(browser, `tf-contrast-${colorScheme}`);
+      await page.emulateMedia({ colorScheme });
+      await page.goto(`${WEB}/dashboard/settings/security`);
+
+      const white = "rgb(255, 255, 255)";
+      const turnOn = page.getByRole("button", { name: "Turn on two-factor" });
+      await expect(turnOn).toHaveCSS("color", white);
+      await expect(page.getByRole("button", { name: "Add a passkey" })).toHaveCSS("color", white);
+      await turnOn.click();
+      await expect(page.getByRole("button", { name: "Set up authenticator app" })).toHaveCSS("color", white);
+
+      await enableTotp(page, password);
+      const signInPage = await passwordStep(browser, email, password, await browser.newContext({ storageState: undefined, colorScheme }));
+      await expect(signInPage.page.getByRole("button", { name: /^verify$/i })).toHaveCSS("color", white);
+    });
+  }
+
   test("password sign-in without a trusted device leaves no session", async ({ browser }) => {
     const { page, email, password } = await createOwner(browser, "tf-nosession");
     await enableTotp(page, password);

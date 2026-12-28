@@ -888,6 +888,8 @@ model Document {
   reminderEnabled      Boolean   @default(false)
   reminderIntervalDays Int       @default(3)
   lastReminderAt       DateTime?
+  // Reminders sent for the current version; they stop at MAX_DOCUMENT_REMINDERS.
+  reminderCount        Int       @default(0)
   signingOrderEnabled  Boolean   @default(false)
   options              String? // comma-separated choices for client selection
   requestNote          String? // agency's message to the client for the current version (deliverables)

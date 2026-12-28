@@ -1,3 +1,6 @@
+/** How many reminders a client gets about one version of a document before they stop. */
+export const MAX_DOCUMENT_REMINDERS = 5;
+
 /** How Atrium secures the connection to an SMTP server. */
 export const SMTP_SECURITY = {
   TLS: "tls",

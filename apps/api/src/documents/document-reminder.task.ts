@@ -1,5 +1,6 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { Cron, CronExpression } from "@nestjs/schedule";
+import { MAX_DOCUMENT_REMINDERS } from "@atrium/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { NotificationsService } from "../notifications/notifications.service";
 import { DocumentAuditService } from "./document-audit.service";
@@ -26,9 +27,8 @@ export class DocumentReminderTask {
         // Internal documents (from before a potential contract was won) aren't the client's to review.
         internal: false,
         sentAt: { not: null },
-      },
-      include: {
-        responses: { select: { userId: true, action: true } },
+        reminderCount: { lt: MAX_DOCUMENT_REMINDERS },
+        project: { clients: { some: {} } },
       },
     });
 
@@ -45,14 +45,14 @@ export class DocumentReminderTask {
       // Don't send if expired
       if (doc.expiresAt && now > doc.expiresAt) continue;
 
-      // Send reminder
-      this.notifications.notifyDocumentReminder(doc.id);
-
-      await this.prisma.document.update({
-        where: { id: doc.id },
-        data: { lastReminderAt: now },
+      // Claim first so other API instances skip it, like the other scheduled emails.
+      const { count } = await this.prisma.document.updateMany({
+        where: { id: doc.id, lastReminderAt: doc.lastReminderAt },
+        data: { lastReminderAt: now, reminderCount: { increment: 1 } },
       });
+      if (count !== 1) continue;
 
+      this.notifications.notifyDocumentReminder(doc.id);
       this.auditService.log(doc.id, "reminder_sent");
       sent++;
     }

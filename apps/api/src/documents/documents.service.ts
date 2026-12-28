@@ -1268,7 +1268,8 @@ export class DocumentsService {
           fileId: newFile.id,
           currentVersion: newVersion,
           signedFileId: null,
-          ...(wasSent ? { status: "pending" } : {}),
+          // A new version is a new request: its reminders start over, a full interval from now.
+          ...(wasSent ? { status: "pending", reminderCount: 0, lastReminderAt: new Date() } : {}),
           ...(doc.type === "deliverable"
             ? { requestNote: note?.trim() || null, ...(wasSent ? { sentAt: new Date(), lastReminderAt: null } : {}) }
             : {}),
@@ -1369,7 +1370,7 @@ export class DocumentsService {
           fileId: newFile.id,
           currentVersion: doc.currentVersion + 1,
           requestNote: note?.trim() || null,
-          ...(wasSent ? { status: "pending", sentAt: new Date(), lastReminderAt: null } : {}),
+          ...(wasSent ? { status: "pending", sentAt: new Date(), lastReminderAt: null, reminderCount: 0 } : {}),
         },
         include: DOCUMENT_FULL_INCLUDE,
       });

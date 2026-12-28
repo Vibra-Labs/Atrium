@@ -359,7 +359,7 @@ export class ContactImportWriter {
       if (companyId) r.data.companyId = this.companies.stored(companyId);
       if (leadSourceId) r.data.leadSourceId = this.sources.stored(leadSourceId);
       const labelIds = r.labelIds.filter((id) => !this.labels.isFailed(id));
-      if (labelIds.length < r.labelIds.length) warnOnce(r, "Tags couldn't be saved");
+      if (labelIds.length < r.labelIds.length) warnOnce(r, "Labels couldn't be saved");
       r.labelIds = labelIds.map((id) => this.labels.stored(id));
     }
     const toWrite = chunk.filter((r) => !r.skip);
@@ -381,7 +381,7 @@ export class ContactImportWriter {
     );
     await this.saveExtras(
       ok,
-      "Tags",
+      "Labels",
       (r) => r.labelIds.map((labelId) => ({ contactId: r.data.id, labelId })),
       (data) => this.prisma.contactLabel.createMany({ data, skipDuplicates: true }),
     );

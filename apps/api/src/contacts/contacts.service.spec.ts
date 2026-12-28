@@ -1280,7 +1280,7 @@ describe("ContactsService", () => {
         "u-1",
       );
       expect(res.created).toBe(2);
-      expect(res.warnings).toEqual([{ row: 2, reason: "Tags couldn't be saved" }]);
+      expect(res.warnings).toEqual([{ row: 2, reason: "Labels couldn't be saved" }]);
       // The bulk insert and then Ann's own retry.
       expect(prisma.contactLabel.createMany).toHaveBeenCalledTimes(2);
       expect(prisma.contactNote.createMany).toHaveBeenCalledTimes(1);
@@ -1382,7 +1382,7 @@ describe("ContactsService", () => {
       });
       const csv = "Name,Tags\nAnn,vip; new\nBo,\n";
       const res = await service.importCsv({ csv, mapping: { Name: "name", Tags: "tags" } }, "org-1", "u-1");
-      expect(res).toEqual({ created: 2, skipped: [], warnings: [{ row: 2, reason: "Tags couldn't be saved" }] });
+      expect(res).toEqual({ created: 2, skipped: [], warnings: [{ row: 2, reason: "Labels couldn't be saved" }] });
       // The tag that already existed is still attached.
       const [ann] = createdRows();
       expect(prisma.contactLabel.createMany).toHaveBeenCalledWith({

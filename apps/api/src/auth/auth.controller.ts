@@ -8,6 +8,7 @@ import type { Request, Response } from "express";
 import { publicApiUrl } from "../common/helpers/public-api-url";
 import { redactUrl } from "../common/helpers/redact-url";
 import { isStaffOnlyOrgRoute, parseOriginalUrl } from "./staff-only-org-routes";
+import { workspaceWording } from "./workspace-wording";
 
 /**
  * Request headers that must not be forwarded: the proxy re-serializes the
@@ -148,7 +149,7 @@ export class AuthController {
 
     const body = await response.text();
     if (body) {
-      res.send(body);
+      res.send(response.ok ? body : workspaceWording(body));
     } else {
       res.end();
     }

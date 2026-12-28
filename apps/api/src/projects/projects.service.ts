@@ -390,7 +390,7 @@ export class ProjectsService implements OnApplicationBootstrap {
         where: { organizationId, userId: { in: clientUserIds } },
       });
       if (validMembers !== clientUserIds.length) {
-        throw new BadRequestException("One or more client user IDs are not members of this organization");
+        throw new BadRequestException("One or more client user IDs are not members of this workspace");
       }
     }
 
@@ -459,7 +459,7 @@ export class ProjectsService implements OnApplicationBootstrap {
           where: { organizationId, userId: { in: clientUserIds } },
         });
         if (validMembers !== clientUserIds.length) {
-          throw new BadRequestException("One or more client user IDs are not members of this organization");
+          throw new BadRequestException("One or more client user IDs are not members of this workspace");
         }
       }
 

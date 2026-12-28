@@ -42,7 +42,7 @@ function compose(alert: SecurityAlert, when: string): { subject: string; paragra
             "{what}",
             alert.passkeys ? "two-factor authentication and passkeys" : "two-factor authentication",
           )} (${when})`,
-          "You can turn it back on in Settings → Security.",
+          "You can turn it back on in Settings, under Two-factor authentication.",
         ],
       };
     case "recovery_code_used": {
@@ -51,7 +51,7 @@ function compose(alert: SecurityAlert, when: string): { subject: string; paragra
         subject: "A recovery code was used to sign in",
         paragraphs: [
           `Someone signed in to your account with a recovery code (${when}).`,
-          alert.remaining <= LOW_CODES ? `${left} Make new ones in Settings → Security.` : left,
+          alert.remaining <= LOW_CODES ? `${left} Make new ones in Settings, under Two-factor authentication.` : left,
         ],
       };
     }

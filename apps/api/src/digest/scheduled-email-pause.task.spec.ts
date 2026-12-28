@@ -86,7 +86,7 @@ describe("ScheduledEmailPauseTask", () => {
     expect(mail.send).toHaveBeenCalledTimes(1);
     const [to, subject, html, orgId] = mail.send.mock.calls[0] as unknown as [string, string, string, string];
     expect([to, subject, orgId]).toEqual(["greg@mojoh.test", "We've paused your Atrium weekly emails", "org1"]);
-    expect(html).toContain("https://app.atrium.test/dashboard/settings/account#notifications");
+    expect(html).toContain("https://app.atrium.test/dashboard/settings/notifications");
     expect(html).toContain("Mojoh");
     expect(html).toContain("Acme");
   });

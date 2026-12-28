@@ -119,7 +119,7 @@ export class LabelsService {
             });
           }
           const contact = await this.contactSync.ensureForMember(orgId, member.userId);
-          if (!contact) throw new BadRequestException("This client has no contact to tag");
+          if (!contact) throw new BadRequestException("This client has no contact to label");
           return await this.prisma.contactLabel.create({
             data: { contactId: contact.id, labelId },
           });

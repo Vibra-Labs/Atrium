@@ -78,7 +78,7 @@ export class InvoicesService implements OnApplicationBootstrap {
         select: { id: true, pursuit: { select: { outcome: true } } },
       });
       if (!project) {
-        throw new ForbiddenException("Project does not belong to this organization");
+        throw new ForbiddenException("Project does not belong to this workspace");
       }
       if (project.pursuit && project.pursuit.outcome !== "won") {
         throw new BadRequestException("This is a potential contract. Mark it won before invoicing");
@@ -138,7 +138,7 @@ export class InvoicesService implements OnApplicationBootstrap {
         select: { id: true, pursuit: { select: { outcome: true } } },
       });
       if (!project) {
-        throw new ForbiddenException("Project does not belong to this organization");
+        throw new ForbiddenException("Project does not belong to this workspace");
       }
       if (project.pursuit && project.pursuit.outcome !== "won") {
         throw new BadRequestException("This is a potential contract. Mark it won before invoicing");

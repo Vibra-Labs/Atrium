@@ -139,6 +139,8 @@ export class SettingsService {
       // Instance-wide, not stored: lets the dashboard warn an owner that
       // sign-in cookies travel over plain HTTP.
       insecureCookies: insecureCookiesInProduction(),
+      // Lets the settings menu tell "email not set up" from "uses the server's key".
+      serverEmailConfigured: !!this.config.get("RESEND_API_KEY"),
     };
   }
 
@@ -369,7 +371,7 @@ export class SettingsService {
       return this.customDomainState(organizationId, org.customDomain, org.customDomainVerifiedAt);
     } catch (err: unknown) {
       if ((err as { code?: string }).code === "P2002") {
-        throw new ConflictException("This domain is already in use by another organization.");
+        throw new ConflictException("This domain is already in use by another workspace.");
       }
       throw err;
     }

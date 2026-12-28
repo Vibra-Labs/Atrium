@@ -268,7 +268,7 @@ export class OnboardingController {
       return {
         success: false,
         message:
-          "Account created but organization setup failed. Please sign in to continue.",
+          "Account created but workspace setup failed. Please sign in to continue.",
       };
     }
 

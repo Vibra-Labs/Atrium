@@ -109,7 +109,7 @@ describe("MondayDigestTask", () => {
     expect(html).toContain("INV-0004");
     expect(html).toContain("https://app.atrium.test/dashboard/projects/p1");
     expect(html).toContain("https://app.atrium.test/dashboard/projects/p1?tab=invoices");
-    expect(html).toContain("https://app.atrium.test/dashboard/settings/account#notifications");
+    expect(html).toContain("https://app.atrium.test/dashboard/settings/notifications");
   });
 
   it("sends nothing when there is nothing to do", async () => {

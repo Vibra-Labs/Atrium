@@ -14,7 +14,7 @@ export class SetupService {
       where: { id: organizationId },
       select: { setupCompleted: true },
     });
-    if (!org) throw new NotFoundException("Organization not found");
+    if (!org) throw new NotFoundException("Workspace not found");
     return {
       completed: org.setupCompleted,
       emailConfigured: !!this.config.get("RESEND_API_KEY"),

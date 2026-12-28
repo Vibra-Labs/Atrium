@@ -24,7 +24,7 @@ export class RolesGuard implements CanActivate {
     const member = request.member;
 
     if (!member) {
-      throw new ForbiddenException("Organization membership required");
+      throw new ForbiddenException("Workspace membership required");
     }
 
     if (!requiredRoles.includes(member.role)) {

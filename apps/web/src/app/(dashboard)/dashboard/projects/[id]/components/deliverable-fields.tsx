@@ -1,5 +1,7 @@
 "use client";
 
+import { MAX_DOCUMENT_REMINDERS } from "@atrium/shared";
+
 const INPUT = "w-full mt-1 px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)] text-sm";
 
 export function AskApprovalCheckbox({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }): React.ReactElement {
@@ -32,7 +34,7 @@ export function DeliverableFields({
       </div>
       <label className="flex items-center gap-2 cursor-pointer">
         <input type="checkbox" checked={reminders} onChange={(e) => onRemindersChange(e.target.checked)} className="accent-[var(--primary)]" />
-        <span className="text-sm">Remind the client after 3 days</span>
+        <span className="text-sm">Remind the client every 3 days, up to {MAX_DOCUMENT_REMINDERS} times</span>
       </label>
     </>
   );

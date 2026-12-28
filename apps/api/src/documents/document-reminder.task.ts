@@ -1,5 +1,6 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { Cron, CronExpression } from "@nestjs/schedule";
+import { MAX_DOCUMENT_REMINDERS } from "@atrium/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { NotificationsService } from "../notifications/notifications.service";
 import { DocumentAuditService } from "./document-audit.service";
@@ -26,9 +27,11 @@ export class DocumentReminderTask {
         // Internal documents (from before a potential contract was won) aren't the client's to review.
         internal: false,
         sentAt: { not: null },
+        reminderCount: { lt: MAX_DOCUMENT_REMINDERS },
       },
       include: {
-        responses: { select: { userId: true, action: true } },
+        responses: { select: { userId: true } },
+        project: { select: { clients: { select: { userId: true } } } },
       },
     });
 
@@ -45,14 +48,24 @@ export class DocumentReminderTask {
       // Don't send if expired
       if (doc.expiresAt && now > doc.expiresAt) continue;
 
-      // Send reminder
-      this.notifications.notifyDocumentReminder(doc.id);
+      const responded = new Set(doc.responses.map((r) => r.userId));
+      const waiting: boolean = doc.project.clients.some((c) => !responded.has(c.userId));
 
-      await this.prisma.document.update({
-        where: { id: doc.id },
-        data: { lastReminderAt: now },
+      // Claim first so other API instances skip it: only one of them still finds the
+      // values read above. With nobody to remind, the clock restarts without using one up.
+      const { count } = await this.prisma.document.updateMany({
+        where: {
+          id: doc.id,
+          status: "pending",
+          sentAt: doc.sentAt,
+          lastReminderAt: doc.lastReminderAt,
+          reminderCount: doc.reminderCount,
+        },
+        data: { lastReminderAt: now, ...(waiting ? { reminderCount: { increment: 1 } } : {}) },
       });
+      if (count !== 1 || !waiting) continue;
 
+      this.notifications.notifyDocumentReminder(doc.id);
       this.auditService.log(doc.id, "reminder_sent");
       sent++;
     }

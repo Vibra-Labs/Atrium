@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback, useRef } from "react";
+import { MAX_DOCUMENT_REMINDERS } from "@atrium/shared";
 import { uploadDisabledReason } from "@/lib/demo";
 import { useSession } from "@/lib/session-context";
 import { apiFetch } from "@/lib/api";
@@ -1138,9 +1139,12 @@ export function FilesSection({
                   <input type="checkbox" checked={reminderEnabled} onChange={(e) => setReminderEnabled(e.target.checked)} className="accent-[var(--primary)]" />
                   <span className="text-sm">Send reminder</span>
                   {reminderEnabled && (
+                    <>
                     <select value={reminderIntervalDays} onChange={(e) => setReminderIntervalDays(parseInt(e.target.value))} className="px-2 py-1 border border-[var(--border)] rounded text-sm bg-[var(--background)]">
                       <option value="1">every 1 day</option><option value="2">every 2 days</option><option value="3">every 3 days</option><option value="5">every 5 days</option><option value="7">every 7 days</option>
                     </select>
+                    <span className="text-sm text-[var(--muted-foreground)]">up to {MAX_DOCUMENT_REMINDERS} times</span>
+                    </>
                   )}
                 </div>
                 <div className="space-y-2">

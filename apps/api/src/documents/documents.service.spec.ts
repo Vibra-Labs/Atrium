@@ -1829,7 +1829,7 @@ describe("DocumentsService", () => {
 
       expect(mockPrisma.document.update).toHaveBeenCalledWith(
         expect.objectContaining({
-          data: expect.objectContaining({ status: "pending" }),
+          data: expect.objectContaining({ status: "pending", reminderCount: 0, lastReminderAt: expect.any(Date) }),
         }),
       );
     });
@@ -1842,7 +1842,7 @@ describe("DocumentsService", () => {
       await service.uploadVersion(DOC_ID, ORG, USER, pdfFile, "Logo is bigger now");
       expect(mockPrisma.document.update).toHaveBeenCalledWith(
         expect.objectContaining({
-          data: expect.objectContaining({ status: "pending", requestNote: "Logo is bigger now", lastReminderAt: null, sentAt: expect.any(Date) }),
+          data: expect.objectContaining({ status: "pending", requestNote: "Logo is bigger now", lastReminderAt: null, reminderCount: 0, sentAt: expect.any(Date) }),
         }),
       );
       expect(mockNotifications.notifyDocumentUploaded).toHaveBeenCalledWith(DOC_ID);

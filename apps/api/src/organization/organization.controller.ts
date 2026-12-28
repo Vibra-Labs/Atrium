@@ -1,4 +1,5 @@
 import { Controller, ForbiddenException, Get, UseGuards } from "@nestjs/common";
+import { AuthService } from "../auth/auth.service";
 import { AuthGuard, CurrentMember, CurrentOrg } from "../common";
 import type { FullOrganization, OrgMember } from "../common";
 import { DemoService } from "../demo/demo.service";
@@ -19,6 +20,8 @@ export interface CurrentOrganization {
    * and an upload button disabled for no reason.
    */
   isDemo: boolean;
+  /** Whether creating another workspace would be accepted, so the menu only offers it then. */
+  canCreateWorkspace: boolean;
 }
 
 /**
@@ -28,7 +31,10 @@ export interface CurrentOrganization {
 @Controller("organization")
 @UseGuards(AuthGuard)
 export class OrganizationController {
-  constructor(private demo: DemoService) {}
+  constructor(
+    private demo: DemoService,
+    private auth: AuthService,
+  ) {}
 
   @Get("current")
   async current(
@@ -36,13 +42,16 @@ export class OrganizationController {
     @CurrentMember() member: OrgMember | undefined,
   ): Promise<CurrentOrganization> {
     if (!member) throw new ForbiddenException("Not a member of this workspace");
+    const isDemo: boolean = await this.demo.isDemoOrg(org.id);
     return {
       id: org.id,
       name: org.name,
       slug: org.slug ?? "",
       logo: org.logo,
       role: member.role,
-      isDemo: await this.demo.isDemoOrg(org.id),
+      isDemo,
+      // The demo refuses it whoever asks (DemoGuard).
+      canCreateWorkspace: !isDemo && (await this.auth.mayCreateOrganization(member.userId)),
     };
   }
 }

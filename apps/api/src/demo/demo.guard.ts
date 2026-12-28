@@ -96,6 +96,7 @@ const EXPLAINED: readonly { path: string; message: string }[] = [
   { path: "/integrations", message: "Integrations are turned off in the demo." },
   { path: "/settings/custom-domain", message: "Custom domains are turned off in the demo." },
   { path: "/settings", message: "Workspace settings are turned off in the demo." },
+  { path: "/sidebar-menu", message: "Workspace settings are turned off in the demo." },
   { path: "/two-factor", message: "Two-factor settings are turned off in the demo." },
   { path: "/auth/two-factor", message: "Two-factor settings are turned off in the demo." },
   { path: "/account", message: "Account changes are turned off in the demo." },

@@ -29,6 +29,7 @@ import { TrialModule } from "./trial/trial.module";
 import { PlanOffersModule } from "./plan-offers/plan-offers.module";
 import { DigestModule } from "./digest/digest.module";
 import { DashboardLayoutModule } from "./dashboard-layout/dashboard-layout.module";
+import { SidebarMenuModule } from "./sidebar-menu/sidebar-menu.module";
 import { GettingStartedModule } from "./getting-started/getting-started.module";
 import { AccountModule } from "./account/account.module";
 import { DocumentsModule } from "./documents/documents.module";
@@ -107,6 +108,7 @@ import { redactUrl } from "./common/helpers/redact-url";
     PlanOffersModule,
     DigestModule,
     DashboardLayoutModule,
+    SidebarMenuModule,
     GettingStartedModule,
     AccountModule,
     DocumentsModule,

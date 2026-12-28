@@ -365,6 +365,20 @@ export type DashboardWidget = (typeof DASHBOARD_WIDGETS)[number]["key"];
 
 export const DASHBOARD_WIDGET_KEYS: DashboardWidget[] = DASHBOARD_WIDGETS.map((w) => w.key);
 
+/** The staff side menu, in order. The owner can hide any item that isn't `alwaysShown`. */
+export const SIDEBAR_ITEMS = [
+  { key: "overview", label: "Overview", alwaysShown: true },
+  { key: "projects", label: "Projects", alwaysShown: false },
+  { key: "calendar", label: "Calendar", alwaysShown: false },
+  { key: "contacts", label: "Contacts", alwaysShown: false },
+  { key: "reports", label: "Reports", alwaysShown: false },
+  { key: "settings", label: "Settings", alwaysShown: true },
+] as const;
+
+export type SidebarItem = (typeof SIDEBAR_ITEMS)[number]["key"];
+
+export const HIDEABLE_SIDEBAR_KEYS: SidebarItem[] = SIDEBAR_ITEMS.filter((i) => !i.alwaysShown).map((i) => i.key);
+
 /** A step on the dashboard's getting-started checklist. */
 export type GettingStartedItem = "project" | "client" | "shared" | "branding";
 

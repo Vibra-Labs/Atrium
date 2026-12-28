@@ -162,7 +162,7 @@ export function FormsSection({ projectId, isArchived }: { projectId: string; isA
           ) : templates.length === 0 ? (
             <p className="text-sm text-[var(--muted-foreground)]">
               No templates yet.{" "}
-              <Link href="/dashboard/settings/forms" className="text-[var(--primary)] hover:underline">
+              <Link href="/dashboard/settings/lists/forms" className="text-[var(--primary)] hover:underline">
                 Create one in Settings
               </Link>
               .
@@ -189,7 +189,7 @@ export function FormsSection({ projectId, isArchived }: { projectId: string; isA
               Cancel
             </button>
             {templates !== null && templates.length > 0 && (
-              <Link href="/dashboard/settings/forms" className="text-sm text-[var(--primary)] hover:underline">
+              <Link href="/dashboard/settings/lists/forms" className="text-sm text-[var(--primary)] hover:underline">
                 Manage templates
               </Link>
             )}

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
+import { SettingsLoading, SettingsSection } from "@/components/settings-ui";
 import { useToast } from "@/components/toast";
 
 interface EmailPreferences {
@@ -30,21 +31,31 @@ const OPTIONS: { key: EmailSwitch; label: string; hint: string; on: string; off:
   },
 ];
 
-/** Owner/admin switches for Atrium's scheduled emails. Hidden for clients. */
-export function EmailPreferencesSection(): React.ReactElement | null {
+/** Switches for the scheduled emails Atrium sends to owners and admins. */
+export function EmailPreferencesSection(): React.ReactElement {
   const [prefs, setPrefs] = useState<EmailPreferences | null>(null);
+  const [failed, setFailed] = useState<boolean>(false);
   const { success, error: showError } = useToast();
 
   useEffect(() => {
     apiFetch<EmailPreferences>("/email-preferences")
       .then(setPrefs)
       .catch((err: unknown) => {
-        // Clients get a 403: these emails are for people who run projects.
         console.error("Failed to load email preferences", err);
+        setFailed(true);
       });
   }, []);
 
-  if (!prefs) return <div className="h-24 bg-[var(--muted)] rounded-lg animate-pulse" />;
+  if (failed) {
+    return <p className="text-sm text-[var(--muted-foreground)]">Couldn&apos;t load your notifications. Reload the page to try again.</p>;
+  }
+  if (!prefs) {
+    return (
+      <SettingsSection title="Email notifications">
+        <SettingsLoading className="h-28" />
+      </SettingsSection>
+    );
+  }
 
   const toggle = async (option: (typeof OPTIONS)[number], next: boolean): Promise<void> => {
     const previous: EmailPreferences = prefs;
@@ -64,23 +75,22 @@ export function EmailPreferencesSection(): React.ReactElement | null {
   };
 
   return (
-    <div className="max-w-md" id="notifications">
-      <h2 className="text-base font-semibold mb-3">Email notifications</h2>
+    <SettingsSection title="Email notifications">
       {prefs.scheduledEmailsPausedAt && (
-        <p className="text-sm text-[var(--muted-foreground)] mb-3">
+        <p className="text-sm text-[var(--muted-foreground)]">
           Paused on{" "}
           {new Date(prefs.scheduledEmailsPausedAt).toLocaleDateString("en-US", { month: "long", day: "numeric" })}{" "}
-          because you hadn't used Atrium in a month. Turn either email back on to resume.
+          because you hadn&apos;t used Atrium in a month. Turn either email back on to resume.
         </p>
       )}
       <div className="space-y-3">
         {OPTIONS.map((option) => (
-          <label key={option.key} className="flex items-start gap-3 cursor-pointer">
+          <label key={option.key} className="flex w-fit cursor-pointer items-start gap-3">
             <input
               type="checkbox"
               checked={prefs[option.key]}
               onChange={(e) => void toggle(option, e.target.checked)}
-              className="mt-1 accent-[var(--primary)]"
+              className="mt-1"
             />
             <span className="text-sm">
               {option.label}
@@ -89,6 +99,6 @@ export function EmailPreferencesSection(): React.ReactElement | null {
           </label>
         ))}
       </div>
-    </div>
+    </SettingsSection>
   );
 }

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
+import { PageHeading } from "../page-heading";
 import { DestinationsSection } from "./destinations-section";
 import { ApiKeysSection } from "./api-keys-section";
 import { ConnectCard } from "./connect-card";
@@ -17,11 +18,10 @@ export default function IntegrationsPage(): React.ReactElement {
   }, []);
 
   return (
-    <div className="max-w-2xl divide-y divide-[var(--border)]">
-      <div className="pb-8">
+    <div>
+      <PageHeading title="Integrations" intro="Connect Atrium to the other tools you use." />
+      <div className="space-y-8">
         <DestinationsSection />
-      </div>
-      <div className="pt-8 divide-y divide-[var(--border)]">
         <ConnectCard oauthEnabled={oauthEnabled} />
         {oauthEnabled && <ConnectedAppsSection />}
         <ApiKeysSection />

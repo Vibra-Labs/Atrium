@@ -71,7 +71,7 @@ export function StepOrgProfile({ orgName, onNext }: StepOrgProfileProps) {
 
   const handleNext = async () => {
     if (!name.trim()) {
-      setError("Organization name is required");
+      setError("Company name is required");
       return;
     }
     setSaving(true);
@@ -108,9 +108,9 @@ export function StepOrgProfile({ orgName, onNext }: StepOrgProfileProps) {
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-xl font-semibold">Organization Profile</h2>
+        <h2 className="text-xl font-semibold">Workspace Profile</h2>
         <p className="text-sm text-[var(--muted-foreground)] mt-1">
-          Set up your organization name and branding. This is what your clients
+          Set up your company name and branding. This is what your clients
           will see.
         </p>
       </div>
@@ -121,10 +121,10 @@ export function StepOrgProfile({ orgName, onNext }: StepOrgProfileProps) {
         </div>
       )}
 
-      {/* Organization Name */}
+      {/* Company Name */}
       <div className="space-y-2">
         <label htmlFor="setup-org-name" className="text-sm font-medium">
-          Organization Name
+          Company Name
         </label>
         <input
           id="setup-org-name"
@@ -235,7 +235,7 @@ export function StepOrgProfile({ orgName, onNext }: StepOrgProfileProps) {
             </div>
           )}
           <span className="text-sm font-semibold flex-1">
-            {name || "Your Organization"}
+            {name || "Your Company"}
           </span>
           <div className="flex gap-2">
             <div

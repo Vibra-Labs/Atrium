@@ -2,53 +2,38 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { ChevronLeft } from "lucide-react";
+import { SETTINGS_PATH } from "@/lib/last-dashboard-page";
+import { LISTS_PATH } from "./settings-menu";
+import { UnsavedChangesProvider } from "./unsaved-changes";
 
-interface Section {
-  href: string;
-  label: string;
+/** Pages with a side-by-side preview or plan cards need more than one column's width. */
+const WIDE_PATHS: string[] = [`${SETTINGS_PATH}/branding`, `${SETTINGS_PATH}/billing`];
+
+function BackLink({ href, label, className = "" }: { href: string; label: string; className?: string }): React.ReactElement {
+  return (
+    <Link
+      href={href}
+      className={`inline-flex items-center gap-1 -ml-1 mb-4 text-sm text-[var(--muted-foreground)] hover:text-[var(--foreground)] ${className}`}
+    >
+      <ChevronLeft size={16} />
+      {label}
+    </Link>
+  );
 }
 
-const SECTIONS: Section[] = [
-  { href: "/dashboard/settings/workspace", label: "General" },
-  { href: "/dashboard/settings/branding", label: "Branding" },
-  { href: "/dashboard/settings/forms", label: "Form templates" },
-  { href: "/dashboard/settings/team", label: "Team" },
-  { href: "/dashboard/settings/billing", label: "Billing & Payments" },
-  { href: "/dashboard/settings/integrations", label: "Integrations" },
-  { href: "/dashboard/settings/account", label: "Account" },
-  { href: "/dashboard/settings/security", label: "Security" },
-];
-
+/** The page column. The menu itself is in the main sidebar; on a phone it is the settings page. */
 export default function SettingsLayout({ children }: { children: React.ReactNode }): React.ReactElement {
-  const pathname = usePathname();
+  const pathname: string = usePathname();
 
   return (
-    <div className="space-y-6">
-      {/* Scrolls sideways on a phone instead of pushing the page wider. */}
-      <nav aria-label="Settings" className="flex gap-1 border-b border-[var(--border)] overflow-x-auto">
-        {SECTIONS.map((s) => {
-          const isActive = pathname === s.href;
-          return (
-            <Link
-              key={s.href}
-              href={s.href}
-              aria-current={isActive ? "page" : undefined}
-              ref={isActive ? (el) => el?.scrollIntoView({ block: "nearest", inline: "nearest" }) : undefined}
-              className={`px-4 py-2 text-sm font-medium whitespace-nowrap shrink-0 transition-colors relative ${
-                isActive
-                  ? "text-[var(--foreground)]"
-                  : "text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
-              }`}
-            >
-              {s.label}
-              {isActive && (
-                <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-[var(--primary)]" />
-              )}
-            </Link>
-          );
-        })}
-      </nav>
-      {children}
+    <div className={`settings-page mx-auto w-full ${WIDE_PATHS.includes(pathname) ? "max-w-5xl" : "max-w-[640px]"}`}>
+      {pathname.startsWith(`${LISTS_PATH}/`) ? (
+        <BackLink href={LISTS_PATH} label="Projects and contacts" />
+      ) : (
+        pathname !== SETTINGS_PATH && <BackLink href={SETTINGS_PATH} label="Settings" className="md:hidden" />
+      )}
+      <UnsavedChangesProvider>{children}</UnsavedChangesProvider>
     </div>
   );
 }

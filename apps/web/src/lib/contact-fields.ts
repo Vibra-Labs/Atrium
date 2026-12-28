@@ -36,7 +36,7 @@ export const IMPORT_FIELDS: { value: ImportField; label: string }[] = [
   { value: "website", label: "Website" },
   { value: "address", label: "Address" },
   { value: "source", label: "Source" },
-  { value: "tags", label: "Tags" },
+  { value: "tags", label: "Labels" },
   { value: "status", label: "Status" },
   { value: "rating", label: "Rating" },
   { value: "socialLinks", label: "Social links" },

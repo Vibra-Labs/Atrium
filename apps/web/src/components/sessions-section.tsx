@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { secondaryButton, sectionClass } from "@/components/settings-ui";
 import { ApiError, apiFetch } from "@/lib/api";
 
 interface SessionSummary {
@@ -16,8 +17,8 @@ function formatDate(value: string): string {
   return new Date(value).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
 
-/** The user's signed-in browsers, with sign-out for one or all of the others. */
-export function SessionsSection(): React.ReactElement {
+/** The user's signed-in browsers, with sign-out for one or all of the others. Plain on the dashboard's settings page, which has no cards. */
+export function SessionsSection({ plain = false }: { plain?: boolean }): React.ReactElement {
   const [sessions, setSessions] = useState<SessionSummary[] | null>(null);
   const [error, setError] = useState<string>("");
   const [busy, setBusy] = useState<string | null>(null);
@@ -59,11 +60,11 @@ export function SessionsSection(): React.ReactElement {
   if (hidden) return <></>;
 
   return (
-    <section className="space-y-3 rounded-lg border border-[var(--border)] p-6 max-w-2xl" data-testid="sessions-section">
+    <section className={plain ? sectionClass : "space-y-3 rounded-lg border border-[var(--border)] p-6 max-w-2xl"} data-testid="sessions-section">
       <div>
-        <h2 className="text-lg font-semibold">Where you&apos;re signed in</h2>
-        <p className="text-sm text-[var(--muted-foreground)]">
-          Sessions last 30 days. Sign out any browser you don&apos;t recognise.
+        <h2 className={`${plain ? "text-base" : "text-lg"} font-semibold`}>Where you&apos;re signed in</h2>
+        <p className={`text-sm text-[var(--muted-foreground)] ${plain ? "mt-1" : ""}`}>
+          Sessions last 30 days. Sign out any browser you don&apos;t recognize.
         </p>
       </div>
 
@@ -78,8 +79,8 @@ export function SessionsSection(): React.ReactElement {
                   {s.device}
                   {s.current && <span className="ml-2 text-xs text-emerald-600 dark:text-emerald-400">This browser</span>}
                 </p>
-                <p className="text-xs text-[var(--muted-foreground)] truncate">
-                  {s.ipAddress ?? "Unknown address"} · Last active {formatDate(s.lastActiveAt)} · Signed in{" "}
+                <p className="text-xs text-[var(--muted-foreground)] break-words">
+                  {s.ipAddress || "Unknown address"} · Last active {formatDate(s.lastActiveAt)} · Signed in{" "}
                   {formatDate(s.createdAt)}
                 </p>
               </div>
@@ -103,7 +104,7 @@ export function SessionsSection(): React.ReactElement {
           type="button"
           onClick={() => void revoke(null)}
           disabled={busy !== null}
-          className="px-3 py-1.5 border border-[var(--border)] rounded-lg text-sm hover:bg-[var(--muted)] disabled:opacity-50"
+          className={plain ? secondaryButton : "px-3 py-1.5 border border-[var(--border)] rounded-lg text-sm hover:bg-[var(--muted)] disabled:opacity-50"}
         >
           {busy === "all" ? "Signing out..." : "Sign out everywhere else"}
         </button>

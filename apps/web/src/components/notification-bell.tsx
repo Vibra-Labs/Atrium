@@ -12,6 +12,7 @@ import { useRouter } from "next/navigation";
 import { Bell } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { needsInstallForPush } from "@/lib/web-app";
+import { mayLeave } from "@/lib/unsaved-changes";
 
 // ---------------------------------------------------------------------------
 // Shared notification state — ensures a single polling interval even when
@@ -147,7 +148,7 @@ export function NotificationBell({ align = "right" }: { align?: "left" | "right"
     if (next) fetchNotifications();
   };
 
-  const handleClick = (n: Notification) => {
+  const handleClick = async (n: Notification): Promise<void> => {
     if (!n.read) {
       apiFetch(`/notifications/${n.id}/read`, { method: "PATCH" }).catch(
         () => {},
@@ -158,7 +159,7 @@ export function NotificationBell({ align = "right" }: { align?: "left" | "right"
       setUnreadCount((c: number) => Math.max(0, c - 1));
     }
     setOpen(false);
-    if (n.link) router.push(n.link);
+    if (n.link && (await mayLeave())) router.push(n.link);
   };
 
   const handleMarkAllRead = () => {

@@ -1,4 +1,4 @@
-// A workspace's project statuses (the chips on a signed project), as set in Settings → Workspace.
+// A workspace's project statuses (the chips on a signed project), as set in Settings → Projects and contacts.
 
 import { BUILT_IN_STATUS_SLUGS } from "@atrium/shared";
 import { useCachedApi } from "@/lib/cached";

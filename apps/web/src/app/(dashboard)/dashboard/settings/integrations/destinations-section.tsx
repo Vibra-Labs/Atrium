@@ -1,11 +1,19 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Copy, Pencil, Plug, Send, Trash2 } from "lucide-react";
+import { Copy, Pencil, Send, Trash2 } from "lucide-react";
 import { apiFetch, fetchAllPages } from "@/lib/api";
 import { copyToClipboard } from "@/lib/clipboard";
 import { usePlanFeatures, useIsTrialing } from "@/lib/plan-features";
 import { ProBadge, TrialTag, UpgradeLink } from "@/components/pro-badge";
+import {
+  SectionHeading,
+  SettingsLoading,
+  SettingsSection,
+  listClass,
+  primaryButton,
+  sectionClass,
+} from "@/components/settings-ui";
 import { useToast } from "@/components/toast";
 import { useConfirm } from "@/components/confirm-modal";
 import { DestinationFormModal } from "./destination-form-modal";
@@ -15,6 +23,8 @@ import { IntegrationIcon } from "./integration-icon";
 import type { CreatedIntegration, IntegrationSummary, ProjectOption, TestResult } from "./types";
 
 type ModalState = { mode: "create" } | { mode: "edit"; integration: IntegrationSummary } | null;
+
+const TITLE = "Slack, Discord and webhooks";
 
 /** Slack, Discord and signed-webhook destinations (Pro). */
 export function DestinationsSection(): React.ReactElement {
@@ -60,6 +70,7 @@ export function DestinationsSection(): React.ReactElement {
     setIntegrations((rows) => rows.map((r) => (r.id === integration.id ? { ...r, enabled } : r)));
     try {
       await apiFetch(`/integrations/${integration.id}`, { method: "PATCH", body: JSON.stringify({ enabled }) });
+      success(enabled ? "Integration turned on" : "Integration turned off");
     } catch (err) {
       console.error(err);
       showError(err instanceof Error ? err.message : "Failed to update integration");
@@ -128,14 +139,18 @@ export function DestinationsSection(): React.ReactElement {
   };
 
   if (!planFeatures) {
-    return <div className="h-24 max-w-2xl bg-[var(--muted)] rounded-lg animate-pulse" />;
+    return (
+      <SettingsSection title={TITLE}>
+        <SettingsLoading className="h-24" />
+      </SettingsSection>
+    );
   }
 
   if (!allowed) {
     return (
-      <div className="max-w-2xl p-4 border border-[var(--border)] rounded-lg space-y-2" data-testid="integrations-locked">
+      <section className={sectionClass} data-testid="integrations-locked">
         <div className="flex items-center gap-2">
-          <span className="text-sm font-medium">Send portal activity to Slack, Discord and webhooks</span>
+          <SectionHeading title={TITLE} />
           <ProBadge />
         </div>
         <p className="text-sm text-[var(--muted-foreground)]">
@@ -143,28 +158,21 @@ export function DestinationsSection(): React.ReactElement {
           automations. Any integrations you set up earlier are paused until you upgrade.
         </p>
         <UpgradeLink reason="integrations" />
-      </div>
+      </section>
     );
   }
 
   return (
-    <div className="max-w-2xl space-y-4">
+    <section className={sectionClass}>
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <Plug size={18} />
-            <h2 className="text-base font-semibold">Slack, Discord &amp; webhooks</h2>
-          </div>
-          <p className="text-sm text-[var(--muted-foreground)]">
-            Send portal activity to Slack, Discord, or any URL. Failed deliveries are retried for about 15 hours.
-          </p>
+        <div className="min-w-0 flex-1 basis-64 space-y-1">
+          <SectionHeading
+            title={TITLE}
+            intro="Send portal activity to Slack, Discord, or any URL. Failed deliveries are retried for about 15 hours."
+          />
           {isTrialing && <TrialTag />}
         </div>
-        <button
-          type="button"
-          onClick={() => setModal({ mode: "create" })}
-          className="px-4 py-2 bg-[var(--primary)] text-white rounded-lg text-sm font-medium"
-        >
+        <button type="button" onClick={() => setModal({ mode: "create" })} className={primaryButton}>
           Add integration
         </button>
       </div>
@@ -191,21 +199,21 @@ export function DestinationsSection(): React.ReactElement {
       )}
 
       {loading ? (
-        <p className="text-sm text-[var(--muted-foreground)]">Loading...</p>
+        <SettingsLoading className="h-5" />
       ) : integrations.length === 0 ? (
         <p className="text-sm text-[var(--muted-foreground)]">No integrations yet.</p>
       ) : (
-        <ul className="space-y-3">
+        <ul className={listClass}>
           {integrations.map((i) => (
-            <li key={i.id} className="rounded-lg border border-[var(--border)] p-4 space-y-3" data-testid="integration-row">
+            <li key={i.id} className="space-y-3 p-3" data-testid="integration-row">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-1.5 rounded-md bg-[var(--muted)] px-2 py-0.5 text-xs font-medium">
                   <IntegrationIcon type={i.type} size={14} />
                   {TYPE_LABELS[i.type]}
                 </span>
-                <span className="font-medium">{i.name}</span>
+                <span className="min-w-0 break-words text-sm font-medium">{i.name}</span>
                 {!i.enabled && i.disabledReason && (
-                  <span className="rounded-full bg-red-500/15 px-2 py-0.5 text-xs text-red-700" data-testid="disabled-badge">
+                  <span className="rounded-full bg-red-500/15 px-2 py-0.5 text-xs text-red-700 dark:text-red-300" data-testid="disabled-badge">
                     Disabled: repeated failures
                   </span>
                 )}
@@ -223,7 +231,7 @@ export function DestinationsSection(): React.ReactElement {
                 {i.urlPreview} · {i.events.length} {i.events.length === 1 ? "event" : "events"} · {projectScope(i)}
               </p>
               {i.disabledReason && !i.enabled && (
-                <p className="text-xs text-red-600">{i.disabledReason}. Check the URL, then turn it back on.</p>
+                <p className="text-xs text-red-600 dark:text-red-400">{i.disabledReason}. Check the URL, then turn it back on.</p>
               )}
               <div className="flex flex-wrap gap-3 text-sm">
                 <button type="button" onClick={() => void sendTest(i)} className="inline-flex items-center gap-1 text-[var(--primary)] hover:underline">
@@ -258,6 +266,6 @@ export function DestinationsSection(): React.ReactElement {
           onSaved={handleSaved}
         />
       )}
-    </div>
+    </section>
   );
 }

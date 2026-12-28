@@ -1,9 +1,14 @@
+import { Suspense } from "react";
 import { headers } from "next/headers";
 import Link from "next/link";
 import { redirect, unstable_rethrow } from "next/navigation";
 import { loginRedirectPath } from "@/lib/login-redirect";
 import { SignOutButton } from "./sign-out-button";
 import { SidebarNav } from "./sidebar-nav";
+import { DashboardSidebar } from "./dashboard-sidebar";
+import { LastPageTracker } from "./last-page-tracker";
+import { SideMenuProvider } from "./side-menu";
+import { SettingsMenuProvider } from "./dashboard/settings/settings-menu";
 import { EmailVerificationBanner } from "./email-verification-banner";
 import { TrialBanner } from "./trial-banner";
 import { DemoBanner } from "@/components/demo-banner";
@@ -12,16 +17,16 @@ import { PlanOfferHost } from "@/components/plan-offers/plan-offer-host";
 import { PlainHttpNotice } from "./plain-http-notice";
 import { TimezoneSync } from "./timezone-sync";
 import { TelemetryConsentBanner } from "@/components/telemetry-consent-banner";
-import type { GettingStarted } from "@atrium/shared";
+import type { GettingStarted, SidebarItem } from "@atrium/shared";
 import { checklistShowing } from "./dashboard/getting-started";
 import { MobileNav } from "./mobile-nav";
-import { OrgSwitcher, type SwitchableOrg } from "@/components/org-switcher";
+import { WorkspaceMenu, type SwitchableOrg } from "@/components/workspace-menu";
 import { NotificationBell, NotificationProvider } from "@/components/notification-bell";
 import { GlobalSearch } from "@/components/global-search";
 import { DynamicFavicon } from "@/components/dynamic-favicon";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { DEFAULT_BRANDING } from "@atrium/shared";
-import { serverFetch } from "@/lib/server-api";
+import { billingEnabled, serverFetch } from "@/lib/server-api";
 import { twoFactorGatePage } from "@/lib/two-factor-gate";
 import { logoSrc as buildLogoSrc } from "@/lib/logo-src";
 import { SessionProvider } from "@/lib/session-context";
@@ -57,6 +62,8 @@ async function getBranding() {
 /** Owner-only workspace settings; null on any failure (including non-owners). */
 async function getSettings(): Promise<{
   timezone?: string | null;
+  emailProvider?: string | null;
+  serverEmailConfigured?: boolean;
   telemetryEnabled?: boolean | null;
   insecureCookies?: boolean;
   plainHttpNoticeDismissed?: boolean;
@@ -78,23 +85,30 @@ async function getActiveOrg(): Promise<{
   name: string;
   role: string;
   isDemo: boolean;
+  canCreateWorkspace: boolean;
 } | null> {
   try {
     const res: Response = await serverFetch("/api/organization/current");
     if (!res.ok) return null;
-    const org: { id?: string; name: string; role?: string; isDemo?: boolean } = await res.json();
+    const org: { id?: string; name: string; role?: string; isDemo?: boolean; canCreateWorkspace?: boolean } = await res.json();
     if (!org?.id) return null;
-    return { id: org.id, name: org.name, role: org.role ?? "", isDemo: org.isDemo === true };
+    return {
+      id: org.id,
+      name: org.name,
+      role: org.role ?? "",
+      isDemo: org.isDemo === true,
+      canCreateWorkspace: org.canCreateWorkspace === true,
+    };
   } catch (err) {
     // cookies() throws a control-flow signal during Next's static render
     // pass; that must propagate, not be logged as a failure.
     unstable_rethrow(err);
-    console.error("Failed to load active organization", err);
+    console.error("Failed to load the active workspace", err);
     return null;
   }
 }
 
-// Every org this user is a member of, for the sidebar switcher.
+// Every workspace this user is a member of, for the workspace menu.
 async function getOrgs(): Promise<SwitchableOrg[]> {
   try {
     const res: Response = await serverFetch("/api/auth/organization/list");
@@ -103,8 +117,22 @@ async function getOrgs(): Promise<SwitchableOrg[]> {
     return Array.isArray(orgs) ? orgs : [];
   } catch (err) {
     unstable_rethrow(err);
-    console.error("Failed to load organizations", err);
+    console.error("Failed to load workspaces", err);
     return [];
+  }
+}
+
+/** Side menu items hidden in this workspace; null on any failure, which shows them all. */
+async function getHiddenMenuItems(): Promise<SidebarItem[] | null> {
+  try {
+    const res: Response = await serverFetch("/api/sidebar-menu");
+    if (!res.ok) return null;
+    const menu = (await res.json()) as { hidden: SidebarItem[] };
+    return menu.hidden;
+  } catch (err) {
+    unstable_rethrow(err);
+    console.error("Failed to load the side menu", err);
+    return null;
   }
 }
 
@@ -172,7 +200,7 @@ export default async function DashboardLayout({
 }) {
   // One round: setup status and settings are owner-only, so non-owners
   // just ignore those results.
-  const [session, gatePage, branding, activeOrg, orgs, setupStatus, settings] = await Promise.all([
+  const [session, gatePage, branding, activeOrg, orgs, setupStatus, settings, billing, hiddenMenuItems] = await Promise.all([
     getSession(),
     twoFactorGatePage(),
     getBranding(),
@@ -180,6 +208,8 @@ export default async function DashboardLayout({
     getOrgs(),
     getSetupStatus(),
     getSettings(),
+    billingEnabled(),
+    getHiddenMenuItems(),
   ]);
   const orgName = activeOrg?.name || null;
   const role: string = activeOrg?.role ?? "";
@@ -229,6 +259,16 @@ export default async function DashboardLayout({
       isDemo={isDemo}
     >
     <NotificationProvider>
+    <SideMenuProvider start={hiddenMenuItems}>
+    <SettingsMenuProvider
+      start={{
+        billingEnabled: billing,
+        emailMissing: settings !== null && !settings.emailProvider && !settings.serverEmailConfigured,
+      }}
+    >
+    <Suspense fallback={null}>
+      <LastPageTracker />
+    </Suspense>
     <div
       className="min-h-screen flex"
       style={
@@ -239,14 +279,17 @@ export default async function DashboardLayout({
     >
       {logoSrc && <DynamicFavicon href={logoSrc} />}
       {/* Desktop sidebar - hidden on mobile */}
-      <aside className="hidden md:flex w-64 border-r border-[var(--border)] p-4 flex-col sticky top-0 h-screen overflow-y-auto">
+      <DashboardSidebar>
         <div className="flex items-center mb-6">
-          <OrgSwitcher
+          <WorkspaceMenu
             orgs={orgs}
             activeOrgId={activeOrg?.id || null}
             orgName={orgName}
             logoSrc={logoSrc}
             hideLogo={branding?.hideLogo}
+            showSettings
+            canCustomize={role === "owner"}
+            canCreate={activeOrg?.canCreateWorkspace === true}
           />
         </div>
         <SidebarNav />
@@ -275,7 +318,7 @@ export default async function DashboardLayout({
           </Link>
           <SignOutButton />
         </div>
-      </aside>
+      </DashboardSidebar>
 
       {/* Mobile nav */}
       <MobileNav
@@ -284,6 +327,7 @@ export default async function DashboardLayout({
         hideLogo={branding?.hideLogo}
         orgs={orgs}
         activeOrgId={activeOrg?.id || null}
+        canCreateWorkspace={activeOrg?.canCreateWorkspace === true}
       />
 
       <div className="flex-1 flex flex-col min-w-0">
@@ -323,6 +367,8 @@ export default async function DashboardLayout({
         </main>
       </div>
     </div>
+    </SettingsMenuProvider>
+    </SideMenuProvider>
     </NotificationProvider>
     </SessionProvider>
   );

@@ -227,7 +227,7 @@ function TagsSection({ contact, onChanged }: Props) {
       onChanged();
     } catch (err) {
       console.error(err);
-      showError(err instanceof Error ? err.message : "Failed to update tags");
+      showError(err instanceof Error ? err.message : "Failed to update labels");
     }
   }
 
@@ -235,7 +235,7 @@ function TagsSection({ contact, onChanged }: Props) {
     <section>
       <div className="flex items-center gap-2 mb-2">
         <h2 className="text-xs font-semibold uppercase tracking-wide text-[var(--muted-foreground)]">
-          Tags
+          Labels
         </h2>
         <LabelPicker
           labels={orgLabels}

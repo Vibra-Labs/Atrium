@@ -9,24 +9,29 @@ import {
   Calendar,
   BarChart3,
   Contact,
+  type LucideIcon,
 } from "lucide-react";
+import { SIDEBAR_ITEMS, type SidebarItem } from "@atrium/shared";
+import { useSideMenu } from "./side-menu";
 
-const navItems = [
-  { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
-  { href: "/dashboard/projects", label: "Projects", icon: FolderKanban },
-  { href: "/dashboard/calendar", label: "Calendar", icon: Calendar },
-  { href: "/dashboard/contacts", label: "Contacts", icon: Contact },
-  { href: "/dashboard/reports", label: "Reports", icon: BarChart3 },
-  { href: "/dashboard/settings", label: "Settings", icon: Settings },
-];
+const PAGES: Record<SidebarItem, { href: string; icon: LucideIcon }> = {
+  overview: { href: "/dashboard", icon: LayoutDashboard },
+  projects: { href: "/dashboard/projects", icon: FolderKanban },
+  calendar: { href: "/dashboard/calendar", icon: Calendar },
+  contacts: { href: "/dashboard/contacts", icon: Contact },
+  reports: { href: "/dashboard/reports", icon: BarChart3 },
+  settings: { href: "/dashboard/settings", icon: Settings },
+};
 
-export function SidebarNav({ onNavigate }: { onNavigate?: () => void } = {}) {
-  const pathname = usePathname();
+export function SidebarNav({ onNavigate }: { onNavigate?: () => void } = {}): React.ReactElement {
+  const pathname: string = usePathname();
+  const { hidden } = useSideMenu();
 
   return (
-    <nav className="space-y-1 flex-1">
-      {navItems.map(({ href, label, icon: Icon }) => {
-        const isActive =
+    <nav aria-label="Main" className="space-y-1 flex-1">
+      {SIDEBAR_ITEMS.filter(({ key }) => !hidden?.includes(key)).map(({ key, label }) => {
+        const { href, icon: Icon } = PAGES[key];
+        const isActive: boolean =
           pathname === href ||
           (href !== "/dashboard" && pathname.startsWith(href));
         return (

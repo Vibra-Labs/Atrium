@@ -2,12 +2,16 @@
 
 import { useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
+import { invalidate } from "@/lib/cached";
+import { useIsOwner } from "@/components/owner-only";
 import { useToast } from "@/components/toast";
-import { Mail, HardDrive, Send, BarChart2, Clock } from "lucide-react";
+import { Field, SettingsLoading, SettingsSection, inputClass, secondaryButton, sectionClass } from "@/components/settings-ui";
+import { Send } from "lucide-react";
 import { enableSentry } from "@/lib/sentry";
 import { useAppConfig } from "@/lib/app-config";
 import { SMTP_DEFAULT_PORTS } from "@atrium/shared";
 import type { SmtpSecurity } from "@atrium/shared";
+import { SaveOnEnter, useUnsavedPart } from "../unsaved-changes";
 
 interface SystemSettings {
   emailProvider: string | null;
@@ -62,20 +66,43 @@ function timezoneOptions(browserZone: string): string[] {
   return !browserZone || withUtc.includes(browserZone) ? withUtc : [browserZone, ...withUtc];
 }
 
-export function GeneralSection(): React.ReactElement {
+/** Which settings to show; each part saves only its own fields. */
+export type GeneralPart = "email" | "timezone" | "advanced";
+
+const PART_LABELS: Record<GeneralPart, string> = {
+  email: "email settings",
+  timezone: "timezone",
+  advanced: "maximum file size",
+};
+
+/** What saving a part sends. The API key and password only go along when a new one was typed. */
+function payloadFor(part: GeneralPart, settings: SystemSettings, newApiKey: string, newSmtpPass: string): Record<string, unknown> {
+  if (part === "timezone") return { timezone: settings.timezone };
+  if (part === "advanced") return { maxFileSizeMb: settings.maxFileSizeMb };
+  return {
+    emailProvider: settings.emailProvider,
+    emailFrom: settings.emailFrom || null,
+    smtpHost: settings.smtpHost || null,
+    smtpPort: settings.emailProvider === "smtp" ? smtpPort(settings) : settings.smtpPort,
+    smtpUser: settings.smtpUser || null,
+    smtpSecurity: settings.smtpSecurity,
+    ...(newApiKey && { resendApiKey: newApiKey }),
+    ...(newSmtpPass && { smtpPass: newSmtpPass }),
+  };
+}
+
+export function GeneralSection({ part }: { part: GeneralPart }): React.ReactElement {
+  const [saved, setSaved] = useState<SystemSettings>(defaultSettings);
   const [settings, setSettings] = useState<SystemSettings>(defaultSettings);
+  const [newApiKey, setNewApiKey] = useState<string>("");
+  const [newSmtpPass, setNewSmtpPass] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(true);
-  const [saving, setSaving] = useState<boolean>(false);
   const [testingEmail, setTestingEmail] = useState<boolean>(false);
   const { success, error: showError } = useToast();
+  const isOwner: boolean = useIsOwner();
   // On the hosted service Atrium already sends every workspace's email, so its own settings are optional and tucked away.
   const hosted: boolean = useAppConfig()?.billingEnabled === true;
   const [ownEmailOpen, setOwnEmailOpen] = useState<boolean>(false);
-
-  const [editedApiKey, setEditedApiKey] = useState<boolean>(false);
-  const [editedSmtpPass, setEditedSmtpPass] = useState<boolean>(false);
-  const [hasResendApiKey, setHasResendApiKey] = useState<boolean>(false);
-  const [hasSmtpPass, setHasSmtpPass] = useState<boolean>(false);
   // Read on the client only: during server rendering this would be the server's zone.
   const [browserZone, setBrowserZone] = useState<string>("");
   useEffect(() => setBrowserZone(Intl.DateTimeFormat().resolvedOptions().timeZone), []);
@@ -83,65 +110,60 @@ export function GeneralSection(): React.ReactElement {
   useEffect(() => {
     apiFetch<SystemSettings>("/settings")
       .then((data) => {
-        setHasResendApiKey(!!data.resendApiKey);
-        setHasSmtpPass(!!data.smtpPass);
+        setSaved(data);
         setSettings(data);
         // A workspace that already has its own email settings sees them without opening anything.
         setOwnEmailOpen(!!data.emailProvider);
-        setLoading(false);
       })
       .catch((err) => {
+        console.error("Failed to load settings", err);
         showError(err instanceof Error ? err.message : "Failed to load settings");
-        setLoading(false);
-      });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+      })
+      .finally(() => setLoading(false));
+  }, [showError]);
 
-  const handleSave = async (e: React.FormEvent): Promise<void> => {
-    e.preventDefault();
-    setSaving(true);
-    try {
-      const payload: Record<string, unknown> = {
-        emailProvider: settings.emailProvider,
-        emailFrom: settings.emailFrom || null,
-        smtpHost: settings.smtpHost || null,
-        smtpPort: settings.emailProvider === "smtp" ? smtpPort(settings) : settings.smtpPort,
-        smtpUser: settings.smtpUser || null,
-        smtpSecurity: settings.smtpSecurity,
-        maxFileSizeMb: settings.maxFileSizeMb,
-        timezone: settings.timezone,
-      };
-      if (editedApiKey) payload.resendApiKey = settings.resendApiKey || null;
-      if (editedSmtpPass) payload.smtpPass = settings.smtpPass || null;
+  const payload: Record<string, unknown> = payloadFor(part, settings, newApiKey, newSmtpPass);
+  const dirty: boolean = JSON.stringify(payload) !== JSON.stringify(payloadFor(part, saved, "", ""));
 
-      const updated = await apiFetch<SystemSettings>("/settings", {
-        method: "PUT",
-        body: JSON.stringify(payload),
-      });
-      setSettings(updated);
-      setHasResendApiKey(!!updated.resendApiKey);
-      setHasSmtpPass(!!updated.smtpPass);
-      setEditedApiKey(false);
-      setEditedSmtpPass(false);
-      success("Configuration saved");
-    } catch (err) {
-      showError(err instanceof Error ? err.message : "Failed to save");
-    } finally {
-      setSaving(false);
-    }
+  const save = async (): Promise<void> => {
+    const updated = await apiFetch<SystemSettings>("/settings", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+    setSaved(updated);
+    // Anything typed while this was saving stays, still unsaved.
+    setSettings((current) => (current === settings ? updated : current));
+    setNewApiKey((current) => (current === newApiKey ? "" : current));
+    setNewSmtpPass((current) => (current === newSmtpPass ? "" : current));
+    // The menu shows whether email is set up.
+    invalidate("/settings");
   };
 
+  useUnsavedPart({
+    dirty,
+    label: PART_LABELS[part],
+    save,
+    discard: () => {
+      setSettings(saved);
+      setNewApiKey("");
+      setNewSmtpPass("");
+    },
+  });
+
   const handleTelemetryToggle = async (enabled: boolean): Promise<void> => {
+    const previous: boolean | null = settings.telemetryEnabled;
+    setSettings((prev) => ({ ...prev, telemetryEnabled: enabled })); // show the click at once; undone if the save fails
     try {
-      const updated = await apiFetch<SystemSettings>("/settings", {
+      await apiFetch<SystemSettings>("/settings", {
         method: "PATCH",
         body: JSON.stringify({ telemetryEnabled: enabled }),
       });
-      setSettings((prev) => ({ ...prev, telemetryEnabled: updated.telemetryEnabled }));
       if (enabled) enableSentry();
-      success(enabled ? "Error reporting enabled" : "Error reporting disabled");
+      success(enabled ? "Error reporting turned on" : "Error reporting turned off");
     } catch (err) {
-      showError(err instanceof Error ? err.message : "Failed to update telemetry setting");
+      console.error("Failed to change error reporting", err);
+      setSettings((prev) => ({ ...prev, telemetryEnabled: previous }));
+      showError(err instanceof Error ? err.message : "Failed to save setting");
     }
   };
 
@@ -158,290 +180,248 @@ export function GeneralSection(): React.ReactElement {
         showError(result.message);
       }
     } catch (err) {
+      console.error("Failed to send test email", err);
       showError(err instanceof Error ? err.message : "Failed to send test email");
     } finally {
       setTestingEmail(false);
     }
   };
 
-  if (loading) return <div>Loading...</div>;
+  if (loading) {
+    return (
+      <section className={sectionClass}>
+        <SettingsLoading className={part === "email" ? "h-44" : "h-20"} />
+      </section>
+    );
+  }
+
+  if (part === "timezone") {
+    return (
+      <Field
+        id="workspace-timezone"
+        label="Timezone"
+        hint={
+          <>
+            The Monday digest and Friday update reminder go out in this timezone. Not set means UTC.
+            {!isOwner && " Only the owner can change the timezone."}
+            {isOwner && browserZone && settings.timezone !== browserZone && (
+              <>
+                {" "}
+                <button
+                  type="button"
+                  onClick={() => setSettings({ ...settings, timezone: browserZone })}
+                  className="text-[var(--primary)] hover:underline"
+                >
+                  Use {browserZone.replace(/_/g, " ")}
+                </button>
+              </>
+            )}
+          </>
+        }
+      >
+        <select
+          id="workspace-timezone"
+          disabled={!isOwner}
+          value={settings.timezone ?? ""}
+          onChange={(e) => setSettings({ ...settings, timezone: e.target.value || null })}
+          className={inputClass}
+        >
+          <option value="">Not set</option>
+          {timezoneOptions(browserZone).map((zone) => (
+            <option key={zone} value={zone}>
+              {zone.replace(/_/g, " ")}
+            </option>
+          ))}
+        </select>
+      </Field>
+    );
+  }
+
+  if (part === "advanced") {
+    return (
+      <>
+        <SettingsSection title="Files">
+          <Field id="max-file-size" label={`Maximum file size: ${settings.maxFileSizeMb} MB`}>
+            <input
+              id="max-file-size"
+              type="range"
+              min={1}
+              max={500}
+              value={settings.maxFileSizeMb}
+              onChange={(e) => setSettings({ ...settings, maxFileSizeMb: parseInt(e.target.value, 10) })}
+              style={{ "--filled": (settings.maxFileSizeMb - 1) / 499 } as React.CSSProperties}
+              className="block w-full"
+            />
+            <div className="mt-1 flex justify-between text-xs text-[var(--muted-foreground)]">
+              <span>1 MB</span>
+              <span>500 MB</span>
+            </div>
+          </Field>
+        </SettingsSection>
+        <SettingsSection
+          title="Error reporting"
+          intro="Share anonymous crash reports and error data with the Atrium team to help fix bugs and improve the product. No personal data or client information is ever included."
+        >
+          <label className="flex w-fit cursor-pointer items-center gap-3 text-sm">
+            <input
+              type="checkbox"
+              checked={settings.telemetryEnabled === true}
+              onChange={(e) => void handleTelemetryToggle(e.target.checked)}
+            />
+            Enable anonymous error reporting
+          </label>
+        </SettingsSection>
+      </>
+    );
+  }
 
   const emailFields: React.ReactElement = (
-    <>
-      <div className="space-y-2">
-        <label className="text-sm font-medium">Email Provider</label>
+    <SaveOnEnter>
+      <Field id="email-provider" label="Email provider">
         <select
+          id="email-provider"
           value={settings.emailProvider ?? ""}
-          onChange={(e) =>
-            setSettings({ ...settings, emailProvider: e.target.value || null })
-          }
-          className="w-full px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)]"
+          onChange={(e) => setSettings({ ...settings, emailProvider: e.target.value || null })}
+          className={inputClass}
         >
           <option value="">None (disabled)</option>
           <option value="resend">Resend</option>
           <option value="smtp">SMTP</option>
         </select>
-      </div>
+      </Field>
 
-      <div className="space-y-2">
-        <label className="text-sm font-medium">From Email</label>
+      <Field id="email-from" label="From email" hint="The sender address for outgoing emails.">
         <input
+          id="email-from"
           type="email"
           placeholder="noreply@example.com"
           value={settings.emailFrom ?? ""}
           onChange={(e) => setSettings({ ...settings, emailFrom: e.target.value })}
-          className="w-full px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)]"
+          className={inputClass}
         />
-        <p className="text-xs text-[var(--muted-foreground)]">
-          The sender address for outgoing emails.
-        </p>
-      </div>
+      </Field>
 
       {settings.emailProvider === "resend" && (
-        <div className="space-y-2 p-4 border border-[var(--border)] rounded-lg">
-          <label className="text-sm font-medium">Resend API Key</label>
+        <Field
+          id="resend-api-key"
+          label="Resend API key"
+          hint={saved.resendApiKey && !newApiKey && "An API key is already configured. Enter a new value to replace it."}
+        >
           <input
+            id="resend-api-key"
             type="password"
-            placeholder={hasResendApiKey ? "Enter new key to replace" : "re_xxxxxxxx"}
-            value={editedApiKey ? (settings.resendApiKey ?? "") : ""}
-            onChange={(e) => {
-              setEditedApiKey(true);
-              setSettings({ ...settings, resendApiKey: e.target.value });
-            }}
-            className="w-full px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)]"
+            autoComplete="off"
+            placeholder={saved.resendApiKey ? "Enter new key to replace" : "re_xxxxxxxx"}
+            value={newApiKey}
+            onChange={(e) => setNewApiKey(e.target.value)}
+            className={inputClass}
           />
-          {!editedApiKey && hasResendApiKey && (
-            <p className="text-xs text-[var(--muted-foreground)]">
-              An API key is already configured. Enter a new value to replace it.
-            </p>
-          )}
-        </div>
+        </Field>
       )}
 
       {settings.emailProvider === "smtp" && (
-        <div className="space-y-3 p-4 border border-[var(--border)] rounded-lg">
-          <div className="space-y-2">
-            <label className="text-sm font-medium">SMTP Host</label>
+        <>
+          <Field id="smtp-host" label="SMTP host">
             <input
+              id="smtp-host"
               type="text"
               placeholder="smtp.example.com"
               value={settings.smtpHost ?? ""}
               onChange={(e) => setSettings({ ...settings, smtpHost: e.target.value })}
-              className="w-full px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)]"
+              className={inputClass}
             />
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-2">
-              <label htmlFor="smtp-security" className="text-sm font-medium">Security</label>
-              <select
-                id="smtp-security"
-                value={settings.smtpSecurity}
-                onChange={(e) => setSettings(withSmtpSecurity(settings, e.target.value as SmtpSecurity))}
-                className="w-full px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)]"
-              >
-                {SMTP_SECURITY_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>{option.label}</option>
-                ))}
-              </select>
+          </Field>
+          <div>
+            <div className="grid grid-cols-2 gap-3">
+              <Field id="smtp-security" label="Security">
+                <select
+                  id="smtp-security"
+                  value={settings.smtpSecurity}
+                  onChange={(e) => setSettings(withSmtpSecurity(settings, e.target.value as SmtpSecurity))}
+                  className={inputClass}
+                >
+                  {SMTP_SECURITY_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>{option.label}</option>
+                  ))}
+                </select>
+              </Field>
+              <Field id="smtp-port" label="Port">
+                <input
+                  id="smtp-port"
+                  type="number"
+                  value={smtpPort(settings)}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      smtpPort: e.target.value ? parseInt(e.target.value, 10) : null,
+                    })
+                  }
+                  className={inputClass}
+                />
+              </Field>
             </div>
-            <div className="space-y-2">
-              <label htmlFor="smtp-port" className="text-sm font-medium">Port</label>
-              <input
-                id="smtp-port"
-                type="number"
-                value={smtpPort(settings)}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    smtpPort: e.target.value ? parseInt(e.target.value, 10) : null,
-                  })
-                }
-                className="w-full px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)]"
-              />
-            </div>
+            <p className="mt-2 text-xs text-[var(--muted-foreground)]">
+              Most providers use STARTTLS on port 587 or SSL/TLS on port 465. Change the port if yours differs.
+            </p>
           </div>
-          <p className="text-xs text-[var(--muted-foreground)]">
-            Most providers use STARTTLS on port 587 or SSL/TLS on port 465. Change the port if yours differs.
-          </p>
-          <div className="space-y-2">
-            <label className="text-sm font-medium">Username</label>
+          <Field id="smtp-user" label="Username">
             <input
+              id="smtp-user"
               type="text"
+              autoComplete="off"
               placeholder="SMTP username"
               value={settings.smtpUser ?? ""}
               onChange={(e) => setSettings({ ...settings, smtpUser: e.target.value })}
-              className="w-full px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)]"
+              className={inputClass}
             />
-          </div>
-          <div className="space-y-2">
-            <label className="text-sm font-medium">Password</label>
+          </Field>
+          <Field
+            id="smtp-pass"
+            label="Password"
+            hint={saved.smtpPass && !newSmtpPass && "A password is already configured. Enter a new value to replace it."}
+          >
             <input
+              id="smtp-pass"
               type="password"
-              placeholder={hasSmtpPass ? "Enter new password to replace" : "SMTP password"}
-              value={editedSmtpPass ? (settings.smtpPass ?? "") : ""}
-              onChange={(e) => {
-                setEditedSmtpPass(true);
-                setSettings({ ...settings, smtpPass: e.target.value });
-              }}
-              className="w-full px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)]"
+              autoComplete="new-password"
+              placeholder={saved.smtpPass ? "Enter new password to replace" : "SMTP password"}
+              value={newSmtpPass}
+              onChange={(e) => setNewSmtpPass(e.target.value)}
+              className={inputClass}
             />
-            {!editedSmtpPass && hasSmtpPass && (
-              <p className="text-xs text-[var(--muted-foreground)]">
-                A password is already configured. Enter a new value to replace it.
-              </p>
-            )}
-          </div>
-        </div>
+          </Field>
+        </>
       )}
 
       {settings.emailProvider && (
-        <button
-          type="button"
-          onClick={handleTestEmail}
-          disabled={testingEmail}
-          className="flex items-center gap-2 px-4 py-2 border border-[var(--border)] rounded-lg text-sm font-medium hover:bg-[var(--muted)] transition-colors"
-        >
-          <Send size={16} />
-          {testingEmail ? "Sending..." : "Send Test Email"}
-        </button>
+        <div>
+          <button type="button" onClick={handleTestEmail} disabled={testingEmail || dirty} className={secondaryButton}>
+            <Send size={16} />
+            {testingEmail ? "Sending..." : "Send test email"}
+          </button>
+          {/* The test uses what is saved, so it would check the old settings. */}
+          {dirty && <p className="mt-2 text-xs text-[var(--muted-foreground)]">Save your changes to send a test email.</p>}
+        </div>
       )}
-    </>
+    </SaveOnEnter>
   );
 
+  // The self-hosted Email page's title already introduces the fields.
+  if (!hosted) return <SettingsSection>{emailFields}</SettingsSection>;
+
   return (
-    <div className="max-w-lg divide-y divide-[var(--border)]">
-      <form onSubmit={handleSave} className="space-y-0">
-        <section className="space-y-4 pb-8">
-          <div className="flex items-center gap-2">
-            <Mail size={18} />
-            <h2 className="text-base font-semibold">Email</h2>
-          </div>
-          {hosted ? (
-            <p className="text-sm text-[var(--muted-foreground)]">
-              Email is already set up. Atrium sends your invites, notifications and invoices for you. Only add your own
-              mail settings if you want emails to come from your own domain.
-            </p>
-          ) : (
-            <p className="text-sm text-[var(--muted-foreground)]">
-              Configure how Atrium sends emails (invitations, password resets, etc.)
-            </p>
-          )}
-
-          {hosted ? (
-            <details
-              open={ownEmailOpen}
-              onToggle={(e) => setOwnEmailOpen(e.currentTarget.open)}
-              className="rounded-lg border border-[var(--border)] px-4 py-3"
-            >
-              <summary className="cursor-pointer text-sm font-medium">Use my own email (optional)</summary>
-              <div className="space-y-4 pt-4">{emailFields}</div>
-            </details>
-          ) : (
-            emailFields
-          )}
-        </section>
-
-        <section className="space-y-4 py-8">
-          <div className="flex items-center gap-2">
-            <Clock size={18} />
-            <h2 className="text-base font-semibold">Timezone</h2>
-          </div>
-          <div className="space-y-2">
-            <label htmlFor="workspace-timezone" className="text-sm font-medium">
-              Workspace timezone
-            </label>
-            <select
-              id="workspace-timezone"
-              value={settings.timezone ?? ""}
-              onChange={(e) => setSettings({ ...settings, timezone: e.target.value || null })}
-              className="w-full px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)] text-sm"
-            >
-              <option value="">Not set</option>
-              {timezoneOptions(browserZone).map((zone) => (
-                <option key={zone} value={zone}>
-                  {zone.replace(/_/g, " ")}
-                </option>
-              ))}
-            </select>
-            <p className="text-xs text-[var(--muted-foreground)]">
-              The Monday digest and Friday update reminder go out in this timezone. Not set means UTC.
-              {browserZone && settings.timezone !== browserZone && (
-                <>
-                  {" "}
-                  <button
-                    type="button"
-                    onClick={() => setSettings({ ...settings, timezone: browserZone })}
-                    className="text-[var(--primary)] hover:underline"
-                  >
-                    Use {browserZone.replace(/_/g, " ")}
-                  </button>
-                </>
-              )}
-            </p>
-          </div>
-        </section>
-
-        <section className="space-y-4 py-8">
-          <div className="flex items-center gap-2">
-            <HardDrive size={18} />
-            <h2 className="text-base font-semibold">Files</h2>
-          </div>
-          <div className="space-y-2">
-            <label className="text-sm font-medium">
-              Maximum File Size: {settings.maxFileSizeMb} MB
-            </label>
-            <input
-              type="range"
-              min={1}
-              max={500}
-              value={settings.maxFileSizeMb}
-              onChange={(e) =>
-                setSettings({ ...settings, maxFileSizeMb: parseInt(e.target.value, 10) })
-              }
-              className="w-full"
-            />
-            <div className="flex justify-between text-xs text-[var(--muted-foreground)]">
-              <span>1 MB</span>
-              <span>500 MB</span>
-            </div>
-          </div>
-        </section>
-
-        <section className="space-y-4 py-8">
-          <div className="flex items-center gap-2">
-            <BarChart2 size={18} />
-            <h2 className="text-base font-semibold">Error Reporting</h2>
-          </div>
-          <p className="text-sm text-[var(--muted-foreground)]">
-            Share anonymous crash reports and error data with the Atrium team to help fix bugs and improve the product. No personal data or client information is ever included.
-          </p>
-          <label className="flex items-center gap-3 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={settings.telemetryEnabled === true}
-              onChange={(e) => handleTelemetryToggle(e.target.checked)}
-              className="rounded"
-            />
-            <span className="text-sm font-medium">
-              {settings.telemetryEnabled === true
-                ? "Anonymous error reporting is enabled"
-                : settings.telemetryEnabled === false
-                  ? "Anonymous error reporting is disabled"
-                  : "Enable anonymous error reporting"}
-            </span>
-          </label>
-        </section>
-
-        <div className="py-8">
-          <button
-            type="submit"
-            disabled={saving}
-            className="px-4 py-2 bg-[var(--primary)] text-white rounded-lg text-sm font-medium disabled:opacity-50"
-          >
-            {saving ? "Saving..." : "Save"}
-          </button>
-        </div>
-      </form>
-    </div>
+    <SettingsSection
+      title="Email"
+      intro="Email is already set up. Atrium sends your invites, notifications and invoices for you. Only add your own mail settings if you want emails to come from your own domain."
+    >
+      <details
+        open={ownEmailOpen}
+        onToggle={(e) => setOwnEmailOpen(e.currentTarget.open)}
+        className="rounded-lg border border-[var(--border)] px-4 py-3"
+      >
+        <summary className="cursor-pointer text-sm font-medium">Use my own email (optional)</summary>
+        <div className="pt-4">{emailFields}</div>
+      </details>
+    </SettingsSection>
   );
 }

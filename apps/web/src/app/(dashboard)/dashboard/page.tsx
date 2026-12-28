@@ -201,7 +201,7 @@ export default function DashboardPage() {
 
   const totalAttentionItems = pendingApprovals.length + overdueInvoices.length;
 
-  // The workspace's own names and colors, as set in Settings → Workspace.
+  // The workspace's own names and colors, as set in Settings → Projects and contacts.
   const projectStatuses = useProjectStatuses();
   const getStatusBadge = (status: string): { label: string; color: string } => ({
     label: statusLabel(projectStatuses, status),

@@ -3,7 +3,9 @@
 import { resetWorkspaceCaches } from "@/lib/workspace-caches";
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Check, Plus } from "lucide-react";
+import { Check } from "lucide-react";
+import { SettingsLoading, SettingsSection, inputClass, listClass, primaryButton } from "@/components/settings-ui";
+import { PageHeading } from "../page-heading";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "";
 
@@ -33,6 +35,7 @@ export default function OrganizationsSettingsPage(): React.ReactElement {
   const router = useRouter();
   const [orgs, setOrgs] = useState<Organization[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [canCreate, setCanCreate] = useState<boolean>(false);
   const [loading, setLoading] = useState(true);
   const [name, setName] = useState("");
   const [creating, setCreating] = useState(false);
@@ -55,10 +58,11 @@ export default function OrganizationsSettingsPage(): React.ReactElement {
       if (activeRes.ok) {
         const active = await activeRes.json();
         setActiveId(active?.id ?? null);
+        setCanCreate(active?.canCreateWorkspace === true);
       }
     } catch (err) {
-      console.error("Failed to load organizations", err);
-      setError("Could not load your organizations.");
+      console.error("Failed to load workspaces", err);
+      setError("Could not load your workspaces.");
     } finally {
       setLoading(false);
     }
@@ -114,9 +118,9 @@ export default function OrganizationsSettingsPage(): React.ReactElement {
       router.replace("/dashboard");
       router.refresh();
     } catch (err) {
-      console.error("Failed to create organization", err);
+      console.error("Failed to create workspace", err);
       setError(
-        err instanceof Error ? err.message : "Could not create organization.",
+        err instanceof Error ? err.message : "Could not create the workspace.",
       );
     } finally {
       setCreating(false);
@@ -137,82 +141,76 @@ export default function OrganizationsSettingsPage(): React.ReactElement {
       router.replace("/dashboard");
       router.refresh();
     } catch (err) {
-      console.error("Failed to switch organization", err);
-      setError("Could not switch organization.");
+      console.error("Failed to switch workspace", err);
+      setError("Could not switch workspace.");
     }
   }
 
   return (
-    <div className="space-y-8 max-w-2xl">
-      <section className="space-y-3">
-        <div>
-          <h2 className="text-lg font-semibold">Organizations</h2>
-          <p className="text-sm text-[var(--muted-foreground)]">
-            Every organization you belong to. Each keeps its own projects,
-            clients and branding.
-          </p>
-        </div>
+    <div>
+      <PageHeading
+        title="Workspaces"
+        intro="Every workspace you belong to. Each keeps its own projects, clients and branding."
+      />
+      <div className="space-y-8">
+        <SettingsSection>
+          {loading ? (
+            <SettingsLoading className="h-12" />
+          ) : (
+            <ul className={`${listClass} overflow-hidden`}>
+              {orgs.map((org) => (
+                <li key={org.id}>
+                  <button
+                    type="button"
+                    onClick={() => switchTo(org.id)}
+                    disabled={org.id === activeId}
+                    className="flex w-full items-center gap-3 px-4 py-3 text-left text-sm hover:bg-[var(--muted)] disabled:hover:bg-transparent"
+                  >
+                    <Check
+                      size={16}
+                      className={
+                        org.id === activeId ? "opacity-100" : "opacity-0"
+                      }
+                    />
+                    <span className="truncate">{org.name}</span>
+                    {org.id === activeId && (
+                      <span className="ml-auto text-xs text-[var(--muted-foreground)]">
+                        Current
+                      </span>
+                    )}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </SettingsSection>
 
-        {loading ? (
-          <p className="text-sm text-[var(--muted-foreground)]">Loading…</p>
-        ) : (
-          <ul className="divide-y divide-[var(--border)] rounded-lg border border-[var(--border)]">
-            {orgs.map((org) => (
-              <li key={org.id}>
-                <button
-                  type="button"
-                  onClick={() => switchTo(org.id)}
-                  disabled={org.id === activeId}
-                  className="flex w-full items-center gap-3 px-4 py-3 text-left text-sm hover:bg-[var(--muted)] disabled:hover:bg-transparent"
-                >
-                  <Check
-                    size={16}
-                    className={
-                      org.id === activeId ? "opacity-100" : "opacity-0"
-                    }
-                  />
-                  <span className="truncate">{org.name}</span>
-                  {org.id === activeId && (
-                    <span className="ml-auto text-xs text-[var(--muted-foreground)]">
-                      Current
-                    </span>
-                  )}
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <section className="space-y-3">
-        <div>
-          <h2 className="text-lg font-semibold">Create an organization</h2>
-          <p className="text-sm text-[var(--muted-foreground)]">
-            Run a second company from this same Atrium. You become its owner.
-          </p>
-        </div>
-
-        <form onSubmit={createOrg} className="flex gap-2">
-          <input
-            type="text"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Company name"
-            aria-label="Organization name"
-            className="flex-1 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm"
-          />
-          <button
-            type="submit"
-            disabled={creating || !name.trim()}
-            className="inline-flex items-center gap-2 rounded-lg bg-[var(--primary)] px-4 py-2 text-sm font-medium text-white disabled:opacity-60"
+        {canCreate && (
+          <SettingsSection
+            title="New workspace"
+            intro="Run a second company from this same Atrium. You become its owner."
           >
-            <Plus size={16} />
-            {creating ? "Creating…" : "Create"}
-          </button>
-        </form>
-
-        {error && <p className="text-sm text-[var(--destructive)]">{error}</p>}
-      </section>
+            <form onSubmit={createOrg} className="flex gap-2">
+              <input
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Company name"
+                aria-label="Company name"
+                className={inputClass}
+              />
+              <button
+                type="submit"
+                disabled={creating || !name.trim()}
+                className={primaryButton}
+              >
+                {creating ? "Creating…" : "Create"}
+              </button>
+            </form>
+          </SettingsSection>
+        )}
+        {error && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{error}</p>}
+      </div>
     </div>
   );
 }

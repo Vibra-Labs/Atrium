@@ -2,9 +2,10 @@
 
 import { useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
+import { SettingsLoading, inputClass, listClass, primaryButton, rowAction, rowDelete } from "@/components/settings-ui";
 import { useToast } from "@/components/toast";
 import { useConfirm } from "@/components/confirm-modal";
-import { Plus, Pencil, Trash2, Check, X } from "lucide-react";
+import { Pencil, Trash2, Check, X } from "lucide-react";
 import { ColorPatchGrid, PRESET_COLORS } from "@/components/color-patch-grid";
 import { invalidate } from "@/lib/cached";
 
@@ -87,7 +88,7 @@ export function LabelsSection() {
 
   const handleDelete = async (label: Label) => {
     const ok = await confirm({
-      title: "Delete Label",
+      title: "Delete label",
       message: `Delete "${label.name}"? It will be removed from all assigned items.`,
       confirmLabel: "Delete",
       variant: "danger",
@@ -103,7 +104,7 @@ export function LabelsSection() {
     }
   };
 
-  if (loading) return <div className="text-sm text-[var(--muted-foreground)]">Loading labels...</div>;
+  if (loading) return <SettingsLoading className="h-28" />;
 
   return (
     <div className="space-y-4">
@@ -121,16 +122,16 @@ export function LabelsSection() {
             placeholder="New label name"
             maxLength={50}
             onKeyDown={(e) => { if (e.key === "Enter") handleCreate(); }}
-            className="flex-1 px-3 py-1.5 border border-[var(--border)] rounded-lg bg-[var(--background)] text-sm"
+            aria-label="New label name"
+            className={inputClass}
           />
           <button
             type="button"
             aria-label="Add label"
             onClick={handleCreate}
             disabled={creating || !newName.trim()}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-[var(--primary)] text-white rounded-lg text-sm font-medium disabled:opacity-50"
+            className={primaryButton}
           >
-            <Plus size={14} />
             Add
           </button>
         </div>
@@ -141,14 +142,11 @@ export function LabelsSection() {
       {labels.length === 0 ? (
         <p className="text-sm text-[var(--muted-foreground)]">No labels yet.</p>
       ) : (
-        <div className="space-y-1.5">
+        <div className={listClass}>
           {labels.map((label) => (
-            <div
-              key={label.id}
-              className="border border-[var(--border)] rounded-lg"
-            >
+            <div key={label.id}>
               {editingId === label.id ? (
-                <div className="p-2 space-y-2">
+                <div className="space-y-2 px-3 py-2">
                   <div className="flex items-center gap-2">
                     <span
                       className="w-5 h-5 rounded-full shrink-0"
@@ -159,7 +157,8 @@ export function LabelsSection() {
                       value={editName}
                       onChange={(e) => setEditName(e.target.value)}
                       maxLength={50}
-                      className="flex-1 px-2 py-1 border border-[var(--border)] rounded bg-[var(--background)] text-sm"
+                      aria-label={`Rename ${label.name}`}
+                      className={inputClass}
                       autoFocus
                       onKeyDown={(e) => {
                         if (e.key === "Enter") handleSaveEdit();
@@ -167,14 +166,18 @@ export function LabelsSection() {
                       }}
                     />
                     <button
+                      type="button"
+                      aria-label="Save label"
                       onClick={handleSaveEdit}
-                      className="p-1 text-green-600 hover:text-green-700"
+                      className={rowAction}
                     >
                       <Check size={14} />
                     </button>
                     <button
+                      type="button"
+                      aria-label="Cancel"
                       onClick={() => setEditingId(null)}
-                      className="p-1 text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
+                      className={rowAction}
                     >
                       <X size={14} />
                     </button>
@@ -182,23 +185,29 @@ export function LabelsSection() {
                   <ColorPatchGrid value={editColor} onChange={setEditColor} />
                 </div>
               ) : (
-                <div className="flex items-center gap-2 p-2">
+                <div className="flex items-center gap-3 px-3 py-2">
                   <span
                     className="w-4 h-4 rounded-full shrink-0"
                     style={{ backgroundColor: label.color }}
                   />
-                  <span className="flex-1 text-sm">{label.name}</span>
+                  <span className="min-w-0 flex-1 break-words text-sm">{label.name}</span>
                   <button
+                    type="button"
+                    aria-label={`Edit ${label.name}`}
+                    title="Edit"
                     onClick={() => handleEdit(label)}
-                    className="p-1 text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
+                    className={rowAction}
                   >
-                    <Pencil size={13} />
+                    <Pencil size={14} aria-hidden />
                   </button>
                   <button
+                    type="button"
+                    aria-label={`Delete ${label.name}`}
+                    title="Delete"
                     onClick={() => handleDelete(label)}
-                    className="p-1 text-[var(--muted-foreground)] hover:text-red-500"
+                    className={rowDelete}
                   >
-                    <Trash2 size={13} />
+                    <Trash2 size={14} aria-hidden />
                   </button>
                 </div>
               )}

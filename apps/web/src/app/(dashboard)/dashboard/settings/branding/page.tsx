@@ -1,14 +1,27 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Check, Copy, Upload, Trash2, ExternalLink } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { Check, Copy, Upload, ExternalLink } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { startPreview } from "@/lib/preview-mode";
+import {
+  SettingsLoading,
+  SettingsSection,
+  dangerOutlineButton,
+  secondaryButton,
+} from "@/components/settings-ui";
 import { useToast } from "@/components/toast";
+import { OwnerOnlyNote, useIsOwner } from "@/components/owner-only";
 import { useSession } from "@/lib/session-context";
 import { initials } from "@/lib/initials";
 import { copyToClipboard } from "@/lib/clipboard";
+import { joinLabels } from "@/lib/unsaved-changes";
+import { GeneralSection } from "../general/general-section";
+import { PageHeading } from "../page-heading";
 import { CustomDomainSection } from "../system/custom-domain-section";
+import { SaveOnEnter, useUnsavedPart } from "../unsaved-changes";
+import { CompanyNameSection } from "./company-name-section";
 
 interface Branding {
   primaryColor: string;
@@ -39,7 +52,9 @@ function getContrastColor(hexcolor: string): "black" | "white" {
 }
 
 export default function BrandingSettingsPage(): React.ReactElement {
+  const router = useRouter();
   const { userId, userName } = useSession();
+  const isOwner: boolean = useIsOwner();
   const { success, error: showError } = useToast();
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -59,7 +74,6 @@ export default function BrandingSettingsPage(): React.ReactElement {
   // Shown in the preview's address bar; kept in sync by the Custom domain section below.
   const [portalDomain, setPortalDomain] = useState<string | null>(null);
   const [uploadingLogo, setUploadingLogo] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
   const [cacheBust, setCacheBust] = useState(() => Date.now());
 
@@ -87,16 +101,30 @@ export default function BrandingSettingsPage(): React.ReactElement {
       });
   }, [showError]);
 
-  const hasColorChange = currentColor.toLowerCase() !== initialColor.toLowerCase();
-  const hasHideLogoChange = hideLogo !== initialHideLogo;
-  const hasUnsavedChanges = hasColorChange || hasHideLogoChange;
+  // One request holds both, so they are saved as one part.
+  const colorChanged: boolean = currentColor.toLowerCase() !== initialColor.toLowerCase();
+  const hideLogoChanged: boolean = hideLogo !== initialHideLogo;
 
-  const unsavedSummary = [
-    hasColorChange ? "brand color" : null,
-    hasHideLogoChange ? "logo visibility" : null,
-  ]
-    .filter(Boolean)
-    .join(", ");
+  const save = async (): Promise<void> => {
+    if (!/^#[0-9a-f]{6}$/i.test(currentColor)) throw new Error("Enter a color like #006B68");
+    await apiFetch("/branding", {
+      method: "PUT",
+      body: JSON.stringify({ primaryColor: currentColor, hideLogo }),
+    });
+    setInitialColor(currentColor);
+    setInitialHideLogo(hideLogo);
+    router.refresh(); // the sidebar and buttons use both
+  };
+
+  useUnsavedPart({
+    dirty: colorChanged || hideLogoChanged,
+    label: joinLabels([...(hideLogoChanged ? ["logo visibility"] : []), ...(colorChanged ? ["brand color"] : [])]),
+    save,
+    discard: () => {
+      setCurrentColor(initialColor);
+      setHideLogo(initialHideLogo);
+    },
+  });
 
   const contrastMode = getContrastColor(currentColor);
 
@@ -137,62 +165,36 @@ export default function BrandingSettingsPage(): React.ReactElement {
     }
   };
 
-  const handleDiscard = () => {
-    setCurrentColor(initialColor);
-    setHideLogo(initialHideLogo);
-  };
-
-  const handleSave = async () => {
-    setSaving(true);
-    try {
-      await apiFetch("/branding", {
-        method: "PUT",
-        body: JSON.stringify({ primaryColor: currentColor, hideLogo }),
-      });
-      setInitialColor(currentColor);
-      setInitialHideLogo(hideLogo);
-      success("Branding settings saved");
-    } catch (err) {
-      console.error("Failed to save branding settings", err);
-      showError(err instanceof Error ? err.message : "Failed to save settings");
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const logoSrc = branding.logoKey
     ? `${API_URL}/api/branding/logo/${branding.organizationId}?v=${cacheBust}`
     : branding.logoUrl || null;
 
   const orgInitials = initials(orgName, "AT");
 
+  const heading: React.ReactElement = (
+    <PageHeading title="Company and branding" intro="Your company's details, and how your client portal looks." />
+  );
   if (loading) {
     return (
-      <div className="py-12 text-center text-sm text-[var(--muted-foreground)]">
-        Loading branding settings...
+      <div>
+        {heading}
+        <SettingsLoading className="h-96" />
       </div>
     );
   }
 
   return (
-    <div className="relative pb-24">
-      {/* Page Title */}
-      <div className="mb-8">
-        <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[var(--foreground)]">
-          Your client portal
-        </h1>
-        <p className="text-sm text-[var(--muted-foreground)] mt-1">
-          Clients see your logo, color and domain. Atrium stays out of sight.
-        </p>
-      </div>
-
-      {/* Main 2-Column Split: Controls Left, Live Preview Right */}
+    <div>
+      {heading}
+      {/* Controls left, live preview right */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
-        {/* Left Column (7 cols): Controls */}
-        <div className="lg:col-span-7 space-y-8">
-          {/* Logo Section */}
-          <section className="space-y-3">
-            <h2 className="text-sm font-semibold text-[var(--foreground)]">Logo</h2>
+        <div className="min-w-0 lg:col-span-7 space-y-8">
+          <SettingsSection>
+            <CompanyNameSection onChange={setOrgName} />
+            <GeneralSection part="timezone" />
+          </SettingsSection>
+
+          <SettingsSection title="Logo" intro="SVG or PNG, square, at least 256 px. Also used as the portal favicon.">
             <div className="flex items-center gap-4 flex-wrap">
               <div
                 className="w-16 h-16 rounded-2xl flex items-center justify-center font-bold text-xl overflow-hidden shrink-0 border border-[var(--border)] transition-colors shadow-sm"
@@ -209,15 +211,15 @@ export default function BrandingSettingsPage(): React.ReactElement {
                 )}
               </div>
               <div className="flex items-center gap-2.5">
-                <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--muted)] text-xs font-semibold text-[var(--foreground)] cursor-pointer transition-colors shadow-sm">
-                  <Upload size={14} />
+                <label className={`${secondaryButton} cursor-pointer hover:bg-[var(--muted)] focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[var(--primary)]`}>
+                  <Upload size={16} />
                   <span>{uploadingLogo ? "Uploading..." : "Upload new"}</span>
                   <input
                     type="file"
                     ref={fileRef}
                     onChange={handleLogoUpload}
                     accept="image/png,image/jpeg,image/svg+xml,image/webp"
-                    className="hidden"
+                    className="sr-only"
                     disabled={uploadingLogo}
                   />
                 </label>
@@ -225,31 +227,24 @@ export default function BrandingSettingsPage(): React.ReactElement {
                   <button
                     type="button"
                     onClick={handleLogoRemove}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-500/10 transition-colors"
+                    className={dangerOutlineButton}
                   >
-                    <Trash2 size={13} />
-                    <span>Remove</span>
+                    Remove
                   </button>
                 )}
               </div>
             </div>
-            <p className="text-xs text-[var(--muted-foreground)]">
-              SVG or PNG, square, at least 256 px. Also used as the portal favicon.
-            </p>
-            <label className="flex items-center gap-2 cursor-pointer text-xs text-[var(--foreground)]">
+            <label className="flex w-fit cursor-pointer items-center gap-3 text-sm">
               <input
                 type="checkbox"
                 checked={hideLogo}
                 onChange={(e) => setHideLogo(e.target.checked)}
-                className="rounded"
               />
               Hide logo in the sidebar and portal header
             </label>
-          </section>
+          </SettingsSection>
 
-          {/* Brand Color Section */}
-          <section className="space-y-3 pt-6 border-t border-[var(--border)]">
-            <h2 className="text-sm font-semibold text-[var(--foreground)]">Brand color</h2>
+          <SettingsSection title="Brand color">
             <div className="flex items-center gap-2.5 flex-wrap">
               {COLOR_PRESETS.map((preset) => {
                 const isSelected = currentColor.toLowerCase() === preset.hex.toLowerCase();
@@ -274,23 +269,20 @@ export default function BrandingSettingsPage(): React.ReactElement {
                 );
               })}
 
-              <span className="w-px h-6 bg-[var(--border)] mx-1" />
+              <span className="mx-1 hidden h-6 w-px bg-[var(--border)] sm:block" />
 
               {/* Custom Hex input */}
-              <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-[var(--border)] bg-[var(--background)] shadow-sm">
-                <span
-                  className="w-5 h-5 rounded-md border border-black/10 shrink-0"
-                  style={{ backgroundColor: currentColor }}
-                />
+              <SaveOnEnter>
                 <input
                   type="text"
+                  aria-label="Brand color code"
                   value={currentColor}
                   onChange={(e) => setCurrentColor(e.target.value)}
                   placeholder="#006B68"
                   maxLength={7}
-                  className="w-20 text-xs font-mono bg-transparent outline-none uppercase font-medium text-[var(--foreground)]"
+                  className="w-28 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 font-mono uppercase"
                 />
-              </div>
+              </SaveOnEnter>
             </div>
 
             <p className="text-xs text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5 pt-1">
@@ -301,19 +293,23 @@ export default function BrandingSettingsPage(): React.ReactElement {
                   : "Black text reads clearly on this color. We pick black for you."}
               </span>
             </p>
-          </section>
+          </SettingsSection>
 
-          {/* Custom domain: the shared section, with real DNS verification and plan gating */}
-          <section className="space-y-3.5 pt-6 border-t border-[var(--border)]">
-            <h2 className="text-sm font-semibold text-[var(--foreground)]">Custom domain</h2>
-            <CustomDomainSection onSavedDomainChange={setPortalDomain} />
-          </section>
+          <SettingsSection title="Custom domain" intro="Open your client portal at your own web address.">
+            {isOwner ? (
+              <CustomDomainSection onSavedDomainChange={setPortalDomain} />
+            ) : (
+              <OwnerOnlyNote>Only the owner can see and change the custom domain.</OwnerOnlyNote>
+            )}
+          </SettingsSection>
 
           {orgSlug && (
-            <section className="space-y-2 pt-6 border-t border-[var(--border)]">
-              <h2 className="text-sm font-semibold text-[var(--foreground)]">Branded login link</h2>
+            <SettingsSection
+              title="Branded login link"
+              intro="Share this with your team and clients for a sign-in page with your logo and color."
+            >
               <div className="flex items-center gap-2">
-                <code className="text-xs text-[var(--muted-foreground)] flex-1 truncate">
+                <code className="min-w-0 flex-1 break-all text-xs text-[var(--muted-foreground)]">
                   {origin}/login/{orgSlug}
                 </code>
                 <button
@@ -326,24 +322,19 @@ export default function BrandingSettingsPage(): React.ReactElement {
                     setLoginLinkCopied(true);
                     setTimeout(() => setLoginLinkCopied(false), 2000);
                   }}
-                  className="inline-flex items-center gap-1 text-xs px-2.5 py-1.5 border border-[var(--border)] rounded-lg hover:bg-[var(--muted)] transition-colors"
+                  className={secondaryButton}
                 >
-                  {loginLinkCopied ? <Check size={12} /> : <Copy size={12} />}
+                  {loginLinkCopied ? <Check size={16} /> : <Copy size={16} />}
                   {loginLinkCopied ? "Copied" : "Copy"}
                 </button>
               </div>
-              <p className="text-xs text-[var(--muted-foreground)]">
-                Share this with your team and clients for a sign-in page with your logo and color.
-              </p>
-            </section>
+            </SettingsSection>
           )}
         </div>
 
         {/* Right Column (5 cols): Live Client Portal Preview */}
         <div className="lg:col-span-5 space-y-3 lg:sticky lg:top-6">
-          <p className="text-xs font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">
-            Preview · what clients see
-          </p>
+          <p className="text-sm font-medium">Preview: what clients see</p>
 
           {/* Browser Window Mock */}
           <div className="rounded-2xl border border-[var(--border)] bg-[var(--background)] overflow-hidden shadow-lg">
@@ -362,22 +353,25 @@ export default function BrandingSettingsPage(): React.ReactElement {
             {/* Portal Header inside Preview */}
             <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--border)] bg-[var(--background)]">
               <div className="flex items-center gap-2">
-                <span
-                  className="w-6 h-6 rounded-lg flex items-center justify-center font-bold text-[10px] overflow-hidden"
-                  style={{
-                    backgroundColor: logoSrc ? "transparent" : currentColor,
-                    color: contrastMode,
-                  }}
-                >
-                  {logoSrc ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={logoSrc} alt="" className="w-full h-full object-contain" />
-                  ) : (
-                    orgInitials
-                  )}
-                </span>
+                {!hideLogo && (
+                  <span
+                    data-testid="preview-logo"
+                    className="w-6 h-6 rounded-lg flex items-center justify-center font-bold text-[10px] overflow-hidden"
+                    style={{
+                      backgroundColor: logoSrc ? "transparent" : currentColor,
+                      color: contrastMode,
+                    }}
+                  >
+                    {logoSrc ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={logoSrc} alt="" className="w-full h-full object-contain" />
+                    ) : (
+                      orgInitials
+                    )}
+                  </span>
+                )}
                 <span className="text-xs font-bold text-[var(--foreground)] truncate max-w-[120px]">
-                  {orgName}
+                  {orgName || "Your company"}
                 </span>
               </div>
               <span className="w-6 h-6 rounded-full bg-[var(--muted)] border border-[var(--border)]" />
@@ -435,45 +429,14 @@ export default function BrandingSettingsPage(): React.ReactElement {
                   "/portal",
                 )
               }
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--primary)] hover:underline"
+              className="inline-flex items-center gap-1.5 text-sm text-[var(--primary)] hover:underline"
             >
               <span>Open the full portal preview</span>
-              <ExternalLink size={12} />
+              <ExternalLink size={14} />
             </button>
           </div>
         </div>
       </div>
-
-      {/* Floating Bottom Save Bar */}
-      {hasUnsavedChanges && (
-        <aside
-          aria-label="Save changes banner"
-          className="fixed bottom-0 left-0 right-0 z-50 p-4 border-t border-[var(--border)] bg-[var(--background)]/95 backdrop-blur-md shadow-2xl flex items-center justify-between gap-4 flex-wrap"
-        >
-          <div className="flex items-center gap-2 text-xs sm:text-sm font-medium text-[var(--foreground)] max-w-xl">
-            <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse shrink-0" />
-            <span>Unsaved changes: {unsavedSummary}</span>
-          </div>
-          <div className="flex items-center gap-2.5 ml-auto">
-            <button
-              type="button"
-              onClick={handleDiscard}
-              disabled={saving}
-              className="px-4 py-2 rounded-xl border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--muted)] text-xs font-semibold text-[var(--foreground)] transition-colors disabled:opacity-50"
-            >
-              Discard
-            </button>
-            <button
-              type="button"
-              onClick={handleSave}
-              disabled={saving}
-              className="px-5 py-2 rounded-xl bg-[var(--primary)] text-white text-xs font-semibold hover:opacity-90 transition-opacity shadow-sm disabled:opacity-50"
-            >
-              {saving ? "Saving..." : "Save Changes"}
-            </button>
-          </div>
-        </aside>
-      )}
     </div>
   );
 }

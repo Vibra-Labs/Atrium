@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { TwoFactorSetup } from "./two-factor-setup";
 import { RecoveryCodes } from "./recovery-codes";
+import { dangerOutlineButton, secondaryButton, sectionClass } from "@/components/settings-ui";
 import { PasskeysSection } from "./passkeys-section";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "";
@@ -53,12 +54,12 @@ async function postWithCode(
 }
 
 interface SecuritySectionProps {
-  /** Called after 2FA turns on or off, e.g. to refresh an owner-only control. */
-  onChange?: (status: TwoFactorStatus) => void;
+  /** On the dashboard's settings page, which has no cards. */
+  plain?: boolean;
 }
 
-/** Settings → Security: the signed-in user's own two-factor. */
-export function SecuritySection({ onChange }: SecuritySectionProps): React.ReactElement {
+/** The signed-in user's own two-factor. */
+export function SecuritySection({ plain = false }: SecuritySectionProps): React.ReactElement {
   const [status, setStatus] = useState<TwoFactorStatus | null>(null);
   const [settingUp, setSettingUp] = useState(false);
   const [action, setAction] = useState<Action | null>(null);
@@ -72,11 +73,10 @@ export function SecuritySection({ onChange }: SecuritySectionProps): React.React
     try {
       const next: TwoFactorStatus = await apiFetch<TwoFactorStatus>("/two-factor/status");
       setStatus(next);
-      onChange?.(next);
     } catch (err) {
       console.error("Failed to load two-factor status", err);
     }
-  }, [onChange]);
+  }, []);
 
   useEffect(() => {
     void load();
@@ -108,14 +108,17 @@ export function SecuritySection({ onChange }: SecuritySectionProps): React.React
     }
   };
 
-  if (!status) return <div className="h-24 animate-pulse rounded-lg bg-[var(--muted)]" />;
+  if (!status) {
+    const loading: React.ReactElement = <div className="h-24 animate-pulse rounded-lg bg-[var(--muted)]" />;
+    return plain ? <section className={sectionClass}>{loading}</section> : loading;
+  }
 
   return (
     <>
-    <section className="space-y-4 rounded-lg border border-[var(--border)] p-6">
+    <section className={plain ? sectionClass : "space-y-4 rounded-lg border border-[var(--border)] p-6"}>
       <div>
-        <h2 className="text-lg font-semibold">Two-factor authentication</h2>
-        <p className="text-sm text-[var(--muted-foreground)]">
+        <h2 className={`${plain ? "text-base" : "text-lg"} font-semibold`}>Two-factor authentication</h2>
+        <p className={`text-sm text-[var(--muted-foreground)] ${plain ? "mt-1" : ""}`}>
           {status.totpEnabled
             ? "On. Signing in asks for a code from your authenticator app."
             : "Add a code from an authenticator app to every sign-in."}
@@ -171,7 +174,7 @@ export function SecuritySection({ onChange }: SecuritySectionProps): React.React
               <button
                 type="button"
                 onClick={() => setAction("regenerate")}
-                className="rounded-md border border-[var(--border)] px-3 py-1.5 text-sm hover:bg-[var(--muted)]"
+                className={plain ? secondaryButton : "rounded-md border border-[var(--border)] px-3 py-1.5 text-sm hover:bg-[var(--muted)]"}
               >
                 New recovery codes
               </button>
@@ -179,7 +182,11 @@ export function SecuritySection({ onChange }: SecuritySectionProps): React.React
                 type="button"
                 disabled={!status.canTurnOff}
                 onClick={() => setAction("off")}
-                className="rounded-md border border-[var(--border)] px-3 py-1.5 text-sm text-red-600 hover:bg-[var(--muted)] disabled:opacity-50"
+                className={
+                  plain
+                    ? dangerOutlineButton
+                    : "rounded-md border border-[var(--border)] px-3 py-1.5 text-sm text-red-600 hover:bg-[var(--muted)] disabled:opacity-50"
+                }
               >
                 Turn off
               </button>
@@ -235,7 +242,7 @@ export function SecuritySection({ onChange }: SecuritySectionProps): React.React
         </>
       )}
     </section>
-    {(status.passkeysOffered || status.passkeyCount > 0) && <PasskeysSection status={status} onChange={() => void load()} />}
+    {(status.passkeysOffered || status.passkeyCount > 0) && <PasskeysSection plain={plain} status={status} onChange={() => void load()} />}
     </>
   );
 }

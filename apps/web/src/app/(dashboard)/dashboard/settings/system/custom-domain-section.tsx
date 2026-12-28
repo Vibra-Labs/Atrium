@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Check, Copy, RefreshCw, Sparkles, X } from "lucide-react";
+import { Check, Copy, RefreshCw, Sparkles } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { loadSubscription } from "@/lib/cached";
+import { SettingsLoading, dangerOutlineButton, inputClass, primaryButton, secondaryButton } from "@/components/settings-ui";
 import { useToast } from "@/components/toast";
 import { copyToClipboard } from "@/lib/clipboard";
 import { useIsTrialing } from "@/lib/plan-features";
@@ -306,7 +307,7 @@ export function CustomDomainSection({ onSavedDomainChange }: CustomDomainSection
     }
   };
 
-  if (loadingPlan) return <div className="h-24 bg-[var(--muted)] rounded-lg animate-pulse" />;
+  if (loadingPlan) return <SettingsLoading className="h-9" />;
 
   // Free plan — premium feature gate
   if (!isPaid) {
@@ -317,7 +318,8 @@ export function CustomDomainSection({ onSavedDomainChange }: CustomDomainSection
             type="text"
             placeholder="portal.yourcompany.com"
             disabled
-            className="w-full px-3 py-2 pr-16 border border-[var(--border)] rounded-lg bg-[var(--muted)] text-sm text-[var(--muted-foreground)] cursor-not-allowed select-none"
+            aria-label="Custom domain"
+            className={`${inputClass} pr-16 text-[var(--muted-foreground)] cursor-not-allowed select-none`}
           />
           <span className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-600 text-[10px] font-semibold tracking-wide">
             <Sparkles size={9} />
@@ -326,7 +328,7 @@ export function CustomDomainSection({ onSavedDomainChange }: CustomDomainSection
         </div>
         <a
           href="/dashboard/settings/billing?reason=custom-domain"
-          className="shrink-0 flex items-center gap-1.5 px-4 py-2 bg-[var(--primary)] text-white rounded-lg text-sm font-semibold hover:opacity-90 transition-opacity whitespace-nowrap"
+          className={primaryButton}
         >
           Upgrade to Pro
         </a>
@@ -342,37 +344,39 @@ export function CustomDomainSection({ onSavedDomainChange }: CustomDomainSection
     <div className="space-y-4">
       {isTrialing && <TrialTag />}
       <div className="space-y-1.5">
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <input
             type="text"
             placeholder="portal.yourcompany.com"
             value={domain}
             onChange={(e) => { setDomain(e.target.value); setDomainError(null); }}
             onKeyDown={(e) => e.key === "Enter" && handleSave()}
-            className={`flex-1 px-3 py-2 border rounded-lg bg-[var(--background)] text-sm ${domainError ? "border-red-400" : "border-[var(--border)]"}`}
+            aria-label="Custom domain"
+            aria-invalid={domainError !== null}
+            className={`${inputClass} flex-1 basis-56 ${domainError ? "border-red-500" : ""}`}
           />
           <button
             type="button"
             onClick={handleSave}
             disabled={saving || !domain.trim() || domain.trim() === savedDomain}
-            className="px-4 py-2 bg-[var(--primary)] text-white rounded-lg text-sm font-medium disabled:opacity-50 shrink-0"
+            className={primaryButton}
           >
-            {saving ? "Saving…" : "Save"}
+            {saving ? "Connecting..." : savedDomain ? "Change domain" : "Connect domain"}
           </button>
           {savedDomain && (
             <button
               type="button"
               onClick={handleRemove}
               disabled={removing}
-              title="Remove custom domain"
-              className="px-2.5 py-2 border border-[var(--border)] rounded-lg text-sm text-red-600 hover:bg-red-50 disabled:opacity-50 shrink-0"
+              aria-label="Remove custom domain"
+              className={dangerOutlineButton}
             >
-              {removing ? "…" : <X size={15} />}
+              {removing ? "Removing..." : "Remove"}
             </button>
           )}
         </div>
         {domainError && (
-          <p className="text-xs text-red-600">{domainError}</p>
+          <p className="text-xs text-red-600 dark:text-red-400">{domainError}</p>
         )}
       </div>
 
@@ -382,13 +386,13 @@ export function CustomDomainSection({ onSavedDomainChange }: CustomDomainSection
             type="button"
             onClick={handleVerify}
             disabled={verifyStatus === "checking"}
-            className="flex items-center gap-1.5 text-xs px-3 py-1.5 border border-[var(--border)] rounded-md hover:bg-[var(--muted)] disabled:opacity-50"
+            className={secondaryButton}
           >
-            <RefreshCw size={11} className={verifyStatus === "checking" ? "animate-spin" : ""} />
+            <RefreshCw size={14} className={verifyStatus === "checking" ? "animate-spin" : ""} />
             {verifyStatus === "checking" ? "Checking DNS…" : verified ? "Check DNS" : "Verify ownership"}
           </button>
           {verified && (
-            <span data-testid="domain-verified" className="flex items-center gap-1 text-xs text-green-600">
+            <span data-testid="domain-verified" className="flex items-center gap-1 text-xs text-green-700 dark:text-green-400">
               <Check size={11} /> Ownership verified
             </span>
           )}
@@ -414,11 +418,12 @@ export function CustomDomainSection({ onSavedDomainChange }: CustomDomainSection
       {savedDomain && (
         <div className="rounded-lg border border-[var(--border)] overflow-hidden">
           <div className="flex items-center justify-between gap-3 px-4 py-3 bg-[var(--muted)] border-b border-[var(--border)]">
-            <p className="text-xs font-medium">DNS Setup</p>
+            <p className="text-xs font-medium">DNS setup</p>
             <select
               value={provider}
               onChange={(e) => setProvider(e.target.value as ProviderId)}
-              className="text-xs border border-[var(--border)] rounded-md px-2 py-1 bg-[var(--background)] cursor-pointer"
+              aria-label="DNS provider"
+              className="control-sm rounded-md border border-[var(--border)] bg-[var(--background)] px-2 cursor-pointer"
             >
               {PROVIDERS.map((p) => (
                 <option key={p.id} value={p.id}>{p.label}</option>
@@ -430,9 +435,9 @@ export function CustomDomainSection({ onSavedDomainChange }: CustomDomainSection
             <DnsTable domain={savedDomain} target={MAIN_DOMAIN} />
 
             {instructions?.warning && (
-              <div className="flex gap-2 rounded-md bg-amber-50 border border-amber-200 px-3 py-2">
+              <div className="flex gap-2 rounded-md bg-amber-500/10 border border-amber-500/30 px-3 py-2">
                 <span className="text-amber-600 shrink-0 mt-0.5">⚠</span>
-                <p className="text-xs text-amber-800">{instructions.warning}</p>
+                <p className="text-xs text-amber-800 dark:text-amber-300">{instructions.warning}</p>
               </div>
             )}
 

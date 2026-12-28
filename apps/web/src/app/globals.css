@@ -70,3 +70,71 @@ select:not([multiple]) {
   background-size: 1rem;
   padding-right: 2rem;
 }
+
+/* Settings pages: one look for every field, including shared components that look
+   different elsewhere in the app. */
+.settings-page label[for] {
+  display: block;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 500;
+  color: var(--foreground);
+}
+.settings-page label[for] + :is(input, select, div) {
+  margin-top: 0.5rem !important; /* over the space-y of shared components */
+}
+.settings-page :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), select) {
+  height: 2.25rem;
+  font-size: 0.875rem;
+}
+.settings-page :is(input, select).control-sm {
+  height: 1.75rem;
+  font-size: 0.75rem;
+}
+.settings-page :is(input[type="checkbox"], input[type="radio"]) {
+  accent-color: var(--primary);
+}
+/* Drawn by hand: browsers keep the unfilled part white in dark mode. --filled is 0 to 1. */
+.settings-page input[type="range"] {
+  --track: color-mix(in srgb, var(--muted-foreground) 40%, var(--background));
+  --edge: calc(0.5rem + var(--filled) * (100% - 1rem)); /* the thumb's center */
+  appearance: none;
+  height: 1rem;
+  border-radius: 9999px;
+  background: linear-gradient(to right, var(--primary) var(--edge), var(--track) var(--edge)) center / 100% 0.375rem no-repeat;
+  cursor: pointer;
+}
+.settings-page input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 1rem;
+  height: 1rem;
+  border-radius: 9999px;
+  background: var(--primary);
+}
+.settings-page input[type="range"]::-moz-range-thumb {
+  width: 1rem;
+  height: 1rem;
+  border: 0;
+  border-radius: 9999px;
+  background: var(--primary);
+}
+.settings-page :is(a, button, input, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+/* Read-only for admins. */
+.settings-page fieldset:disabled :is(input, select),
+.settings-page select:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+.settings-page fieldset:disabled label {
+  cursor: default;
+}
+/* iPhones zoom the page when a field's text is smaller than 16px. */
+@media (max-width: 767px) {
+  .settings-page :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), select, textarea),
+  .settings-page :is(input, select).control-sm {
+    font-size: 1rem;
+  }
+}

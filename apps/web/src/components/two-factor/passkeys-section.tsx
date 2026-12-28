@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { AddPasskey } from "./add-passkey";
+import { sectionClass } from "@/components/settings-ui";
 import { useSession } from "@/lib/session-context";
 import type { TwoFactorStatus } from "./security-section";
 
@@ -30,12 +31,14 @@ async function postAuthJson(path: string, body: Record<string, unknown>): Promis
 
 interface PasskeysSectionProps {
   status: TwoFactorStatus;
+  /** On the dashboard's settings page, which has no cards. */
+  plain?: boolean;
   /** Reloads the status after a change. */
   onChange: () => void;
 }
 
-/** Settings → Security: the signed-in user's passkeys. */
-export function PasskeysSection({ status, onChange }: PasskeysSectionProps): React.ReactElement {
+/** The signed-in user's passkeys. */
+export function PasskeysSection({ status, plain = false, onChange }: PasskeysSectionProps): React.ReactElement {
   const { onCustomDomain } = useSession();
   const [passkeys, setPasskeys] = useState<PasskeyRow[]>([]);
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -80,10 +83,10 @@ export function PasskeysSection({ status, onChange }: PasskeysSectionProps): Rea
   };
 
   return (
-    <section className="space-y-4 rounded-lg border border-[var(--border)] p-6">
+    <section className={plain ? sectionClass : "space-y-4 rounded-lg border border-[var(--border)] p-6"}>
       <div>
-        <h2 className="text-lg font-semibold">Passkeys</h2>
-        <p className="text-sm text-[var(--muted-foreground)]">
+        <h2 className={`${plain ? "text-base" : "text-lg"} font-semibold`}>Passkeys</h2>
+        <p className={`text-sm text-[var(--muted-foreground)] ${plain ? "mt-1" : ""}`}>
           Sign in with your fingerprint, face or device PIN. A passkey also counts as your second step.
         </p>
       </div>

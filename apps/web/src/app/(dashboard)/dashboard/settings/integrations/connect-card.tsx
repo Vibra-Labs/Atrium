@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Copy } from "lucide-react";
 import { copyToClipboard } from "@/lib/clipboard";
+import { SettingsSection } from "@/components/settings-ui";
 import { useToast } from "@/components/toast";
 
 type ClientId = "claude-code" | "json" | "anthropic-api";
@@ -69,24 +70,21 @@ export function ConnectCard({ oauthEnabled }: { oauthEnabled: boolean }): React.
   };
 
   return (
-    <section className="space-y-4 pb-8">
-      <div>
-        <h2 className="text-base font-semibold">Connect an AI assistant</h2>
-        {oauthEnabled ? (
-          <p className="text-sm text-[var(--muted-foreground)]">
+    <SettingsSection
+      title="Connect an AI assistant"
+      intro={
+        oauthEnabled ? (
+          <>
             <strong>Sign in to connect:</strong> in Claude, ChatGPT, Claude Code, or Cursor, add a custom
             MCP connector with the URL below. You will be sent here to sign in and approve. Needs a public
             HTTPS address. <strong>For agents and scripts,</strong> or a server on your local network,
             use an API key with the snippets below.
-          </p>
+          </>
         ) : (
-          <p className="text-sm text-[var(--muted-foreground)]">
-            Atrium speaks the Model Context Protocol (MCP). Point any MCP client at this URL and send an
-            API key as a bearer token. Works with Claude, OpenAI, local models, and agent frameworks.
-          </p>
-        )}
-      </div>
-
+          "Atrium speaks the Model Context Protocol (MCP). Point any MCP client at this URL and send an API key as a bearer token. Works with Claude, OpenAI, local models, and agent frameworks."
+        )
+      }
+    >
       <div className="flex items-center gap-2">
         <code data-testid="mcp-url" className="flex-1 break-all rounded bg-[var(--muted)] px-2 py-1 text-xs">
           {url}
@@ -96,13 +94,14 @@ export function ConnectCard({ oauthEnabled }: { oauthEnabled: boolean }): React.
         </button>
       </div>
 
-      <div className="flex gap-1 border-b border-[var(--border)]">
+      <div className="flex gap-1 overflow-x-auto border-b border-[var(--border)]">
         {SNIPPETS.map((s) => (
           <button
             key={s.id}
             type="button"
             onClick={() => setActive(s.id)}
-            className={`px-3 py-1.5 text-sm ${
+            aria-pressed={s.id === active}
+            className={`shrink-0 whitespace-nowrap px-3 py-1.5 text-sm ${
               s.id === active ? "border-b-2 border-[var(--primary)] font-medium" : "text-[var(--muted-foreground)]"
             }`}
           >
@@ -112,16 +111,16 @@ export function ConnectCard({ oauthEnabled }: { oauthEnabled: boolean }): React.
       </div>
 
       <div className="relative">
-        <pre className="overflow-x-auto rounded-lg border border-[var(--border)] bg-[var(--muted)] p-3 text-xs">{snippet.code(url)}</pre>
+        <pre className="overflow-x-auto rounded-lg border border-[var(--border)] bg-[var(--muted)] p-3 pr-10 text-xs">{snippet.code(url)}</pre>
         <button
           type="button"
           onClick={() => void copy(snippet.code(url))}
           aria-label="Copy snippet"
-          className="absolute right-2 top-2 p-1"
+          className="absolute right-px top-px rounded-lg bg-[var(--muted)] p-2.5"
         >
           <Copy size={14} />
         </button>
       </div>
-    </section>
+    </SettingsSection>
   );
 }

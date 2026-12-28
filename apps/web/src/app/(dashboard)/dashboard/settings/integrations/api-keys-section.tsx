@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Copy, KeyRound, Trash2 } from "lucide-react";
+import { Copy, Trash2 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { copyToClipboard } from "@/lib/clipboard";
 import { formatRelativeTime } from "@/lib/utils";
+import { SettingsLoading, SettingsSection, inputClass, primaryButton } from "@/components/settings-ui";
 import { useToast } from "@/components/toast";
 import { useConfirm } from "@/components/confirm-modal";
 
@@ -99,15 +100,10 @@ export function ApiKeysSection(): React.ReactElement {
   };
 
   return (
-    <section className="space-y-4 pb-8">
-      <div className="flex items-center gap-2">
-        <KeyRound size={18} />
-        <h2 className="text-base font-semibold">API keys</h2>
-      </div>
-      <p className="text-sm text-[var(--muted-foreground)]">
-        A key acts as you in this workspace. Treat it like a password and revoke it if it leaks.
-      </p>
-
+    <SettingsSection
+      title="API keys"
+      intro="A key acts as you in this workspace. Treat it like a password and revoke it if it leaks."
+    >
       <div className="flex gap-2">
         <input
           type="text"
@@ -116,13 +112,14 @@ export function ApiKeysSection(): React.ReactElement {
           onChange={(e) => setName(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter") void handleCreate(); }}
           placeholder="Key name (e.g. Claude agent)"
-          className="flex-1 px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)] text-sm"
+          aria-label="Key name"
+          className={inputClass}
         />
         <button
           type="button"
           onClick={() => void handleCreate()}
           disabled={!name.trim() || creating}
-          className="px-4 py-2 bg-[var(--primary)] text-white rounded-lg text-sm font-medium disabled:opacity-50"
+          className={primaryButton}
         >
           Create key
         </button>
@@ -146,7 +143,7 @@ export function ApiKeysSection(): React.ReactElement {
       )}
 
       {loading ? (
-        <p className="text-sm text-[var(--muted-foreground)]">Loading...</p>
+        <SettingsLoading className="h-5" />
       ) : keys.length === 0 ? (
         <p className="text-sm text-[var(--muted-foreground)]">No API keys yet.</p>
       ) : (
@@ -174,7 +171,7 @@ export function ApiKeysSection(): React.ReactElement {
                     <button
                       type="button"
                       onClick={() => void handleRevoke(key)}
-                      className="inline-flex items-center gap-1 text-red-600 hover:underline"
+                      className="inline-flex items-center gap-1 text-red-600 dark:text-red-400 hover:underline"
                     >
                       <Trash2 size={14} /> Revoke
                     </button>
@@ -185,6 +182,6 @@ export function ApiKeysSection(): React.ReactElement {
           </table>
         </div>
       )}
-    </section>
+    </SettingsSection>
   );
 }

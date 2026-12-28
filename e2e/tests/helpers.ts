@@ -235,6 +235,38 @@ export async function inviteAndAcceptClient(
   return { clientEmail, clientName, password };
 }
 
+/** Adds an admin to the owner's workspace and returns them signed in. */
+export async function createAdmin(
+  browser: Browser,
+  ownerPage: Page,
+  prefix: string,
+): Promise<{ context: BrowserContext; page: Page }> {
+  const email = `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}@test.local`;
+  const headers = { Origin: WEB_URL };
+  const invite = await ownerPage.request.post(`${API_URL}/api/auth/organization/invite-member`, {
+    headers,
+    data: { email, role: "admin" },
+  });
+  expect(invite.ok()).toBe(true);
+  const invitationId: string = (await invite.json()).id;
+
+  const context: BrowserContext = await browser.newContext({ storageState: undefined });
+  const page: Page = await context.newPage();
+  const signup = await page.request.post(`${API_URL}/api/auth/sign-up/email`, {
+    headers,
+    data: { name: "Test Admin", email, password: "Admin123!" },
+  });
+  expect(signup.ok()).toBe(true);
+  // Joining a workspace needs a confirmed address.
+  await markEmailVerified(email);
+  const accept = await page.request.post(`${API_URL}/api/auth/organization/accept-invitation`, {
+    headers,
+    data: { invitationId },
+  });
+  expect(accept.ok()).toBe(true);
+  return { context, page };
+}
+
 /**
  * After a password sign-up on the invite page: the e2e API has a trusted
  * auth-email channel, so the page asks the invitee to confirm their email

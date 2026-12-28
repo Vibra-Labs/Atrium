@@ -67,7 +67,7 @@ async function status(page: Page): Promise<Record<string, unknown>> {
   return (await (await page.request.get(`${API}/api/two-factor/status`)).json()) as Record<string, unknown>;
 }
 
-/** Adds a passkey from Settings → Security, the way a person would. */
+/** Adds a passkey from Settings → Sign-in and security, the way a person would. */
 async function addPasskeyInSettings(page: Page, name: string): Promise<void> {
   await page.goto(`${WEB}/dashboard/settings/security`);
   await page.getByLabel(/name this passkey/i).fill(name);

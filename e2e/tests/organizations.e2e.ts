@@ -4,9 +4,8 @@ import { createOwner, getCsrfTokenFromContext } from "./helpers";
 const API = "http://localhost:3001";
 
 /**
- * The global-setup account starts in a single organization, so the switcher
- * renders as a plain label. These tests create a second org through the
- * settings page and then exercise switching between the two.
+ * The global-setup account starts in a single workspace. These tests create a second
+ * one through the settings page and then exercise switching between the two.
  *
  * A newly created org has setupCompleted=false, so the owner is sent to the
  * setup wizard straight after creating it — complete it via the API (the same
@@ -30,7 +29,7 @@ async function createOrg(page: Page, name: string): Promise<void> {
   await completeSetupIfNeeded(page);
 
   await page.goto("/dashboard/settings/organizations");
-  // Placeholder, not label: the setup wizard also has an "Organization Name"
+  // Placeholder, not label: the setup wizard also has a "Company Name"
   // field, and a label match would hit it when a redirect lands us there.
   await page.getByPlaceholder("Company name").fill(name);
   await page.getByRole("button", { name: /^create$/i }).click();
@@ -41,7 +40,7 @@ async function createOrg(page: Page, name: string): Promise<void> {
   await completeSetupIfNeeded(page);
 }
 
-test.describe("Organizations", () => {
+test.describe("Workspaces", () => {
   // These tests create organizations on the shared global-setup account. Left
   // behind, they change what the post-login handler picks as the active org
   // (lib/api.ts takes orgs[0]), which strands later test files in an empty
@@ -81,89 +80,119 @@ test.describe("Organizations", () => {
     await context.close();
   });
 
-  test("settings has an Organizations tab listing the current org", async ({
+  test("the Workspaces page lists the current one", async ({
     page,
   }) => {
     await page.goto("/dashboard/settings/organizations");
     await expect(
-      page.getByRole("heading", { name: /^organizations$/i }),
+      page.getByRole("heading", { name: /^workspaces$/i }),
     ).toBeVisible();
     await expect(page.getByText(/current/i)).toBeVisible();
   });
 
-  test("a single-org user gets no switcher dropdown", async ({ browser }) => {
-    // A fresh owner, so other tests that add organizations can't affect this one.
+  test("the menu opens with a single workspace, and works from the keyboard", async ({ browser }) => {
+    // A fresh owner, so other tests that add workspaces can't affect this one.
     const { context, page } = await createOwner(browser, "single-org");
     try {
-      const orgs: unknown[] = await page.request
-        .get(`${API}/api/auth/organization/list`)
-        .then((r) => r.json());
-      expect(orgs).toHaveLength(1);
-
-      const org: { name: string } = await page.request
-        .get(`${API}/api/auth/organization/get-full-organization`)
-        .then((r) => r.json());
-
+      const org: { name: string } = await page.request.get(`${API}/api/organization/current`).then((r) => r.json());
       await page.goto("http://localhost:3000/dashboard");
-      await expect(page.getByText(org.name, { exact: true }).first()).toBeVisible({ timeout: 15000 });
-      // The org name still shows, it just isn't a button.
-      await expect(
-        page.getByRole("button", { name: /switch organization/i }),
-      ).toHaveCount(0);
+      const trigger = page.getByRole("button", { name: /workspace menu/i });
+      await expect(trigger).toContainText(org.name, { timeout: 15000 });
+
+      await trigger.focus();
+      await page.keyboard.press("Enter");
+      const menu = page.getByRole("menu", { name: "Workspace" });
+      await expect(menu.getByRole("menuitem")).toHaveText(["Settings", "Customize menu", "New workspace", "Sign out"]);
+      await expect(menu.getByRole("menuitemradio")).toHaveText([org.name]);
+      await expect(menu.getByRole("menuitemradio")).toHaveAttribute("aria-checked", "true");
+
+      await expect(menu.getByRole("menuitem", { name: "Settings" })).toBeFocused();
+      await page.keyboard.press("ArrowUp");
+      await expect(menu.getByRole("menuitem", { name: "Sign out" })).toBeFocused();
+      await page.keyboard.press("Home");
+      await page.keyboard.press("ArrowDown");
+      await expect(menu.getByRole("menuitem", { name: "Customize menu" })).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(menu).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+
+      await page.keyboard.press("Enter");
+      await menu.getByRole("menuitem", { name: "Sign out" }).click();
+      await expect(page).toHaveURL(/\/login/, { timeout: 15000 });
     } finally {
       await context.close();
     }
   });
 
-  test("creating an organization makes it active and reveals the switcher", async ({
+  test("New workspace is offered only when the server would accept one", async ({ browser }) => {
+    const { context, page } = await createOwner(browser, "no-new-org");
+    try {
+      const current: { canCreateWorkspace: boolean } = await page.request
+        .get(`${API}/api/organization/current`)
+        .then((r) => r.json());
+      expect(current.canCreateWorkspace).toBe(true);
+
+      // The settings page asks from the browser, so answer as a locked-down install (ALLOW_SIGNUPS=false) would.
+      await page.route("**/api/organization/current", (route) =>
+        route.fulfill({ json: { ...current, canCreateWorkspace: false } }),
+      );
+      await page.goto("http://localhost:3000/dashboard/settings/organizations");
+      await expect(page.getByText("Current", { exact: true })).toBeVisible({ timeout: 15000 });
+      await expect(page.getByPlaceholder("Company name")).toHaveCount(0);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("creating a workspace makes it active", async ({
     page,
   }) => {
     const name = `Second Co ${Date.now()}`;
     await createOrg(page, name);
 
     const switcher = page.getByRole("button", {
-      name: /switch organization/i,
+      name: /workspace menu/i,
     });
     await expect(switcher).toBeVisible();
     await expect(switcher).toContainText(name.slice(0, 6));
   });
 
-  test("switching organizations changes the active one", async ({ page }) => {
+  test("switching workspaces changes the active one", async ({ page }) => {
     const name = `Switch Co ${Date.now()}`;
     await createOrg(page, name);
 
-    await page.getByRole("button", { name: /switch organization/i }).click();
-    await page.getByRole("option", { name: /E2E Test Org/ }).click();
+    await page.getByRole("button", { name: /workspace menu/i }).click();
+    await page.getByRole("menuitemradio", { name: /E2E Test Org/ }).click();
     await page.waitForURL(/\/dashboard$/, { timeout: 20000 });
     await page.waitForLoadState("networkidle");
 
     await expect(
-      page.getByRole("button", { name: /switch organization/i }),
+      page.getByRole("button", { name: /workspace menu/i }),
     ).toContainText("E2E Test");
   });
 
-  test("the switcher links to the create-organization page", async ({
+  test("the workspace menu links to creating another", async ({
     page,
   }) => {
     await createOrg(page, `Link Co ${Date.now()}`);
 
-    await page.getByRole("button", { name: /switch organization/i }).click();
-    await page.getByRole("link", { name: /new organization/i }).click();
+    await page.getByRole("button", { name: /workspace menu/i }).click();
+    await page.getByRole("menuitem", { name: "New workspace" }).click();
     await expect(page).toHaveURL(/\/dashboard\/settings\/organizations$/);
   });
 
-  test("mobile drawer exposes the switcher", async ({ page }) => {
+  test("the phone menu can switch workspaces", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 800 });
     await createOrg(page, `Mobile Co ${Date.now()}`);
 
     await page.getByRole("button", { name: /open menu/i }).click();
     const switcher = page.getByRole("button", {
-      name: /switch organization/i,
+      name: /workspace menu/i,
     });
     await expect(switcher).toBeVisible();
 
     await switcher.click();
-    await page.getByRole("option", { name: /E2E Test Org/ }).click();
+    await page.getByRole("menuitemradio", { name: /E2E Test Org/ }).click();
     await page.waitForURL(/\/dashboard$/, { timeout: 20000 });
     await page.waitForLoadState("networkidle");
     await expect(page.getByText("E2E Test Org").first()).toBeVisible();

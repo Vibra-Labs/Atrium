@@ -3,7 +3,7 @@ import { test, expect } from "@playwright/test";
 test.describe("Branding", () => {
   test("branding settings page shows logo, brand color and custom domain", async ({ page }) => {
     await page.goto("/dashboard/settings/branding");
-    await expect(page.getByRole("heading", { level: 1, name: "Your client portal" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Company and branding" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Logo", exact: true })).toBeVisible();
     await expect(page.getByLabel("Hide logo in the sidebar and portal header")).toBeVisible();
     await expect(page.getByRole("heading", { name: "Brand color", exact: true })).toBeVisible();
@@ -25,32 +25,32 @@ test.describe("Branding", () => {
     await expect(page.getByText("SSL certificate active")).toHaveCount(0);
   });
 
-  test("general settings no longer duplicates logo, color or domain", async ({ page }) => {
-    await page.goto("/dashboard/settings/workspace");
-    await expect(page.getByRole("heading", { name: "Workspace", exact: true })).toBeVisible();
-    await expect(page.getByText("Company Logo", { exact: true })).toHaveCount(0);
-    await expect(page.getByText(/primary color/i)).toHaveCount(0);
-    await expect(page.getByRole("heading", { name: /custom domain/i })).toHaveCount(0);
-    await expect(page.getByRole("link", { name: "Branding", exact: true }).last()).toHaveAttribute(
-      "href",
-      "/dashboard/settings/branding",
-    );
-  });
-
   test("hiding the logo saves from the branding page", async ({ page }) => {
     await page.goto("/dashboard/settings/branding");
     const toggle = page.getByLabel("Hide logo in the sidebar and portal header");
     const wasHidden = await toggle.isChecked();
     await toggle.setChecked(!wasHidden);
-    await page.getByRole("button", { name: "Save Changes", exact: true }).click();
-    await expect(page.getByText("Branding settings saved")).toBeVisible();
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(page.getByText("Changes saved")).toBeVisible();
     const saved = await (await page.request.get("http://localhost:3001/api/branding")).json();
     expect(saved.hideLogo).toBe(!wasHidden);
 
     // Put it back so other tests see the default.
     await toggle.setChecked(wasHidden);
-    await page.getByRole("button", { name: "Save Changes", exact: true }).click();
-    await expect(page.getByText("Branding settings saved").first()).toBeVisible();
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(page.getByRole("button", { name: "Save changes" })).toHaveCount(0);
+  });
+
+  test("hiding the logo hides it in the preview before saving", async ({ page }) => {
+    await page.goto("/dashboard/settings/branding");
+    const toggle = page.getByLabel("Hide logo in the sidebar and portal header");
+    const logo = page.getByTestId("preview-logo");
+    await toggle.setChecked(false);
+    await expect(logo).toBeVisible();
+    await toggle.setChecked(true);
+    await expect(logo).toHaveCount(0);
+    await page.getByRole("button", { name: "Discard" }).click();
+    await expect(logo).toBeVisible();
   });
 
   // Accent color was removed in #43: it saved, but nothing in the UI ever read

@@ -76,9 +76,10 @@ test.describe("Organization privacy", () => {
   });
 
   test("the dashboard shows the workspace name and Settings → Team lists the owner", async () => {
-    await owner.goto("http://localhost:3000/dashboard/settings/team");
+    await owner.goto("http://localhost:3000/dashboard");
     await expect(owner.getByText(orgName, { exact: true }).first()).toBeVisible({ timeout: 15000 });
-    await expect(owner.getByText("(you)")).toBeVisible();
+    await owner.goto("http://localhost:3000/dashboard/settings/team");
+    await expect(owner.getByText("(you)")).toBeVisible({ timeout: 15000 });
     await expect(owner.getByText(ownerEmail).first()).toBeVisible();
   });
 });

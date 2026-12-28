@@ -162,7 +162,7 @@ async function globalSetup() {
       });
     } else {
       // Fallback: step through the wizard manually
-      await page.waitForSelector("text=Organization Profile", {
+      await page.waitForSelector("text=Workspace Profile", {
         timeout: 10000,
       });
       await page.getByRole("button", { name: /continue/i }).click();

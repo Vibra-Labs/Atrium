@@ -22,8 +22,8 @@ async function createProject(page: Page, name: string, status?: string): Promise
 }
 
 async function openSettings(page: Page): Promise<Locator> {
-  await page.goto(`${WEB}/dashboard/settings/workspace`);
-  const s = page.locator("section", { has: page.getByRole("heading", { name: "Project statuses" }) });
+  await page.goto(`${WEB}/dashboard/settings/lists/statuses`);
+  const s = page.getByRole("main");
   await expect(chips(s).first()).toBeVisible({ timeout: 15000 });
   return s;
 }

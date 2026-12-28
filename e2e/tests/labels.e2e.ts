@@ -1,15 +1,13 @@
 import { test, expect } from "@playwright/test";
 
 test.describe("Labels", () => {
-  test("labels section visible in system settings", async ({ page }) => {
-    await page.goto("/dashboard/settings/workspace");
-    await expect(page.getByText("Loading...").first()).not.toBeVisible({ timeout: 5000 });
-    await expect(page.getByRole("heading", { name: /labels/i })).toBeVisible();
+  test("labels have their own settings page", async ({ page }) => {
+    await page.goto("/dashboard/settings/lists/labels");
+    await expect(page.getByRole("heading", { level: 1, name: "Labels" })).toBeVisible();
   });
 
   test("can create a label", async ({ page }) => {
-    await page.goto("/dashboard/settings/workspace");
-    await expect(page.getByText("Loading...").first()).not.toBeVisible({ timeout: 5000 });
+    await page.goto("/dashboard/settings/lists/labels");
 
     // Fill in label name and create
     await page.getByPlaceholder("New label name").fill("E2E Test Label");
@@ -23,8 +21,7 @@ test.describe("Labels", () => {
   });
 
   test("can edit a label", async ({ page }) => {
-    await page.goto("/dashboard/settings/workspace");
-    await expect(page.getByText("Loading...").first()).not.toBeVisible({ timeout: 5000 });
+    await page.goto("/dashboard/settings/lists/labels");
 
     // Create a label first
     await page.getByPlaceholder("New label name").fill("Edit Me Label");
@@ -32,11 +29,10 @@ test.describe("Labels", () => {
     await expect(page.getByText(/label created/i)).toBeVisible({ timeout: 5000 });
 
     // Click the edit (pencil) button for the label
-    const labelRow = page.locator("div").filter({ hasText: /^Edit Me Label$/ }).first();
-    await labelRow.locator("button").first().click();
+    await page.getByRole("button", { name: "Edit Edit Me Label" }).click();
 
     // Clear and type new name
-    const editInput = page.locator('input[type="text"][maxlength="50"]').last();
+    const editInput = page.getByLabel("Rename Edit Me Label");
     await editInput.fill("Edited Label");
 
     await page.keyboard.press("Enter");
@@ -46,19 +42,16 @@ test.describe("Labels", () => {
   });
 
   test("can delete a label", async ({ page }) => {
-    await page.goto("/dashboard/settings/workspace");
-    await expect(page.getByText("Loading...").first()).not.toBeVisible({ timeout: 5000 });
+    await page.goto("/dashboard/settings/lists/labels");
 
     // Create a label first
     await page.getByPlaceholder("New label name").fill("Delete Me Label");
     await page.getByRole("button", { name: "Add label" }).click();
     await expect(page.getByText(/label created/i)).toBeVisible({ timeout: 5000 });
 
-    // Find the label row that contains exactly the label name text, then click the trash button
-    const labelRow = page.locator(".border.rounded-lg").filter({ hasText: "Delete Me Label" });
-    await labelRow.locator("button").nth(1).click(); // second button is trash (first is pencil/edit)
+    await page.getByRole("button", { name: "Delete Delete Me Label" }).click();
 
-    // Confirm deletion (exact: the lead source rows on this page have "Delete <name>" buttons)
+    // Confirm deletion (exact: the label rows on this page have "Delete <name>" buttons)
     await page.getByRole("button", { name: "Delete", exact: true }).click();
 
     // Should see success toast
@@ -67,8 +60,7 @@ test.describe("Labels", () => {
 
   test("label badges show on project cards", async ({ page }) => {
     // First create a label
-    await page.goto("/dashboard/settings/workspace");
-    await expect(page.getByText("Loading...").first()).not.toBeVisible({ timeout: 5000 });
+    await page.goto("/dashboard/settings/lists/labels");
     await page.getByPlaceholder("New label name").fill("Project Tag");
     await page.getByRole("button", { name: "Add label" }).click();
     await expect(page.getByText(/label created/i)).toBeVisible({ timeout: 5000 });

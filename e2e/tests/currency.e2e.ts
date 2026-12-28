@@ -67,11 +67,11 @@ test.describe("configurable currency", () => {
     const before = await sentInvoice(1000);
     expect(before.currency).toBe("usd");
 
-    await page.goto("/dashboard/settings/billing");
+    await page.goto("/dashboard/settings/payments");
     const section: Locator = page.getByTestId("currency-section");
     await section.getByLabel("Currency").selectOption("eur");
-    await section.getByRole("button", { name: "Save" }).click();
-    await expect(page.getByText("New invoices will be in EUR")).toBeVisible();
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(page.getByText("Changes saved")).toBeVisible();
 
     const after = await sentInvoice(2500);
     expect(after.currency).toBe("eur");

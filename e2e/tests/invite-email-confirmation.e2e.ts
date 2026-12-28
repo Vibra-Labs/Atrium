@@ -230,13 +230,13 @@ test.describe("Invites need a confirmed email when the install can send one", ()
       expect(await laptopSession.json()).toBeNull();
 
       // The notice's link leads to setting a first password, with no current one asked for.
-      await notice.getByRole("link", { name: "Settings → Account" }).click();
-      await expect(page).toHaveURL(/\/dashboard\/settings\/account/, { timeout: 15000 });
-      await expect(page.getByRole("heading", { name: "Set a Password" })).toBeVisible({ timeout: 15000 });
-      await expect(page.getByLabel("Current Password")).toHaveCount(0);
-      await page.getByLabel("New Password", { exact: true }).fill("PhonePassword123!");
-      await page.getByLabel("Confirm New Password").fill("PhonePassword123!");
-      await page.getByRole("button", { name: "Set Password" }).click();
+      await notice.getByRole("link", { name: "Settings → Sign-in and security" }).click();
+      await expect(page).toHaveURL(/\/dashboard\/settings\/security/, { timeout: 15000 });
+      await expect(page.getByRole("heading", { name: "Set a password" })).toBeVisible({ timeout: 15000 });
+      await expect(page.getByLabel("Current password")).toHaveCount(0);
+      await page.getByLabel("New password", { exact: true }).fill("PhonePassword123!");
+      await page.getByLabel("Confirm new password").fill("PhonePassword123!");
+      await page.getByRole("button", { name: "Set password" }).click();
       await expect(page.getByText("Password set")).toBeVisible({ timeout: 10000 });
 
       const newSignIn = await page.request.post(`${API_URL}/api/auth/sign-in/email`, {

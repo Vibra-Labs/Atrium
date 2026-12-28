@@ -375,7 +375,7 @@ test.describe("Contacts list", () => {
     const filter = page.getByRole("button", { name: "Filter", exact: true });
     await filter.focus();
     await page.keyboard.press("Enter");
-    await expect(page.getByRole("menuitem", { name: "Tag" })).toBeFocused();
+    await expect(page.getByRole("menuitem", { name: "Label" })).toBeFocused();
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("ArrowDown");
     await expect(page.getByRole("menuitem", { name: "Rating" })).toBeFocused();
@@ -387,7 +387,7 @@ test.describe("Contacts list", () => {
 
     // Escape closes and hands focus back to the button.
     await page.keyboard.press("Enter");
-    await expect(page.getByRole("menuitem", { name: "Tag" })).toBeFocused();
+    await expect(page.getByRole("menuitem", { name: "Label" })).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(page.getByRole("menu")).toHaveCount(0);
     await expect(filter).toBeFocused();
@@ -424,7 +424,10 @@ test.describe("Contacts on a phone", () => {
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       expect(overflow).toBeLessThanOrEqual(0);
     }
-    await expect(page.getByRole("link", { name: "Team", exact: true })).toBeVisible();
+    // On a phone, Settings opens its menu.
+    await page.goto("/dashboard/settings");
+    await page.getByRole("link", { name: /^Team/ }).click();
+    await expect(page).toHaveURL(/\/dashboard\/settings\/team$/);
   });
 });
 
@@ -937,7 +940,7 @@ test.describe("Lead source settings", () => {
     });
     expect(created.ok()).toBeTruthy();
 
-    await page.goto("/dashboard/settings/workspace");
+    await page.goto("/dashboard/settings/lists/sources");
     await page.getByRole("button", { name: `Edit Podcast ${stamp}` }).click();
     const input = page.getByLabel(`Rename Podcast ${stamp}`);
     await input.fill(`Webinar ${stamp}`);

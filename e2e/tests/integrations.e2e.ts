@@ -74,7 +74,7 @@ test.describe("Integrations", () => {
     await page.getByRole("link", { name: "Integrations" }).click();
     await expect(page).toHaveURL(/\/dashboard\/settings\/integrations/);
     if (features.integrations) {
-      await expect(page.getByRole("heading", { name: "Slack, Discord & webhooks" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Slack, Discord and webhooks" })).toBeVisible();
     } else {
       await expect(page.getByTestId("integrations-locked")).toBeVisible();
     }

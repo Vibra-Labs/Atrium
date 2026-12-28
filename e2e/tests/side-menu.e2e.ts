@@ -11,6 +11,14 @@ function mainMenu(page: Page): Locator {
   return page.getByRole("navigation", { name: "Main" }).getByRole("link");
 }
 
+function more(page: Page): Locator {
+  return page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "More" });
+}
+
+function moreItems(page: Page): Locator {
+  return page.getByRole("group", { name: "More" }).getByRole("link");
+}
+
 function bar(page: Page): Locator {
   return page.getByRole("complementary", { name: "Unsaved changes" });
 }
@@ -49,6 +57,7 @@ test.describe("Side menu", () => {
   test("everything shows until the owner hides something", async () => {
     await owner.goto(`${WEB}/dashboard`);
     await expect(mainMenu(owner)).toHaveText(ALL);
+    await expect(more(owner)).toHaveCount(0);
   });
 
   test("the owner hides items from Customize menu, and the menu follows without a reload", async () => {
@@ -101,11 +110,60 @@ test.describe("Side menu", () => {
     await expect(admin.getByRole("button", { name: "Today" })).toBeVisible({ timeout: 20000 });
   });
 
-  test("the phone menu hides them too", async () => {
+  test("More lists only the hidden items, for the owner and other staff, and opens them", async () => {
+    for (const staff of [owner, admin, second]) {
+      await staff.goto(`${WEB}/dashboard`);
+      await expect(more(staff)).toHaveAttribute("aria-expanded", "false");
+      await expect(moreItems(staff)).toHaveCount(0);
+      await more(staff).click();
+      await expect(more(staff)).toHaveAttribute("aria-expanded", "true");
+      await expect(moreItems(staff)).toHaveText(["Calendar", "Reports"]);
+      // It sits between the other items and Settings.
+      await expect(mainMenu(staff)).toHaveText(["Overview", "Projects", "Contacts", "Calendar", "Reports", "Settings"]);
+    }
+    await moreItems(admin).filter({ hasText: "Calendar" }).click();
+    await expect(admin).toHaveURL(/\/dashboard\/calendar$/, { timeout: 20000 });
+  });
+
+  test("on a hidden page More is already open with the page highlighted, and closes elsewhere", async () => {
+    await admin.goto(`${WEB}/dashboard/calendar`);
+    const calendar: Locator = moreItems(admin).filter({ hasText: "Calendar" });
+    await expect(more(admin)).toHaveAttribute("aria-expanded", "true");
+    await expect(calendar).toHaveAttribute("aria-current", "page");
+    await expect(moreItems(admin).filter({ hasText: "Reports" })).not.toHaveAttribute("aria-current");
+    // Already so in the server's HTML, so nothing jumps while loading.
+    const html: string = await (await admin.request.get(`${WEB}/dashboard/calendar`)).text();
+    expect(/<nav aria-label="Main".*?<\/nav>/s.exec(html)?.[0] ?? "").toContain('aria-expanded="true"');
+
+    await mainMenu(admin).filter({ hasText: "Contacts" }).click();
+    await expect(admin).toHaveURL(/\/dashboard\/contacts/, { timeout: 20000 });
+    await expect(more(admin)).toHaveAttribute("aria-expanded", "false");
+  });
+
+  test("More works from the keyboard", async () => {
+    await admin.goto(`${WEB}/dashboard`);
+    await more(admin).focus();
+    await admin.keyboard.press("Enter");
+    await expect(moreItems(admin)).toHaveCount(2);
+    await admin.keyboard.press("Space");
+    await expect(moreItems(admin)).toHaveCount(0);
+    await admin.keyboard.press("Enter");
+    await admin.keyboard.press("Tab");
+    await expect(moreItems(admin).first()).toBeFocused();
+    await admin.keyboard.press("Enter");
+    await expect(admin).toHaveURL(/\/dashboard\/calendar$/, { timeout: 20000 });
+  });
+
+  test("the phone menu hides them too, and has More", async () => {
     await admin.setViewportSize({ width: 390, height: 844 });
     await admin.goto(`${WEB}/dashboard`);
     await admin.getByRole("button", { name: "Open menu" }).click();
     await expect(mainMenu(admin)).toHaveText(["Overview", "Projects", "Contacts", "Settings"]);
+    await more(admin).click();
+    await moreItems(admin).filter({ hasText: "Reports" }).click();
+    await expect(admin).toHaveURL(/\/dashboard\/reports/, { timeout: 20000 });
+    await admin.getByRole("button", { name: "Open menu" }).click();
+    await expect(moreItems(admin).filter({ hasText: "Reports" })).toHaveAttribute("aria-current", "page");
     await admin.setViewportSize({ width: 1280, height: 720 });
   });
 
@@ -145,5 +203,6 @@ test.describe("Side menu", () => {
     await expect(owner.getByText("Changes saved")).toBeVisible();
     await owner.getByRole("link", { name: "Back to app" }).click();
     await expect(mainMenu(owner)).toHaveText(ALL);
+    await expect(more(owner)).toHaveCount(0);
   });
 });

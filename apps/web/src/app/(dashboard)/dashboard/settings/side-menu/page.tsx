@@ -73,7 +73,7 @@ export default function SideMenuPage(): React.ReactElement {
                 ))}
               </div>
               <p className="text-xs text-[var(--muted-foreground)]">
-                This only tidies the menu. Hidden pages still open from links and search, and nobody&apos;s access changes.
+                Hidden items move under More for everyone on the team, and nobody&apos;s access changes.
               </p>
             </SettingsSection>
           </div>

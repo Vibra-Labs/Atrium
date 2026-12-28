@@ -9,7 +9,7 @@ Error reporting is **disabled by default** for all self-hosted installations. Th
 - **Accept** — error reports are sent to the Atrium maintainers to help fix bugs.
 - **Decline** — nothing is ever sent. No data leaves your server.
 
-The preference can be changed at any time in **Settings → General → Error Reporting**.
+The preference can be changed at any time in **Settings → Advanced → Error reporting**.
 
 ## What is collected
 

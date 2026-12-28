@@ -30,7 +30,7 @@ API_URL="https://your-atrium-domain.com"
 ### 3. Enter the key in Atrium
 
 1. Log in as an owner
-2. Go to **Settings → Payments**
+2. Go to **Settings → Client payments**
 3. Enter your Stripe secret key and save
 
 Atrium will automatically register a webhook endpoint on your Stripe account and store the signing secret. No manual webhook setup needed.
@@ -90,7 +90,7 @@ STRIPE_CURRENCY="usd"                      # ISO 4217 currency code
 
 ### 5. Connect a Stripe account
 
-Once deployed with the above env vars, go to **Settings → Payments** and click **Connect with Stripe**. This starts the OAuth flow. After completing it, your Stripe account is connected and clients can pay invoices.
+Once deployed with the above env vars, go to **Settings → Client payments** and click **Connect with Stripe**. This starts the OAuth flow. After completing it, your Stripe account is connected and clients can pay invoices.
 
 ---
 
@@ -133,7 +133,7 @@ The CLI will print a `whsec_...` signing secret. Use that as `STRIPE_CONNECT_WEB
 
 ## Currency
 
-Owners and admins pick their workspace's currency in **Settings → Billing → Currency**. Workspaces that haven't picked one use `STRIPE_CURRENCY`, which you can set to any [ISO 4217](https://en.wikipedia.org/wiki/ISO_4217) lowercase currency code. It defaults to `usd`.
+Owners and admins pick their workspace's currency in **Settings → Client payments**. Workspaces that haven't picked one use `STRIPE_CURRENCY`, which you can set to any [ISO 4217](https://en.wikipedia.org/wiki/ISO_4217) lowercase currency code. It defaults to `usd`.
 
 ```env
 STRIPE_CURRENCY="eur"
@@ -168,4 +168,4 @@ Go to **Stripe Dashboard → Settings → Connect** and enable the Standard OAut
 
 **"Online payments are not configured"**
 
-No Stripe key or Connect account has been set up for this organization. Go to **Settings → Payments** to configure it.
+No Stripe key or Connect account has been set up for this organization. Go to **Settings → Client payments** to configure it.

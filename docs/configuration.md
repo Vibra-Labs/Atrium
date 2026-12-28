@@ -37,7 +37,7 @@ That's all you need. Everything below is optional.
 | `EMAIL_FROM` | `noreply@atrium.local` | Sender address for outbound email |
 | `SMTP_ALLOW_PRIVATE_HOSTS` | `false` | Set to `true` to let every workspace point its SMTP settings at a private, loopback or link-local host (see below) |
 
-Each workspace can also send through its own Resend key or SMTP server, under Settings → General.
+Each workspace can also send through its own Resend key or SMTP server, under Settings → Email (Settings → Advanced on the hosted service).
 
 **Which emails use them.** Sign-in links, email confirmation and password resets (self-service or issued by an admin) carry a token that lets the reader into the account, and a workspace admin could point their SMTP settings at a server they read. So these go through `RESEND_API_KEY` whenever it is set. Without it, on a self-hosted install (`BILLING_ENABLED` not `true`) they go through the operator's workspace's own settings: the instance's first workspace (the earliest created), however many other workspaces exist, so workspaces created by later signups never change this. If that workspace has no email settings of its own, or the install is hosted (`BILLING_ENABLED=true`), the email is not sent. With no such channel, "Email me a sign-in link" and one-click invites are unavailable, and nobody is asked to confirm their address before joining a workspace or adding a passkey, authenticator app or API key, since no confirmation email could arrive. **Hosted installs must set `RESEND_API_KEY`.** The links in these emails always open on `WEB_URL`, never a workspace's custom domain. Invitations, notifications, invoices and other email keep using the workspace's settings.
 

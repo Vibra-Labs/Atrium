@@ -14,7 +14,7 @@ Atrium ships with production-grade security defaults:
 
 ## Two-factor authentication
 
-Any user can turn on an authenticator app (TOTP) in Settings → Security, with 10
+Any user can turn on an authenticator app (TOTP) in Settings → Sign-in and security, with 10
 single-use recovery codes that must be saved before 2FA turns on. A workspace owner can
 require it for owners and admins ("Require two-factor for staff"); clients are never
 required to use it.
@@ -63,7 +63,7 @@ turned off, and when a recovery code is used.
 
 ### Passkeys
 
-Owners and admins (of any workspace) can add passkeys in Settings → Security, sign in with
+Owners and admins (of any workspace) can add passkeys in Settings → Sign-in and security, sign in with
 one ("Continue with a passkey"), and use one as their second factor. Every passkey
 requires user verification (device PIN or biometric), so a passkey sign-in counts as
 two factors and satisfies "Require two-factor for staff". Clients cannot register one;
@@ -86,7 +86,7 @@ challenge cookie.
 
 ## Sessions
 
-Browser sessions last 30 days. Under **Settings → Security** (staff) and **Settings**
+Browser sessions last 30 days. Under **Settings → Sign-in and security** (staff) and **Settings**
 (portal clients), a user sees each browser signed in to their account: the device
 from its User-Agent, the IP address it signed in from (no geolocation lookup), when
 it signed in and when it was last extended. They can sign out one browser or every

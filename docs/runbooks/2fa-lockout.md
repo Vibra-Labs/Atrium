@@ -52,4 +52,4 @@ Then email the user yourself that two-factor was turned off, since the SQL sends
 
 ## 4. Tell the user
 
-They sign in with their password (or "Forgot password" if that is lost too) and set up two-factor again in Settings → Security. If their workspace requires 2FA, they are taken to setup straight after signing in.
+They sign in with their password (or "Forgot password" if that is lost too) and set up two-factor again in Settings → Sign-in and security. If their workspace requires 2FA, they are taken to setup straight after signing in.

@@ -65,7 +65,7 @@ export class ConnectWebhookController {
 
     const secret = await this.paymentsService.getOrgWebhookSecret(orgId);
     if (!secret) {
-      throw new BadRequestException("Webhook secret not found for this organization");
+      throw new BadRequestException("Webhook secret not found for this workspace");
     }
 
     try {

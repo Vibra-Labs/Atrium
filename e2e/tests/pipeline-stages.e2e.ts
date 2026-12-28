@@ -53,7 +53,7 @@ async function setStage(page: Page, projectId: string, stage: string): Promise<v
 }
 
 function section(page: Page): Locator {
-  return page.locator("section", { has: page.getByRole("heading", { name: "Pipelines", exact: true }) });
+  return page.getByRole("main");
 }
 
 function stageButtons(page: Page): Locator {
@@ -61,7 +61,7 @@ function stageButtons(page: Page): Locator {
 }
 
 async function openSettings(page: Page): Promise<Locator> {
-  await page.goto(`${WEB}/dashboard/settings/workspace`);
+  await page.goto(`${WEB}/dashboard/settings/lists/pipelines`);
   const s = section(page);
   await expect(steps(s).first()).toBeVisible({ timeout: 15000 });
   return s;
@@ -214,6 +214,21 @@ test.describe("Pipelines and stages", () => {
     await page.getByRole("heading", { name: "Pipelines", exact: true }).click();
     await expect(s.getByRole("menu")).toHaveCount(0);
     await expect(steps(s).first()).toHaveAttribute("aria-pressed", "false");
+    await context.close();
+  });
+
+  test("the first stage's menu is fully visible", async ({ browser }) => {
+    const { context, page } = await createOwner(browser, "ps-clip");
+    const s = await openSettings(page);
+    await steps(s).first().click();
+    const menu = page.getByRole("menu");
+    await expect(menu).toBeVisible();
+    // What is drawn at the menu's left edge: the page behind it when the edge is cut off.
+    const edgeShows: boolean = await menu.evaluate((el: Element): boolean => {
+      const box: DOMRect = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(box.left + 3, box.top + box.height / 2));
+    });
+    expect(edgeShows).toBe(true);
     await context.close();
   });
 

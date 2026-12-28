@@ -837,6 +837,10 @@ model SystemSettings {
   // Owner dismissed the "running over plain HTTP" dashboard notice
   plainHttpNoticeDismissed Boolean @default(false)
 
+  // Side menu items the owner has hidden for the workspace's staff (keys of SIDEBAR_ITEMS). Hidden
+  // rather than shown, so a new menu item appears until someone hides it.
+  sidebarHidden String[] @default([])
+
   // General
   setupCompleted Boolean @default(false)
   timezone       String? // IANA name, e.g. "Australia/Sydney"; scheduled emails use it (UTC when unset)

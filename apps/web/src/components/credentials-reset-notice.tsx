@@ -13,7 +13,7 @@ const STORAGE_KEY: string = "atrium:credentials-reset";
 export function passwordSettingsHref(pathname: string | null): string | null {
   if (!pathname) return null;
   if (pathname === "/portal" || pathname.startsWith("/portal/")) return "/portal/settings";
-  if (pathname === "/dashboard" || pathname.startsWith("/dashboard/")) return "/dashboard/settings/account";
+  if (pathname === "/dashboard" || pathname.startsWith("/dashboard/")) return "/dashboard/settings/security";
   return null;
 }
 
@@ -51,7 +51,7 @@ export function CredentialsResetBanner({
         Your email is confirmed and you&apos;re signed in here. For your security, sign-in methods set up before
         confirmation were removed — set a password in{" "}
         <Link href={href} onClick={onDismiss} className="font-medium underline">
-          {href === "/portal/settings" ? "Settings" : "Settings → Account"}
+          {href === "/portal/settings" ? "Settings" : "Settings → Sign-in and security"}
         </Link>{" "}
         to sign in on other devices.
       </p>

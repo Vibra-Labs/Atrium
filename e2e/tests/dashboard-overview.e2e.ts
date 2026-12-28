@@ -193,6 +193,6 @@ test.describe.serial("Dashboard overview", () => {
     await owner.goto(`${WEB_URL}/dashboard`);
     await owner.getByTitle("Account settings").click();
     await owner.waitForURL(/\/dashboard\/settings\/account$/);
-    await expect(owner.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Account" })).toBeVisible();
+    await expect(owner.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Profile" })).toHaveAttribute("aria-current", "page");
   });
 });

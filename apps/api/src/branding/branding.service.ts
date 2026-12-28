@@ -45,7 +45,7 @@ export class BrandingService {
 
   async findBySlug(slug: string) {
     const org = await this.prisma.organization.findUnique({ where: { slug } });
-    if (!org) throw new NotFoundException("Organization not found");
+    if (!org) throw new NotFoundException("Workspace not found");
     const branding = await this.findByOrg(org.id);
     return this.buildBrandingShape(org, branding);
   }

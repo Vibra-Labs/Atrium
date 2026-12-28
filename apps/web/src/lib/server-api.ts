@@ -32,3 +32,16 @@ export async function signupsOpen(): Promise<boolean> {
     return true;
   }
 }
+
+/** Whether this is the hosted service with plans; null if the API can't say. Same for every visitor, so cached. */
+export async function billingEnabled(): Promise<boolean | null> {
+  try {
+    const res: Response = await fetch(`${internalApiUrl()}/api/health/config`, { next: { revalidate: 60 } });
+    if (!res.ok) return null;
+    const config: Partial<Pick<AppConfig, "billingEnabled">> = await res.json();
+    return config.billingEnabled ?? null;
+  } catch (err) {
+    console.error("Failed to load the app config", err);
+    return null;
+  }
+}

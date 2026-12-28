@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { track } from "@/lib/track";
 import { checkoutReturnQuery } from "@/lib/checkout-return";
+import { SettingsLoading } from "@/components/settings-ui";
 import { useToast } from "@/components/toast";
 import { BillingIntervalToggle } from "@/components/plan-offers/billing-interval-toggle";
 import {
@@ -379,7 +380,7 @@ export function BillingSection({ checkoutSuccess }: { checkoutSuccess: boolean }
     }
   };
 
-  if (loading) return <div>Loading...</div>;
+  if (loading) return <SettingsLoading className="h-96" />;
 
   const currentPlan = subscription?.plan;
   // A trialing workspace is on Pro but hasn't paid, so it should still see the upgrade paths.
@@ -404,7 +405,7 @@ export function BillingSection({ checkoutSuccess }: { checkoutSuccess: boolean }
       {/* Plans — primary focus */}
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-[var(--muted-foreground)] uppercase tracking-wide">Plans</h2>
+          <h2 className="text-base font-semibold">Plans</h2>
           {yearlyPlan && (
             <BillingIntervalToggle
               value={interval}

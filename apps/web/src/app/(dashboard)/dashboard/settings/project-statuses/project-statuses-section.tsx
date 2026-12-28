@@ -6,6 +6,7 @@ import { MAX_PROJECT_STATUSES } from "@atrium/shared";
 import { apiFetch } from "@/lib/api";
 import { invalidate } from "@/lib/cached";
 import { debounce } from "@/lib/debounce";
+import { SettingsLoading } from "@/components/settings-ui";
 import { useToast } from "@/components/toast";
 import { ColorPatchGrid } from "@/components/color-patch-grid";
 import { textColorForBackground } from "@/components/label-badge";
@@ -13,12 +14,12 @@ import { PROJECT_STATUSES_PATH, isBuiltInStatus, useProjectStatuses } from "@/li
 import type { ProjectStatus } from "@/lib/project-status";
 
 const inputClass =
-  "px-2 py-1 border border-[var(--border)] rounded-md bg-[var(--background)] text-xs outline-none focus:ring-1 focus:ring-[var(--primary)]";
+  "control-sm px-2 border border-[var(--border)] rounded-md bg-[var(--background)] text-xs outline-none focus:ring-1 focus:ring-[var(--primary)]";
 const menuItem =
   "w-full flex items-center gap-2 px-3 py-1.5 text-sm text-left hover:bg-[var(--muted)] disabled:opacity-40 disabled:hover:bg-transparent";
 
 /**
- * Settings → Workspace: the chips on signed projects, for the whole workspace. Click a chip to
+ * The chips on signed projects, for the whole workspace. Click a chip to
  * rename, recolor, move or delete it. Built-in ones can't be deleted, since the app relies on them.
  */
 export function ProjectStatusesSection(): React.ReactElement {
@@ -209,14 +210,7 @@ export function ProjectStatusesSection(): React.ReactElement {
 
   return (
     <div className="space-y-4">
-      <div>
-        <h2 className="text-base font-semibold">Project statuses</h2>
-        <p className="text-sm text-[var(--muted-foreground)] mt-0.5 max-w-xl">
-          The chips on every signed project in this workspace. Click one to rename, recolor, move or delete it. Built-in
-          statuses can be renamed but not deleted.
-        </p>
-      </div>
-
+      {!statuses && <SettingsLoading className="h-7" />}
       {statuses && (
         <div ref={rowRef} className="flex flex-wrap items-center gap-1.5">
           {list.map((s, i) => (

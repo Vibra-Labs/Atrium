@@ -18,7 +18,7 @@ test("a paused owner sees why, and turning an email on resumes it", async ({ bro
     }),
   );
 
-  await page.goto("/dashboard/settings/account#notifications");
+  await page.goto("/dashboard/settings/notifications");
   await expect(page.getByText(/paused on .+ because you hadn't used Atrium in a month/i)).toBeVisible({ timeout: 15000 });
 
   await page.getByRole("checkbox", { name: /monday digest/i }).check();

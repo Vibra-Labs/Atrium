@@ -136,7 +136,7 @@ export class MondayDigestTask {
           })),
           moreFollowUps: digest.followUpTotal - digest.followUps.length,
           dashboardUrl,
-          settingsUrl: `${webUrl}/dashboard/settings/account#notifications`,
+          settingsUrl: `${webUrl}/dashboard/settings/notifications`,
         }),
       );
       // Pass the workspace so self-hosted installs use their own mail settings.

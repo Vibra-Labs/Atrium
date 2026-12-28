@@ -123,7 +123,7 @@ export class ScheduledEmailPauseTask {
           organizationNames: memberships.map((m: PausedMembership) => m.organization.name),
           mondayDigest: memberships.some((m: PausedMembership) => m.mondayDigest),
           weeklyReminders: memberships.some((m: PausedMembership) => m.weeklyUpdateReminders),
-          settingsUrl: `${webUrl}/dashboard/settings/account#notifications`,
+          settingsUrl: `${webUrl}/dashboard/settings/notifications`,
         }),
       );
       // Pass a workspace so self-hosted installs use their own mail settings.

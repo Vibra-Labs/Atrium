@@ -5,12 +5,13 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Menu, X } from "lucide-react";
 import { useSession } from "@/lib/session-context";
+import { isSettingsPath } from "@/lib/last-dashboard-page";
 import { SidebarNav } from "./sidebar-nav";
 import { SignOutButton } from "./sign-out-button";
 import { NotificationBell } from "@/components/notification-bell";
 import { GlobalSearch } from "@/components/global-search";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { OrgSwitcher, type SwitchableOrg } from "@/components/org-switcher";
+import { WorkspaceMenu, type SwitchableOrg } from "@/components/workspace-menu";
 import { initials } from "@/lib/initials";
 
 interface MobileNavProps {
@@ -19,6 +20,7 @@ interface MobileNavProps {
   hideLogo?: boolean;
   orgs: SwitchableOrg[];
   activeOrgId: string | null;
+  canCreateWorkspace: boolean;
 }
 
 export function MobileNav({
@@ -27,6 +29,7 @@ export function MobileNav({
   hideLogo,
   orgs,
   activeOrgId,
+  canCreateWorkspace,
 }: MobileNavProps) {
   const { userName, role } = useSession();
   const [open, setOpen] = useState(false);
@@ -53,13 +56,16 @@ export function MobileNav({
     <div className="md:hidden">
       {/* Top bar */}
       <div className="fixed top-0 left-0 right-0 z-40 h-14 border-b border-[var(--border)] bg-[var(--background)] flex items-center px-4 gap-3">
-        <button
-          onClick={() => setOpen(true)}
-          className="p-1.5 -ml-1.5 rounded-lg hover:bg-[var(--muted)]"
-          aria-label="Open menu"
-        >
-          <Menu size={20} />
-        </button>
+        {/* Settings has its own menu, with a link back to the app. */}
+        {!isSettingsPath(pathname) && (
+          <button
+            onClick={() => setOpen(true)}
+            className="p-1.5 -ml-1.5 rounded-lg hover:bg-[var(--muted)]"
+            aria-label="Open menu"
+          >
+            <Menu size={20} />
+          </button>
+        )}
         {!hideLogo && (
           /* eslint-disable-next-line @next/next/no-img-element */
           <img
@@ -93,12 +99,15 @@ export function MobileNav({
         }`}
       >
         <div className="flex items-center justify-between gap-2 mb-6">
-          <OrgSwitcher
+          <WorkspaceMenu
             orgs={orgs}
             activeOrgId={activeOrgId}
             orgName={orgName}
             logoSrc={logoSrc}
             hideLogo={hideLogo}
+            showSettings
+            canCustomize={role === "owner"}
+            canCreate={canCreateWorkspace}
           />
           <button
             onClick={() => setOpen(false)}

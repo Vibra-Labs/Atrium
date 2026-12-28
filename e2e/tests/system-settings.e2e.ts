@@ -1,34 +1,40 @@
 import { test, expect } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { getCsrfToken } from "./helpers";
 
+/** The crash-report question waits until the getting-started checklist is finished or dismissed. */
+async function openDashboardPastChecklist(page: Page): Promise<void> {
+  await page.goto("/dashboard");
+  const checklist: Locator = page.getByTestId("getting-started");
+  await expect(checklist.or(page.getByText(/help improve atrium/i)).first()).toBeVisible();
+  if (!(await checklist.isVisible())) return;
+  const saved = page.waitForResponse((r) => r.url().includes("/api/dashboard-layout") && r.request().method() === "PUT");
+  await checklist.getByRole("button", { name: "Dismiss getting started" }).click();
+  expect((await saved).ok()).toBe(true);
+  await page.reload();
+}
+
 test.describe("System Settings", () => {
-  test("general settings page loads", async ({ page }) => {
+  test("the old General page opens Company and branding", async ({ page }) => {
     await page.goto("/dashboard/settings/workspace");
-    await expect(page.getByRole("heading", { name: /^email$/i })).toBeVisible();
+    await expect(page).toHaveURL(/\/dashboard\/settings\/branding$/);
+    await expect(page.getByRole("heading", { level: 1, name: "Company and branding" })).toBeVisible();
   });
 
   test("shows email configuration section", async ({ page }) => {
-    await page.goto("/dashboard/settings/workspace");
+    await page.goto("/dashboard/settings/email");
     await expect(page.getByRole("heading", { name: /^email$/i })).toBeVisible();
     await expect(page.getByText(/email provider/i)).toBeVisible();
   });
 
   test("shows file settings section", async ({ page }) => {
-    await page.goto("/dashboard/settings/workspace");
+    await page.goto("/dashboard/settings/advanced");
     await expect(page.getByRole("heading", { name: /^files$/i })).toBeVisible();
     await expect(page.getByText(/maximum file size/i)).toBeVisible();
   });
 
-  test("settings subnav has General link", async ({ page }) => {
-    await page.goto("/dashboard/settings/team");
-    const workspaceLink = page.getByRole("link", { name: /^general$/i });
-    await expect(workspaceLink).toBeVisible();
-    await workspaceLink.click();
-    await expect(page).toHaveURL(/\/dashboard\/settings\/workspace/);
-  });
-
   test("email provider selector works", async ({ page }) => {
-    await page.goto("/dashboard/settings/workspace");
+    await page.goto("/dashboard/settings/email");
 
     const select = page.locator("select").first();
     await expect(select).toBeVisible();
@@ -40,7 +46,7 @@ test.describe("System Settings", () => {
 
     await select.selectOption("smtp");
     await expect(page.getByText(/smtp host/i)).toBeVisible();
-    await expect(page.getByText("Port", { exact: true })).toBeVisible();
+    await expect(page.getByLabel("Port", { exact: true })).toBeVisible();
     await expect(page.getByText("Username", { exact: true })).toBeVisible();
     await expect(page.getByText("Password", { exact: true })).toBeVisible();
 
@@ -50,7 +56,7 @@ test.describe("System Settings", () => {
   });
 
   test("SMTP security dropdown sets the usual port and keeps a port typed by hand", async ({ page }) => {
-    await page.goto("/dashboard/settings/workspace");
+    await page.goto("/dashboard/settings/email");
     await page.locator("select").first().selectOption("smtp");
 
     const security = page.getByLabel("Security");
@@ -71,25 +77,30 @@ test.describe("System Settings", () => {
     await expect(port).toHaveValue("2465");
   });
 
-  test("save settings button exists and is clickable", async ({ page }) => {
-    await page.goto("/dashboard/settings/workspace");
-    await expect(page.getByText(/maximum file size/i)).toBeVisible();
-    const saveButton = page.getByRole("button", { name: /^save$/i }).first();
-    await expect(saveButton).toBeVisible();
-  });
-
-  test("can update max file size", async ({ page }) => {
-    await page.goto("/dashboard/settings/workspace");
-    const slider = page.locator('input[type="range"]');
+  test("can update max file size", async ({ page, request }) => {
+    await page.goto("/dashboard/settings/advanced");
+    const slider = page.getByLabel(/maximum file size/i);
     await expect(slider).toBeVisible();
-
-    const value = await slider.inputValue();
+    const value: string = await slider.inputValue();
     expect(parseInt(value, 10)).toBeGreaterThanOrEqual(1);
     expect(parseInt(value, 10)).toBeLessThanOrEqual(500);
+
+    await slider.focus();
+    await page.keyboard.press("ArrowRight");
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(page.getByText("Changes saved")).toBeVisible();
+    const saved = await (await request.get("http://localhost:3001/api/settings")).json();
+    expect(saved.maxFileSizeMb).toBe(parseInt(value, 10) + 1);
+
+    // Put it back so other tests see the default.
+    await slider.focus();
+    await page.keyboard.press("ArrowLeft");
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(page.getByRole("button", { name: "Save changes" })).toHaveCount(0);
   });
 
   test("test email button appears when provider is selected", async ({ page }) => {
-    await page.goto("/dashboard/settings/workspace");
+    await page.goto("/dashboard/settings/email");
 
     await expect(
       page.getByRole("button", { name: /send test email/i }),
@@ -102,34 +113,25 @@ test.describe("System Settings", () => {
   });
 
   test("settings API returns data", async ({ page }) => {
-    await page.goto("/dashboard/settings/workspace");
-
-    await expect(page.getByText("Loading...").first()).not.toBeVisible({ timeout: 5000 });
+    await page.goto("/dashboard/settings/advanced");
 
     await expect(page.locator('input[type="range"]')).toBeVisible();
   });
 
-  test("can save settings without errors", async ({ page }) => {
-    await page.goto("/dashboard/settings/workspace");
-    await expect(page.getByText("Loading...").first()).not.toBeVisible({ timeout: 5000 });
-    await expect(page.locator('input[type="range"]')).toBeVisible();
+  test("can save email settings without errors", async ({ page, request }) => {
+    await page.goto("/dashboard/settings/email");
+    await page.getByLabel("From email").fill("studio@example.com");
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(page.getByText("Changes saved")).toBeVisible();
+    expect((await (await request.get("http://localhost:3001/api/settings")).json()).emailFrom).toBe("studio@example.com");
 
-    // The workspace page renders both Branding and General sections, each with
-    // its own Save button. Scope to the General section's form (uniquely
-    // identified by the "Files" heading) so we don't click Branding's Save.
-    await page
-      .locator("form")
-      .filter({ has: page.getByRole("heading", { name: /^files$/i }) })
-      .getByRole("button", { name: /^save$/i })
-      .click();
-
-    await expect(page.getByText(/configuration saved/i)).toBeVisible({ timeout: 5000 });
+    await page.getByLabel("From email").fill("");
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(page.getByRole("button", { name: "Save changes" })).toHaveCount(0);
   });
 
   test("shows error reporting section", async ({ page }) => {
-    await page.goto("/dashboard/settings/workspace");
-    await expect(page.getByText("Loading...").first()).not.toBeVisible({ timeout: 5000 });
-
+    await page.goto("/dashboard/settings/advanced");
     await expect(page.getByRole("heading", { name: /error reporting/i })).toBeVisible();
     await expect(
       page.locator("section").filter({ hasText: /error reporting/i }).getByText(/share anonymous crash reports/i)
@@ -137,18 +139,16 @@ test.describe("System Settings", () => {
   });
 
   test("can toggle error reporting on and off", async ({ page }) => {
-    await page.goto("/dashboard/settings/workspace");
-    await expect(page.getByText("Loading...").first()).not.toBeVisible({ timeout: 5000 });
-
-    const checkbox = page.locator('section:has(h2:text-is("Error Reporting")) input[type="checkbox"]');
+    await page.goto("/dashboard/settings/advanced");
+    const checkbox = page.locator('section:has(h2:text-is("Error reporting")) input[type="checkbox"]');
     await expect(checkbox).toBeVisible();
 
     const initial = await checkbox.isChecked();
     await checkbox.click();
-    await expect(page.getByText(initial ? /error reporting disabled/i : /error reporting enabled/i)).toBeVisible({ timeout: 5000 });
+    await expect(page.getByText(initial ? /error reporting turned off/i : /error reporting turned on/i)).toBeVisible({ timeout: 5000 });
 
     await checkbox.click();
-    await expect(page.getByText(initial ? /error reporting enabled/i : /error reporting disabled/i)).toBeVisible({ timeout: 5000 });
+    await expect(page.getByText(initial ? /error reporting turned on/i : /error reporting turned off/i)).toBeVisible({ timeout: 5000 });
   });
 
   test("telemetry consent banner appears when preference not yet set", async ({ page, request }) => {
@@ -158,7 +158,7 @@ test.describe("System Settings", () => {
       headers: { "x-csrf-token": csrfToken },
     });
 
-    await page.goto("/dashboard");
+    await openDashboardPastChecklist(page);
     await expect(page.getByText(/help improve atrium/i)).toBeVisible({ timeout: 5000 });
     await expect(page.getByRole("button", { name: /share anonymously/i })).toBeVisible();
     await expect(page.getByRole("button", { name: /no thanks/i })).toBeVisible();
@@ -171,7 +171,7 @@ test.describe("System Settings", () => {
       headers: { "x-csrf-token": csrfToken },
     });
 
-    await page.goto("/dashboard");
+    await openDashboardPastChecklist(page);
     await page.getByRole("button", { name: /share anonymously/i }).click();
     await expect(page.getByText(/help improve atrium/i)).not.toBeVisible({ timeout: 5000 });
   });
@@ -183,7 +183,7 @@ test.describe("System Settings", () => {
       headers: { "x-csrf-token": csrfToken },
     });
 
-    await page.goto("/dashboard");
+    await openDashboardPastChecklist(page);
     await page.getByRole("button", { name: /no thanks/i }).click();
     await expect(page.getByText(/help improve atrium/i)).not.toBeVisible({ timeout: 5000 });
   });

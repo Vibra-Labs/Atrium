@@ -31,7 +31,7 @@ async function skipEmailStepIfPresent(page: Page) {
 
 /**
  * Helper: sign up a fresh user and navigate to the setup wizard.
- * Returns after the "Organization Profile" step heading is visible.
+ * Returns after the "Workspace Profile" step heading is visible.
  */
 async function signupAndNavigateToSetup(
   page: Page,
@@ -62,7 +62,7 @@ async function signupAndNavigateToSetup(
   }
 
   await expect(
-    page.getByRole("heading", { name: /organization profile/i }),
+    page.getByRole("heading", { name: /workspace profile/i }),
   ).toBeVisible({ timeout: 10000 });
 
   return { email, password };
@@ -137,9 +137,9 @@ test.describe("Setup Wizard", () => {
       page.getByRole("heading", { name: /welcome to atrium/i }),
     ).toBeVisible({ timeout: 10000 });
 
-    // Verify step 1 (Organization Profile) is shown
+    // Verify step 1 (Workspace Profile) is shown
     await expect(
-      page.getByRole("heading", { name: /organization profile/i }),
+      page.getByRole("heading", { name: /workspace profile/i }),
     ).toBeVisible();
 
     // Verify org name is pre-filled
@@ -233,7 +233,7 @@ test.describe("Setup Wizard", () => {
 
     // Should return to step 1
     await expect(
-      page.getByRole("heading", { name: /organization profile/i }),
+      page.getByRole("heading", { name: /workspace profile/i }),
     ).toBeVisible({ timeout: 5000 });
 
     await context.close();
@@ -315,7 +315,7 @@ test.describe("Setup Wizard", () => {
     ).toBeVisible({ timeout: 10000 });
 
     // Verify step labels are present (visible on desktop)
-    await expect(page.getByText("Organization", { exact: true })).toBeVisible();
+    await expect(page.getByText("Workspace", { exact: true })).toBeVisible();
     // The "Email" step may not be present if RESEND_API_KEY is configured
     await expect(page.getByText("Complete", { exact: true })).toBeVisible();
 

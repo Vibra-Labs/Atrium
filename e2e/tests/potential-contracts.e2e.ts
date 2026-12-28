@@ -174,7 +174,7 @@ test.describe("Potential contracts", () => {
       await route.continue();
     });
     await page.goto(`${WEB}/dashboard/projects/${id}`);
-    await page.getByRole("button", { name: "Won" }).click();
+    await page.getByRole("button", { name: "Won", exact: true }).click();
     release();
     await expect(page.getByRole("dialog").locator("#won-status")).toHaveValue("in_progress", { timeout: 10000 });
     // A new person typed here is the client, not a lead.
@@ -188,7 +188,7 @@ test.describe("Potential contracts", () => {
     const { context, page } = await createOwner(browser, "pc-nocontact");
     const id = await createPotential(page, "No client yet");
     await page.goto(`${WEB}/dashboard/projects/${id}`);
-    await page.getByRole("button", { name: "Won" }).click();
+    await page.getByRole("button", { name: "Won", exact: true }).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog.locator("#won-status")).toHaveValue("in_progress", { timeout: 10000 });
     // A typed name that wasn't picked or added holds the win, so it isn't dropped by accident.
@@ -297,7 +297,7 @@ test.describe("Potential contracts", () => {
     expect(link.ok()).toBe(true);
 
     await env.owner.goto(`${WEB}/dashboard/projects/${id}`);
-    await env.owner.getByRole("button", { name: "Won" }).click();
+    await env.owner.getByRole("button", { name: "Won", exact: true }).click();
     const dialog = env.owner.getByRole("dialog");
     await dialog.getByLabel(/Give portal access now/).check();
     await dialog.getByRole("button", { name: "Mark won" }).click();
@@ -341,7 +341,7 @@ test.describe("Potential contracts", () => {
     await env.owner.request.post(`${API}/contacts/${contactId}/projects/${id}`, { headers: env.ownerHeaders });
 
     await env.owner.goto(`${WEB}/dashboard/projects/${id}`);
-    await env.owner.getByRole("button", { name: "Won" }).click();
+    await env.owner.getByRole("button", { name: "Won", exact: true }).click();
     const dialog = env.owner.getByRole("dialog");
     await expect(dialog.getByLabel(/Give portal access now/)).not.toBeChecked();
     await expect(dialog).toContainText("They'll see this project in their portal");
@@ -373,7 +373,7 @@ test.describe("Potential contracts", () => {
     expect(before.find((i: { email: string }) => i.email === email)).toBeFalsy();
 
     // Win with "Invite to the portal now".
-    await page.getByRole("button", { name: "Won" }).click();
+    await page.getByRole("button", { name: "Won", exact: true }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel(/Invite to the portal now/).check();
     await dialog.getByRole("button", { name: "Mark won" }).click();

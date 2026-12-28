@@ -94,7 +94,7 @@ export class WeeklyReminderTask {
       const html: string = await this.renderer.render(
         WeeklyUpdateReminderEmail({
           organizationName,
-          settingsUrl: `${webUrl}/dashboard/settings/account#notifications`,
+          settingsUrl: `${webUrl}/dashboard/settings/notifications`,
           projects: due.map((p) => ({
             name: p.projectName,
             lastUpdate: p.lastUpdateAt

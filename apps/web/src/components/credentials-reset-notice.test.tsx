@@ -6,8 +6,8 @@ describe("passwordSettingsHref", () => {
   it("points portal clients and staff at the page where they can set a password", () => {
     expect(passwordSettingsHref("/portal")).toBe("/portal/settings");
     expect(passwordSettingsHref("/portal/projects/p1")).toBe("/portal/settings");
-    expect(passwordSettingsHref("/dashboard")).toBe("/dashboard/settings/account");
-    expect(passwordSettingsHref("/dashboard/projects")).toBe("/dashboard/settings/account");
+    expect(passwordSettingsHref("/dashboard")).toBe("/dashboard/settings/security");
+    expect(passwordSettingsHref("/dashboard/projects")).toBe("/dashboard/settings/security");
   });
 
   it("waits off those surfaces (accept-invite, login)", () => {
@@ -29,9 +29,9 @@ describe("CredentialsResetBanner", () => {
 
   it("names the dashboard page the link opens", () => {
     const html: string = renderToStaticMarkup(
-      <CredentialsResetBanner href="/dashboard/settings/account" onDismiss={() => undefined} />,
+      <CredentialsResetBanner href="/dashboard/settings/security" onDismiss={() => undefined} />,
     );
-    expect(html).toContain('href="/dashboard/settings/account"');
-    expect(html).toContain("Settings → Account");
+    expect(html).toContain('href="/dashboard/settings/security"');
+    expect(html).toContain("Settings → Sign-in and security");
   });
 });

@@ -5,6 +5,7 @@ import { ArrowLeft, ArrowRight, ChevronDown, Pencil, Plus, Trash2, Trophy } from
 import { MAX_PURSUIT_PIPELINES, MAX_PURSUIT_STAGES } from "@atrium/shared";
 import { apiFetch } from "@/lib/api";
 import { invalidate } from "@/lib/cached";
+import { SettingsLoading } from "@/components/settings-ui";
 import { useToast } from "@/components/toast";
 import { StageTracker, TrackerDot } from "@/components/stage-tracker";
 import type { TrackerStep } from "@/components/stage-tracker";
@@ -12,7 +13,7 @@ import { PIPELINES_PATH, pipelineFor, stagesFor, usePipelines } from "@/lib/purs
 import type { Pipeline, PipelineStage } from "@/lib/pursuit";
 
 const inputClass =
-  "px-2 py-1 border border-[var(--border)] rounded-md bg-[var(--background)] text-xs outline-none focus:ring-1 focus:ring-[var(--primary)]";
+  "control-sm px-2 border border-[var(--border)] rounded-md bg-[var(--background)] text-xs outline-none focus:ring-1 focus:ring-[var(--primary)]";
 const menuClass =
   "absolute top-full mt-1 w-40 bg-[var(--background)] border border-[var(--border)] rounded-lg shadow-lg z-20 overflow-hidden py-1 flex flex-col";
 const menuItem =
@@ -23,7 +24,7 @@ type Target = { kind: "pipeline" | "stage"; id: string };
 type Deleting = Target & { name: string; options: { id: string; name: string }[] };
 
 /**
- * Settings → Workspace: the workspace's pipelines, each shown as a tracker of its stages.
+ * The workspace's pipelines, each shown as a tracker of its stages.
  * Like Linear's workflow settings, everything is edited in place: click a pipeline or a stage for its menu.
  */
 export function PipelineStagesSection(): React.ReactElement {
@@ -250,14 +251,7 @@ export function PipelineStagesSection(): React.ReactElement {
 
   return (
     <div className="space-y-4">
-      <div>
-        <h2 className="text-base font-semibold">Pipelines</h2>
-        <p className="text-sm text-[var(--muted-foreground)] mt-0.5 max-w-xl">
-          The steps a potential contract moves through before it&apos;s won or lost. Set up a pipeline for each kind of
-          work; new contracts start in the first one. Click a pipeline or a stage to rename, move or delete it.
-        </p>
-      </div>
-
+      {!pipelines && <SettingsLoading className="h-28" />}
       {pipelines && pipeline && (
         <div ref={editorRef} className="space-y-4">
           <div className="flex flex-wrap items-center gap-2">
@@ -338,7 +332,8 @@ export function PipelineStagesSection(): React.ReactElement {
                     step.label,
                     i,
                     stages.length,
-                    "left-0 sm:left-1/2 sm:-translate-x-1/2",
+                    // Centered, the first stage's menu would be cut off at the left edge.
+                    i === 0 ? "left-0" : "left-0 sm:left-1/2 sm:-translate-x-1/2",
                   );
                 }}
                 end={

@@ -32,12 +32,12 @@ test.describe.serial("Email preferences", () => {
     expect(await res.json()).toEqual({ weeklyUpdateReminders: true, mondayDigest: false, scheduledEmailsPausedAt: null });
   });
 
-  test("each email can be turned off from account settings and stays off", async ({ page, request }) => {
+  test("each email can be turned off from Notifications and stays off", async ({ page, request }) => {
     await page.request.put(`${API}/email-preferences`, {
       data: { weeklyUpdateReminders: true, mondayDigest: true },
       headers: { "x-csrf-token": getCsrfToken() },
     });
-    await page.goto("/dashboard/settings/account#notifications");
+    await page.goto("/dashboard/settings/notifications");
     const monday = page.getByRole("checkbox", { name: /monday digest/i });
     const friday = page.getByRole("checkbox", { name: /friday reminder to send client updates/i });
     await expect(monday).toBeChecked({ timeout: 15000 });
@@ -56,5 +56,16 @@ test.describe.serial("Email preferences", () => {
       mondayDigest: false,
       scheduledEmailsPausedAt: null,
     });
+  });
+
+  test("they moved out of Profile, and links in older emails still find them", async ({ page }) => {
+    await page.goto("/dashboard/settings/account");
+    await expect(page.getByRole("heading", { name: "Danger zone" })).toBeVisible({ timeout: 15000 });
+    await expect(page.getByRole("checkbox", { name: /monday digest/i })).toHaveCount(0);
+
+    await page.goto("/dashboard");
+    await page.goto("/dashboard/settings/account#notifications");
+    await expect(page).toHaveURL(/\/dashboard\/settings\/notifications$/, { timeout: 15000 });
+    await expect(page.getByRole("checkbox", { name: /monday digest/i })).toBeVisible();
   });
 });

@@ -3,8 +3,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { setWorkspaceCurrency } from "@/lib/app-config";
+import { Field, SettingsLoading, inputClass, sectionClass } from "@/components/settings-ui";
 import { useToast } from "@/components/toast";
 import { STRIPE_CURRENCIES } from "@atrium/shared";
+import { useUnsavedPart } from "../unsaved-changes";
 
 interface CurrencySetting {
   currency: string;
@@ -24,10 +26,9 @@ function currencyName(code: string): string {
 
 /** The currency new invoices are issued in. Owners and admins can change it. */
 export function CurrencySection(): React.ReactElement {
-  const { success, error: showError } = useToast();
+  const { error: showError } = useToast();
   const [setting, setSetting] = useState<CurrencySetting | null>(null);
   const [selected, setSelected] = useState<string>("");
-  const [saving, setSaving] = useState<boolean>(false);
 
   const options: string[] = useMemo((): string[] => {
     const rest: string[] = STRIPE_CURRENCIES.filter((c: string) => !COMMON.includes(c));
@@ -46,59 +47,53 @@ export function CurrencySection(): React.ReactElement {
       });
   }, [showError]);
 
-  const handleSave = async (): Promise<void> => {
-    setSaving(true);
-    try {
-      const saved: CurrencySetting = await apiFetch<CurrencySetting>("/payments/currency", {
-        method: "PUT",
-        body: JSON.stringify({ currency: selected }),
-      });
-      setSetting(saved);
-      setWorkspaceCurrency(saved.currency);
-      success(`New invoices will be in ${saved.currency.toUpperCase()}`);
-    } catch (err) {
-      console.error("Failed to save the workspace currency", err);
-      showError(err instanceof Error ? err.message : "Failed to save the currency");
-    } finally {
-      setSaving(false);
-    }
+  const save = async (): Promise<void> => {
+    const saved: CurrencySetting = await apiFetch<CurrencySetting>("/payments/currency", {
+      method: "PUT",
+      body: JSON.stringify({ currency: selected }),
+    });
+    setSetting(saved);
+    setWorkspaceCurrency(saved.currency);
   };
 
-  if (!setting) {
-    return <div className="h-16 bg-[var(--muted)] rounded-lg animate-pulse" />;
-  }
+  useUnsavedPart({
+    dirty: setting !== null && selected !== setting.currency,
+    label: "currency",
+    save,
+    discard: () => setSelected(setting?.currency ?? ""),
+  });
 
   return (
-    <div className="space-y-2" data-testid="currency-section">
-      <label htmlFor="workspace-currency" className="text-sm font-medium">
-        Currency
-      </label>
-      <div className="flex gap-2">
-        <select
+    <section className={sectionClass} data-testid="currency-section">
+      {setting ? (
+        <Field
           id="workspace-currency"
-          value={selected}
-          onChange={(e) => setSelected(e.target.value)}
-          className="flex-1 min-w-0 px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)] text-sm"
+          label="Currency"
+          hint={
+            <>
+              Applies to new invoices. Existing invoices keep their currency. Bank transfer (ACH) is only offered on USD
+              invoices.
+              {setting.currency !== setting.defaultCurrency &&
+                ` This server's default is ${setting.defaultCurrency.toUpperCase()}.`}
+            </>
+          }
         >
-          {options.map((code: string) => (
-            <option key={code} value={code}>
-              {code.toUpperCase()} · {currencyName(code)}
-            </option>
-          ))}
-        </select>
-        <button
-          type="button"
-          onClick={handleSave}
-          disabled={saving || selected === setting.currency}
-          className="px-4 py-2 bg-[var(--primary)] text-white rounded-lg text-sm font-medium hover:opacity-90 transition-opacity disabled:opacity-50"
-        >
-          {saving ? "Saving..." : "Save"}
-        </button>
-      </div>
-      <p className="text-xs text-[var(--muted-foreground)]">
-        Applies to new invoices. Existing invoices keep their currency. Bank transfer (ACH) is only offered on USD invoices.
-        {setting.currency !== setting.defaultCurrency && ` This server's default is ${setting.defaultCurrency.toUpperCase()}.`}
-      </p>
-    </div>
+          <select
+            id="workspace-currency"
+            value={selected}
+            onChange={(e) => setSelected(e.target.value)}
+            className={inputClass}
+          >
+            {options.map((code: string) => (
+              <option key={code} value={code}>
+                {code.toUpperCase()} · {currencyName(code)}
+              </option>
+            ))}
+          </select>
+        </Field>
+      ) : (
+        <SettingsLoading className="h-24" />
+      )}
+    </section>
   );
 }

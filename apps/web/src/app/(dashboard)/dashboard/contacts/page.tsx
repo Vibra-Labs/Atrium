@@ -259,7 +259,7 @@ export default function ContactsPage() {
   }
 
   const filterGroups: FilterGroup[] = [
-    { key: "labelId", label: "Tag", options: (labels ?? []).map((l) => ({ value: l.id, label: l.name })) },
+    { key: "labelId", label: "Label", options: (labels ?? []).map((l) => ({ value: l.id, label: l.name })) },
     { key: "leadSourceId", label: "Source", options: (sources ?? []).map((s) => ({ value: s.id, label: s.name })) },
     {
       key: "rating",

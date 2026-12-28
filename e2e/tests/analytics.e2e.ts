@@ -269,7 +269,7 @@ async function createDeal(page: Page, contactId: string): Promise<string> {
 /** Marks the deal won with portal access, which sends the client an invite. */
 async function winWithInvite(page: Page, projectId: string, email: string): Promise<void> {
   await page.goto(`/dashboard/projects/${projectId}`);
-  await page.getByRole("button", { name: "Won" }).click();
+  await page.getByRole("button", { name: "Won", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel(/Invite to the portal now/).check();
   await dialog.getByRole("button", { name: "Mark won" }).click();
@@ -353,8 +353,8 @@ test.describe("Plan checkout events", () => {
     await expect
       .poll(async () => checkoutEvents(await trackedEvents(page)))
       .toEqual([{ name: "plan_checkout_completed", data: { plan: "pro", source: "offer" } }]);
-    // The query is cleared, so a refresh can't count it again.
-    await expect(page).toHaveURL(/\/dashboard\/settings\/billing$/);
+    // The query is cleared, so a refresh can't count it again. Without billing, the page moves on to Client payments.
+    await expect(page).toHaveURL(/\/dashboard\/settings\/(billing|payments)$/);
 
     await page.reload({ waitUntil: "networkidle" });
     expect(checkoutEvents(await trackedEvents(page))).toEqual([]);

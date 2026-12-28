@@ -9,10 +9,10 @@ import { StepEmailConfig } from "./step-email-config";
 import { StepFirstProject } from "./step-first-project";
 import { StepInviteClient } from "./step-invite-client";
 import { StepComplete } from "./step-complete";
-import { OrgSwitcher, type SwitchableOrg } from "@/components/org-switcher";
+import { WorkspaceMenu, type SwitchableOrg } from "@/components/workspace-menu";
 
 const ALL_STEPS = [
-  { key: "org", label: "Organization" },
+  { key: "org", label: "Workspace" },
   { key: "email", label: "Email" },
   { key: "project", label: "First Project" },
   { key: "invite", label: "Invite Client" },
@@ -25,7 +25,7 @@ function SetupWizardContent() {
   const [orgName, setOrgName] = useState("");
   const [loading, setLoading] = useState(true);
   const [emailPreConfigured, setEmailPreConfigured] = useState(false);
-  // The wizard also runs for a second organization created from settings, and
+  // The wizard also runs for a second workspace created from settings, and
   // "Welcome to Atrium" is wrong the second time around. Held as null until
   // known so the first-run wording doesn't flash for a second-org user.
   const [isFirstOrg, setIsFirstOrg] = useState<boolean | null>(null);
@@ -54,7 +54,7 @@ function SetupWizardContent() {
       // No active workspace is a 401 here, not an error worth losing the org list over.
       apiFetch<{ id: string }>("/organization/current").catch((err: unknown) => {
         if (!(err instanceof ApiError && err.status === 401)) {
-          console.error("Failed to load the active organization", err);
+          console.error("Failed to load the active workspace", err);
         }
         return null;
       }),
@@ -67,7 +67,7 @@ function SetupWizardContent() {
       })
       .catch((err) => {
         // Non-fatal: fall back to the first-run wording.
-        console.error("Failed to load organizations", err);
+        console.error("Failed to load workspaces", err);
         setIsFirstOrg(true);
       });
   }, []);
@@ -151,12 +151,12 @@ function SetupWizardContent() {
               <h1 className="text-2xl font-bold">
                 {isFirstOrg
                   ? "Welcome to Atrium"
-                  : `Set up ${orgName || "your new organization"}`}
+                  : `Set up ${orgName || "your new workspace"}`}
               </h1>
               <p className="text-[var(--muted-foreground)] mt-1">
                 {isFirstOrg
                   ? "Let's get your client portal set up in a few quick steps."
-                  : "A few quick steps to get this organization ready."}
+                  : "A few quick steps to get this workspace ready."}
               </p>
             </>
           )}
@@ -166,7 +166,7 @@ function SetupWizardContent() {
             switcher is the way out: pick an org that is already set up. */}
         {orgs.length > 1 && (
           <div className="shrink-0 w-56">
-            <OrgSwitcher
+            <WorkspaceMenu
               orgs={orgs}
               activeOrgId={activeOrgId}
               orgName={orgName || null}

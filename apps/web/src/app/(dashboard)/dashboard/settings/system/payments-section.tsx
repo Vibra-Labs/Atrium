@@ -2,10 +2,22 @@
 
 import { useEffect, useState, useRef } from "react";
 import { apiFetch } from "@/lib/api";
+import {
+  Field,
+  SectionHeading,
+  SettingsLoading,
+  SettingsSection,
+  dangerOutlineButton,
+  inputClass,
+  primaryButton,
+  sectionClass,
+} from "@/components/settings-ui";
+import { useConfirm } from "@/components/confirm-modal";
 import { useToast } from "@/components/toast";
+import { useUnsavedPart } from "../unsaved-changes";
 import { usePlanFeatures, useIsTrialing } from "@/lib/plan-features";
 import { ProBadge, UpgradeLink, TrialTag } from "@/components/pro-badge";
-import { ExternalLink, Unlink, Key, ChevronDown } from "lucide-react";
+import { ExternalLink, Unlink, ChevronDown } from "lucide-react";
 
 interface PaymentStatus {
   mode: "direct" | "connect";
@@ -13,6 +25,8 @@ interface PaymentStatus {
   livemode: boolean;
   paymentMethods: string[];
 }
+
+const TITLE = "Online payments";
 
 const DISCONNECTED: PaymentStatus = { mode: "direct", enabled: false, livemode: false, paymentMethods: ["card"] };
 
@@ -36,11 +50,12 @@ export function PaymentsSection() {
   const [connecting, setConnecting] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
   const [secretKey, setSecretKey] = useState("");
+  const [savedMethods, setSavedMethods] = useState<string[]>(["card"]);
   const [selectedMethods, setSelectedMethods] = useState<string[]>(["card"]);
-  const [savingMethods, setSavingMethods] = useState(false);
   const [availableMethods, setAvailableMethods] = useState<{ id: string; active: boolean }[]>([]);
   const [showMethods, setShowMethods] = useState(false);
   const { success, error: showError, info } = useToast();
+  const confirm = useConfirm();
   const planFeatures = usePlanFeatures();
   const isTrialing: boolean = useIsTrialing();
   const connectTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -49,9 +64,14 @@ export function PaymentsSection() {
     apiFetch<PaymentStatus>("/payments/status")
       .then((data) => {
         setStatus(data);
-        setSelectedMethods(data.paymentMethods?.length > 0 ? data.paymentMethods : ["card"]);
+        const methods: string[] = data.paymentMethods?.length > 0 ? data.paymentMethods : ["card"];
+        setSavedMethods(methods);
+        setSelectedMethods(methods);
       })
-      .catch(() => setStatus(DISCONNECTED))
+      .catch((err: unknown) => {
+        console.error("Failed to load payment status", err);
+        setStatus(DISCONNECTED);
+      })
       .finally(() => setLoading(false));
   }, []);
 
@@ -109,6 +129,7 @@ export function PaymentsSection() {
       setStatus({ mode: "direct", enabled: true, livemode: res.livemode, paymentMethods: ["card"] });
       success("Stripe key saved. Webhook registered automatically.");
     } catch (err) {
+      console.error("Failed to save Stripe key", err);
       showError(err instanceof Error ? err.message : "Failed to save Stripe key");
     } finally {
       setSaving(false);
@@ -116,15 +137,20 @@ export function PaymentsSection() {
   };
 
   const handleRemoveKey = async () => {
-    if (!confirm("Remove your Stripe key? Clients will no longer be able to pay invoices online.")) {
-      return;
-    }
+    const ok: boolean = await confirm({
+      title: "Remove Stripe key",
+      message: "Clients will no longer be able to pay invoices online.",
+      confirmLabel: "Remove",
+      variant: "danger",
+    });
+    if (!ok) return;
     setDisconnecting(true);
     try {
       await apiFetch("/payments/direct/remove-key", { method: "POST" });
       setStatus(DISCONNECTED);
       success("Stripe key removed");
     } catch (err) {
+      console.error("Failed to remove key", err);
       showError(err instanceof Error ? err.message : "Failed to remove key");
     } finally {
       setDisconnecting(false);
@@ -147,69 +173,81 @@ export function PaymentsSection() {
       }, 15000);
       window.location.href = res.url;
     } catch (err) {
+      console.error("Failed to start Stripe Connect", err);
       showError(err instanceof Error ? err.message : "Failed to start Stripe Connect");
       setConnecting(false);
     }
   };
 
   const handleDisconnect = async () => {
-    if (!confirm("Disconnect your Stripe account? Clients will no longer be able to pay invoices online.")) {
-      return;
-    }
+    const ok: boolean = await confirm({
+      title: "Disconnect Stripe",
+      message: "Clients will no longer be able to pay invoices online.",
+      confirmLabel: "Disconnect",
+      variant: "danger",
+    });
+    if (!ok) return;
     setDisconnecting(true);
     try {
       await apiFetch("/payments/connect/disconnect", { method: "POST" });
       setStatus({ ...DISCONNECTED, mode: "connect" });
       success("Stripe account disconnected");
     } catch (err) {
+      console.error("Failed to disconnect", err);
       showError(err instanceof Error ? err.message : "Failed to disconnect");
     } finally {
       setDisconnecting(false);
     }
   };
 
-  const handleSavePaymentMethods = async () => {
-    setSavingMethods(true);
-    try {
+  useUnsavedPart({
+    // The order they were ticked in doesn't matter.
+    dirty: [...selectedMethods].sort().join() !== [...savedMethods].sort().join(),
+    label: "payment methods",
+    save: async () => {
       await apiFetch("/payments/payment-methods", {
         method: "POST",
         body: JSON.stringify({ paymentMethods: selectedMethods }),
       });
-      success("Payment methods saved");
-    } catch (err) {
-      showError(err instanceof Error ? err.message : "Failed to save payment methods");
-    } finally {
-      setSavingMethods(false);
-    }
-  };
+      setSavedMethods(selectedMethods);
+    },
+    discard: () => setSelectedMethods(savedMethods),
+  });
 
   if (loading || !planFeatures) {
-    return <div className="h-24 bg-[var(--muted)] rounded-lg animate-pulse" />;
+    return (
+      <SettingsSection title={TITLE}>
+        <SettingsLoading className="h-36" />
+      </SettingsSection>
+    );
   }
 
   // Free plan with nothing connected: online payments are a Pro feature
   if (!planFeatures.online_payments && !status?.enabled) {
     return (
-      <div className="p-4 border border-[var(--border)] rounded-lg space-y-2" data-testid="payments-locked">
+      <section className={sectionClass} data-testid="payments-locked">
         <div className="flex items-center gap-2">
-          <span className="text-sm font-medium">Let clients pay invoices online</span>
+          <SectionHeading title={TITLE} />
           <ProBadge />
         </div>
         <p className="text-sm text-[var(--muted-foreground)]">
           Connect Stripe so clients can pay by card or bank transfer from the portal.
         </p>
         <UpgradeLink reason="online-payments" />
-      </div>
+      </section>
     );
   }
 
   // ── Connected state (either mode) ──
   if (status?.enabled) {
     return (
-      <div className="space-y-3">
+      <SettingsSection
+        title={TITLE}
+        intro="Clients can pay invoices directly from the portal. Payments go to your Stripe account."
+      >
         {isTrialing && <TrialTag />}
         {!planFeatures.online_payments && (
-          <p className="text-sm text-amber-600" data-testid="payments-paused">
+          <p className="text-sm text-amber-700 dark:text-amber-400" data-testid="payments-paused">
             Online payments are paused on the Free plan. Clients won&apos;t see a pay button until you upgrade.{" "}
             <UpgradeLink reason="online-payments" />
           </p>
@@ -231,14 +269,11 @@ export function PaymentsSection() {
           </span>
         </div>
         {!status.livemode && (
-          <p className="text-xs text-yellow-600">
+          <p className="text-xs text-amber-700 dark:text-amber-400">
             Clients cannot submit real payments in test mode. Use a live Stripe key to accept real payments.
           </p>
         )}
-        <p className="text-xs text-[var(--muted-foreground)]">
-          Clients can pay invoices directly from the portal. Payments go to your Stripe account.
-        </p>
-        <div className="pt-4 border-t border-[var(--border)]">
+        <div>
           <button
             type="button"
             onClick={() => setShowMethods((v) => !v)}
@@ -280,7 +315,7 @@ export function PaymentsSection() {
                             if (e.target.checked) setSelectedMethods((prev) => [...prev, m.id]);
                             else setSelectedMethods((prev) => prev.filter((x) => x !== m.id));
                           }}
-                          className="mt-0.5 h-4 w-4 rounded border-[var(--border)] accent-[var(--primary)]"
+                          className="mt-1"
                         />
                         <span className="flex-1">
                           <span className="flex items-center justify-between">
@@ -326,14 +361,6 @@ export function PaymentsSection() {
                       </label>
                     );
                   })}
-                  <button
-                    type="button"
-                    onClick={handleSavePaymentMethods}
-                    disabled={savingMethods}
-                    className="px-3 py-1.5 text-sm bg-[var(--primary)] text-white rounded-lg hover:opacity-90 disabled:opacity-50 transition-opacity"
-                  >
-                    {savingMethods ? "Saving..." : "Save methods"}
-                  </button>
                 </>
               )}
             </div>
@@ -343,77 +370,82 @@ export function PaymentsSection() {
           type="button"
           onClick={status.mode === "connect" ? handleDisconnect : handleRemoveKey}
           disabled={disconnecting}
-          className="flex items-center gap-2 px-3 py-2 text-sm text-red-600 border border-red-200 rounded-lg hover:bg-red-50 transition-colors"
+          className={dangerOutlineButton}
         >
-          <Unlink size={14} />
+          <Unlink size={16} />
           {disconnecting
             ? "Disconnecting..."
             : status.mode === "connect"
               ? "Disconnect Stripe"
-              : "Remove Stripe Key"}
+              : "Remove Stripe key"}
         </button>
-      </div>
+      </SettingsSection>
     );
   }
 
   // ── Not connected: Connect mode ──
   if (status?.mode === "connect") {
     return (
-      <div className="space-y-3">
+      <SettingsSection
+        title={TITLE}
+        intro="Connect your Stripe account to let clients pay invoices directly from the portal."
+      >
         {isTrialing && <TrialTag />}
-        <p className="text-sm text-[var(--muted-foreground)]">
-          Connect your Stripe account to let clients pay invoices directly from the portal.
-        </p>
         <button
           type="button"
           onClick={handleConnect}
           disabled={connecting}
-          className="flex items-center gap-2 px-4 py-2 bg-[#635bff] text-white rounded-lg text-sm font-medium hover:bg-[#5851db] transition-colors"
+          className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#635bff] px-4 text-sm font-medium text-white transition-colors hover:bg-[#5851db] disabled:opacity-50"
         >
           <ExternalLink size={16} />
           {connecting ? "Redirecting..." : "Connect with Stripe"}
         </button>
-      </div>
+      </SettingsSection>
     );
   }
 
   // ── Not connected: Direct keys mode ──
   return (
-    <div className="space-y-3">
+    <SettingsSection
+      title={TITLE}
+      intro="Enter your Stripe secret key to let clients pay invoices directly from the portal. Your key is stored encrypted and never displayed again."
+    >
       {isTrialing && <TrialTag />}
-      <p className="text-sm text-[var(--muted-foreground)]">
-        Enter your Stripe secret key to let clients pay invoices directly from the portal.
-        Your key is stored encrypted and never displayed again.
-      </p>
-      <div className="space-y-2">
+      <Field
+        id="stripe-key"
+        label="Stripe secret key"
+        hint={
+          <>
+            Find your key at{" "}
+            <a
+              href="https://dashboard.stripe.com/apikeys"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[var(--primary)] hover:underline"
+            >
+              dashboard.stripe.com/apikeys
+            </a>
+          </>
+        }
+      >
         <input
+          id="stripe-key"
           type="password"
+          autoComplete="off"
           value={secretKey}
           onChange={(e) => setSecretKey(e.target.value)}
           placeholder="sk_test_... or sk_live_..."
-          className="w-full px-3 py-2 border border-[var(--border)] rounded-lg bg-[var(--background)] text-sm font-mono"
+          className={`${inputClass} font-mono`}
         />
-        <p className="text-xs text-[var(--muted-foreground)]">
-          Find your key at{" "}
-          <a
-            href="https://dashboard.stripe.com/apikeys"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-[var(--primary)] hover:underline"
-          >
-            dashboard.stripe.com/apikeys
-          </a>
-        </p>
-      </div>
+      </Field>
       <button
         type="button"
         onClick={handleSaveKey}
         disabled={saving || !secretKey.trim()}
-        className="flex items-center gap-2 px-4 py-2 bg-[var(--primary)] text-white rounded-lg text-sm font-medium hover:opacity-90 transition-opacity disabled:opacity-50"
+        className={primaryButton}
       >
-        <Key size={16} />
-        {saving ? "Connecting..." : "Save & Connect"}
+        {saving ? "Connecting..." : "Save and connect"}
       </button>
-    </div>
+    </SettingsSection>
   );
 }

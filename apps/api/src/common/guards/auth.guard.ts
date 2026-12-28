@@ -24,7 +24,7 @@ export class AuthGuard implements CanActivate {
     }
 
     if (!request.organization) {
-      throw new UnauthorizedException("Organization context required");
+      throw new UnauthorizedException("Workspace context required");
     }
 
     return true;

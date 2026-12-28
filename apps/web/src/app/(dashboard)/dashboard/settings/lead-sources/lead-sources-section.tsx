@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Pencil, Trash2 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
+import { SettingsLoading, inputClass, listClass, primaryButton, rowAction, rowDelete } from "@/components/settings-ui";
 import { useToast } from "@/components/toast";
 import { useConfirm } from "@/components/confirm-modal";
 import { invalidate } from "@/lib/cached";
@@ -10,9 +12,6 @@ interface LeadSource {
   id: string;
   name: string;
 }
-
-const inputClass =
-  "px-3 py-1.5 border border-[var(--border)] rounded-lg bg-[var(--background)] text-sm outline-none focus:ring-1 focus:ring-[var(--primary)]";
 
 export function LeadSourcesSection(): React.ReactElement {
   const { success, error: showError } = useToast();
@@ -102,19 +101,17 @@ export function LeadSourcesSection(): React.ReactElement {
 
   return (
     <div className="space-y-4">
-      <div>
-        <h2 className="text-base font-semibold">Lead sources</h2>
-        <p className="text-sm text-[var(--muted-foreground)] mt-0.5">
-          Where your contacts come from. Pick one on each contact to see what brings in business.
-        </p>
-      </div>
-      {!loading && (
-        <ul className="divide-y divide-[var(--border)] border border-[var(--border)] rounded-xl max-w-md">
+      {loading ? (
+        <SettingsLoading className="h-48" />
+      ) : sources.length === 0 ? (
+        <p className="text-sm text-[var(--muted-foreground)]">No lead sources yet.</p>
+      ) : (
+        <ul className={listClass}>
           {sources.map((s) => (
             <li
               key={s.id}
               data-testid="lead-source-row"
-              className="flex items-center justify-between gap-3 px-4 py-2 text-sm"
+              className="flex items-center justify-between gap-3 px-3 py-2 text-sm"
             >
               {editingId === s.id ? (
                 <input
@@ -130,12 +127,12 @@ export function LeadSourcesSection(): React.ReactElement {
                       setEditingId(null);
                     }
                   }}
-                  className={`${inputClass} flex-1`}
+                  className={inputClass}
                 />
               ) : (
-                <span>{s.name}</span>
+                <span className="min-w-0 break-words">{s.name}</span>
               )}
-              <span className="flex gap-3 text-[var(--muted-foreground)]">
+              <span className="flex shrink-0 gap-1">
                 <button
                   onClick={() => {
                     editDone.current = false;
@@ -143,34 +140,36 @@ export function LeadSourcesSection(): React.ReactElement {
                     setEditName(s.name);
                   }}
                   aria-label={`Edit ${s.name}`}
-                  className="hover:text-[var(--foreground)]"
+                  title="Rename"
+                  className={rowAction}
                 >
-                  Rename
+                  <Pencil size={14} aria-hidden />
                 </button>
                 <button
                   onClick={() => remove(s)}
                   aria-label={`Delete ${s.name}`}
-                  className="hover:text-red-600"
+                  title="Delete"
+                  className={rowDelete}
                 >
-                  Delete
+                  <Trash2 size={14} aria-hidden />
                 </button>
               </span>
             </li>
           ))}
         </ul>
       )}
-      <form onSubmit={add} className="flex gap-2 max-w-md">
+      <form onSubmit={add} className="flex gap-2">
         <input
           aria-label="New lead source"
           placeholder="New lead source"
           value={newName}
           onChange={(e) => setNewName(e.target.value)}
-          className={`${inputClass} flex-1`}
+          className={inputClass}
         />
         <button
           type="submit"
           disabled={!newName.trim()}
-          className="px-3 py-1.5 bg-[var(--primary)] text-white rounded-lg text-sm disabled:opacity-40"
+          className={primaryButton}
         >
           Add
         </button>

@@ -33,7 +33,7 @@ export class InAppNotificationsController {
 
   private requireOrgId(req: AuthenticatedRequest): string {
     const orgId = this.orgIdOrNull(req);
-    if (!orgId) throw new BadRequestException("No active organization");
+    if (!orgId) throw new BadRequestException("No active workspace");
     return orgId;
   }
 

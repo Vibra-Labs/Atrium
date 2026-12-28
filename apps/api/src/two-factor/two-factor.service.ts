@@ -142,7 +142,7 @@ export class TwoFactorService {
   async resetForMember(input: ResetInput): Promise<{ success: true }> {
     const { actorId, organizationId, targetUserId } = input;
     if (actorId === targetUserId) {
-      throw new BadRequestException("Use Settings → Security to change your own two-factor.");
+      throw new BadRequestException("Change your own two-factor in Settings, under Two-factor authentication.");
     }
     const [target, otherWorkspace] = await Promise.all([
       this.prisma.member.findFirst({ where: { userId: targetUserId, organizationId }, select: { role: true } }),

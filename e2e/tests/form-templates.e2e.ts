@@ -25,9 +25,10 @@ test.describe.serial("Form templates", () => {
 
   test("templates live in Settings, not the sidebar", async () => {
     const { owner } = portal;
-    await owner.goto(`${WEB}/dashboard/settings/workspace`);
+    await owner.goto(`${WEB}/dashboard/settings`);
     await expect(owner.getByRole("link", { name: "Forms", exact: true })).toHaveCount(0);
-    await owner.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Form templates" }).click();
+    await owner.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Projects and contacts" }).click();
+    await owner.getByRole("main").getByRole("link", { name: /^Form templates/ }).click();
     await expect(owner.getByRole("heading", { name: "Form templates" })).toBeVisible({ timeout: 15000 });
   });
 

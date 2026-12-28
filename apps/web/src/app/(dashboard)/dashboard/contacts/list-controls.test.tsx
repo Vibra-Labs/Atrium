@@ -20,7 +20,7 @@ describe("nextSort", () => {
 describe("FilterChips", () => {
   const groups: FilterGroup[] = [
     { key: "rating", label: "Rating", options: [{ value: "hot", label: "Hot" }] },
-    { key: "labelId", label: "Tag", options: [{ value: "l-1", label: "VIP" }] },
+    { key: "labelId", label: "Label", options: [{ value: "l-1", label: "VIP" }] },
   ];
 
   it("renders nothing without active filters", () => {

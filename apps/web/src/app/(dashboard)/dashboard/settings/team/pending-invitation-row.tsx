@@ -18,10 +18,11 @@ interface PendingInvitationRowProps {
   copied: boolean;
   resending: boolean;
   onCopy: () => void;
-  onResend: () => void;
+  /** Left out when the viewer may not resend it: only an owner can resend an owner's invite. */
+  onResend?: () => void;
 }
 
-/** One pending staff invite on the Team page: its expiry, and Resend / Copy Link actions. */
+/** One pending staff invite on the Team page: its expiry, and Resend / Copy link actions. */
 export function PendingInvitationRow({
   invitation,
   roleBadge,
@@ -33,38 +34,40 @@ export function PendingInvitationRow({
   return (
     <div
       data-testid="pending-invitation"
-      className="flex items-center justify-between gap-3 p-3 border border-[var(--border)] rounded-lg"
+      className="flex flex-wrap items-center justify-between gap-3 p-3"
     >
       <div className="min-w-0">
         <div className="flex items-center gap-2">
           <p className="text-sm font-medium truncate">{invitation.email}</p>
           {roleBadge}
           {invitation.expired && (
-            <span className="text-xs px-2 py-0.5 rounded-full bg-red-100 text-red-700">Expired</span>
+            <span className="text-xs px-2 py-0.5 rounded-full bg-red-500/15 text-red-700 dark:text-red-300">Expired</span>
           )}
         </div>
         <p className="text-xs text-[var(--muted-foreground)]">
           {invitation.expired
-            ? "This link no longer works. Resend to send a new one."
+            ? `This link no longer works. ${onResend ? "Resend to send a new one." : "Only the owner can send a new one."}`
             : `Expires ${new Date(invitation.expiresAt).toLocaleDateString()}`}
         </p>
       </div>
       <div className="flex items-center gap-3 shrink-0">
-        <button
-          onClick={onResend}
-          disabled={resending}
-          className="flex items-center gap-1 text-sm text-[var(--primary)] hover:underline disabled:opacity-50"
-        >
-          <Send size={14} />
-          {resending ? "Sending..." : "Resend"}
-        </button>
+        {onResend && (
+          <button
+            onClick={onResend}
+            disabled={resending}
+            className="flex items-center gap-1 text-sm text-[var(--primary)] hover:underline disabled:opacity-50"
+          >
+            <Send size={14} />
+            {resending ? "Sending..." : "Resend"}
+          </button>
+        )}
         {!invitation.expired && (
           <button
             onClick={onCopy}
             className="flex items-center gap-1 text-sm text-[var(--primary)] hover:underline"
           >
             {copied ? <Check size={14} /> : <Copy size={14} />}
-            {copied ? "Copied!" : "Copy Link"}
+            {copied ? "Copied!" : "Copy link"}
           </button>
         )}
       </div>

@@ -43,7 +43,7 @@ test.describe("Layouts seed the session on the client", () => {
       const teamPageRequests: string[] = watchSessionRequests(page);
 
       await page.goto(`${WEB}/dashboard/settings/team`, { waitUntil: "networkidle" });
-      await expect(page.getByRole("heading", { name: "Invite a Team Member" })).toBeVisible({
+      await expect(page.getByRole("heading", { name: "Invite a team member" })).toBeVisible({
         timeout: 15000,
       });
       expect(teamPageRequests, "team page").toEqual([]);

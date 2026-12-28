@@ -73,10 +73,10 @@ test.describe("Billing", () => {
   });
 
   test("billing settings page loads", async ({ page }) => {
-    await page.goto("/dashboard/settings/account");
+    await page.goto("/dashboard/settings/billing");
     // Should either show billing page or redirect
     // If billing is enabled, we expect the heading
-    const heading = page.getByRole("heading", { name: /billing/i });
+    const heading = page.getByRole("heading", { level: 1, name: "Plan" });
     const hasHeading = await heading
       .isVisible({ timeout: 5000 })
       .catch(() => false);
@@ -86,7 +86,7 @@ test.describe("Billing", () => {
   });
 
   test("billing page shows plans section", async ({ page }) => {
-    await page.goto("/dashboard/settings/account");
+    await page.goto("/dashboard/settings/billing");
     const plansHeading = page.getByRole("heading", { name: /plans/i });
     const visible = await plansHeading
       .isVisible({ timeout: 5000 })

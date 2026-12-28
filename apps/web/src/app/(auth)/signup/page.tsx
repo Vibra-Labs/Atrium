@@ -150,7 +150,7 @@ export default function SignupPage() {
         track("signup_failed", { reason: "org_setup_failed", plan: selectedPlan });
         setError(
           data.message ||
-            "Account created but organization setup failed. Redirecting to login...",
+            "Account created but workspace setup failed. Redirecting to login...",
         );
         setTimeout(() => {
           window.location.href = "/login";

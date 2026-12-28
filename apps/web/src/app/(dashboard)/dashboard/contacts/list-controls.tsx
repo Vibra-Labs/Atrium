@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import { ArrowDown, ArrowUp, ArrowUpDown, Check, ChevronDown, ChevronLeft, ListFilter, X } from "lucide-react";
+import { focusFirst, moveFocus, useDismiss } from "@/lib/menu-keys";
 
 export type SortDir = "asc" | "desc";
 
@@ -43,55 +44,6 @@ const valuePanelClass =
   "absolute z-30 right-0 top-full mt-1 sm:top-0 sm:right-full sm:mr-1 sm:mt-0 sm:-translate-y-1 min-w-[12rem] max-h-80 overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--background)] shadow-lg py-1 text-sm";
 const itemClass =
   "w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-[var(--muted)] focus:bg-[var(--muted)] outline-none";
-
-/** Closes a popover on an outside click, or on Escape with focus back on its button. */
-function useDismiss(
-  open: boolean,
-  close: () => void,
-): { ref: React.RefObject<HTMLDivElement | null>; triggerRef: React.RefObject<HTMLButtonElement | null> } {
-  const ref = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    function onPointerDown(event: MouseEvent): void {
-      if (!ref.current?.contains(event.target as Node)) close();
-    }
-    function onKeyDown(event: KeyboardEvent): void {
-      if (event.key !== "Escape") return;
-      close();
-      triggerRef.current?.focus();
-    }
-    document.addEventListener("mousedown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open, close]);
-  return { ref, triggerRef };
-}
-
-/** Arrow keys, Home and End move focus among the items matching `selector`; true when handled. */
-function moveFocus(e: React.KeyboardEvent<HTMLElement>, selector: string): boolean {
-  const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>(selector));
-  if (items.length === 0) return false;
-  const i = items.indexOf(document.activeElement as HTMLElement);
-  const next: Record<string, number> = {
-    ArrowDown: (i + 1) % items.length,
-    ArrowUp: (i - 1 + items.length) % items.length,
-    Home: 0,
-    End: items.length - 1,
-  };
-  if (!(e.key in next)) return false;
-  e.preventDefault();
-  items[next[e.key]].focus();
-  return true;
-}
-
-/** Focuses the first item matching `selector` inside `root` once it has rendered. */
-function focusFirst(root: HTMLElement | null, selector: string): void {
-  requestAnimationFrame(() => root?.querySelector<HTMLElement>(selector)?.focus());
-}
 
 const CATEGORY = '[data-menu-item="category"]';
 const VALUE = '[data-menu-item="value"]';

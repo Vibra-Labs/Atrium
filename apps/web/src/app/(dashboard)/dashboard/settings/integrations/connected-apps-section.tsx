@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Plug, Unplug } from "lucide-react";
+import { Unplug } from "lucide-react";
 import { apiFetch } from "@/lib/api";
+import { SettingsLoading, SettingsSection } from "@/components/settings-ui";
 import { useToast } from "@/components/toast";
 import { useConfirm } from "@/components/confirm-modal";
 
@@ -55,17 +56,12 @@ export function ConnectedAppsSection(): React.ReactElement {
   };
 
   return (
-    <section className="space-y-4 py-8">
-      <div className="flex items-center gap-2">
-        <Plug size={18} />
-        <h2 className="text-base font-semibold">Connected apps</h2>
-      </div>
-      <p className="text-sm text-[var(--muted-foreground)]">
-        AI assistants that were connected by signing in. Each acts as the person who connected it.
-      </p>
-
+    <SettingsSection
+      title="Connected apps"
+      intro="AI assistants that were connected by signing in. Each acts as the person who connected it."
+    >
       {loading ? (
-        <p className="text-sm text-[var(--muted-foreground)]">Loading...</p>
+        <SettingsLoading className="h-5" />
       ) : grants.length === 0 ? (
         <p className="text-sm text-[var(--muted-foreground)]">No connected apps.</p>
       ) : (
@@ -91,7 +87,7 @@ export function ConnectedAppsSection(): React.ReactElement {
                     <button
                       type="button"
                       onClick={() => void disconnect(grant)}
-                      className="inline-flex items-center gap-1 text-red-600 hover:underline"
+                      className="inline-flex items-center gap-1 text-red-600 dark:text-red-400 hover:underline"
                     >
                       <Unplug size={14} /> Disconnect
                     </button>
@@ -102,6 +98,6 @@ export function ConnectedAppsSection(): React.ReactElement {
           </table>
         </div>
       )}
-    </section>
+    </SettingsSection>
   );
 }

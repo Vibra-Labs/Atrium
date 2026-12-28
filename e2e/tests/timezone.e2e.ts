@@ -39,13 +39,12 @@ test.describe.serial("Workspace timezone", () => {
   });
 
   test("can be changed from workspace settings", async ({ page, request }) => {
-    await page.goto("/dashboard/settings/workspace");
-    const select = page.getByLabel("Workspace timezone");
+    await page.goto("/dashboard/settings/branding");
+    const select = page.getByLabel("Timezone");
     await expect(select).toBeVisible({ timeout: 15000 });
     await select.selectOption("Europe/Berlin");
-    // The workspace page has several forms with a Save button; use the one this select lives in.
-    await select.locator("xpath=ancestor::form[1]").getByRole("button", { name: /^save$/i }).click();
-    await expect(page.getByText("Configuration saved")).toBeVisible();
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(page.getByText("Changes saved")).toBeVisible();
     expect((await (await request.get(`${API}/settings`)).json()).timezone).toBe("Europe/Berlin");
   });
 });

@@ -8,16 +8,18 @@ test.describe("Invoice Payments", () => {
   // ── Settings UI ──
 
   test.describe("Settings page", () => {
-    test("billing settings shows the Client Invoice Payments section", async ({ page }) => {
-      await page.goto("/dashboard/settings/billing");
-      await expect(
-        page.getByRole("heading", { name: /client invoice payments/i }),
-      ).toBeVisible({ timeout: 5000 });
+    test("Client payments holds the currency and online payments", async ({ page }) => {
+      await page.goto("/dashboard/settings/payments");
+      await expect(page.getByRole("heading", { level: 1, name: "Client payments" })).toBeVisible();
+      await expect(page.getByLabel("Currency")).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Online payments" })).toBeVisible({ timeout: 5000 });
     });
 
-    test("the old payments URL redirects to billing", async ({ page }) => {
-      await page.goto("/dashboard/settings/payments");
-      await expect(page).toHaveURL(/\/dashboard\/settings\/billing$/);
+    test("without billing, the Plan page opens Client payments", async ({ page, request }) => {
+      const config: { billingEnabled: boolean } = await (await request.get(`${API}/health/config`)).json();
+      test.skip(config.billingEnabled, "Hosted installs have a Plan page");
+      await page.goto("/dashboard/settings/billing");
+      await expect(page).toHaveURL(/\/dashboard\/settings\/payments$/);
     });
 
     test("shows Stripe connection UI (direct key input or OAuth button)", async ({ page, request }) => {
@@ -30,11 +32,11 @@ test.describe("Invoice Payments", () => {
       await expect(directInput.or(connectBtn)).toBeVisible({ timeout: 5000 });
     });
 
-    test("shows Stripe action button (Save & Connect or Connect with Stripe)", async ({ page, request }) => {
+    test("shows Stripe action button (Save and connect or Connect with Stripe)", async ({ page, request }) => {
       const features = await getPlanFeatures(request);
       test.skip(!features.online_payments, "Online payments need a paid plan");
       await page.goto("/dashboard/settings/payments");
-      // Direct mode shows "Save & Connect"; Connect mode shows "Connect with Stripe"
+      // Direct mode shows "Save and connect"; Connect mode shows "Connect with Stripe"
       const saveConnect = page.getByRole("button", { name: /save.*connect/i });
       const connectStripe = page.getByRole("button", { name: /connect with stripe/i });
       await expect(saveConnect.or(connectStripe)).toBeVisible({ timeout: 5000 });

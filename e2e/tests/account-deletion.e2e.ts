@@ -74,8 +74,8 @@ test.describe("Account Deletion", () => {
       page.getByRole("heading", { name: /^profile$/i }).first(),
     ).toBeVisible({ timeout: 10000 });
 
-    // Verify the Danger Zone section is visible (owner only)
-    await expect(page.getByText("Danger Zone")).toBeVisible();
+    // Verify the Danger zone section is visible (owner only)
+    await expect(page.getByText("Danger zone")).toBeVisible();
 
     // Enter password to enable the delete button
     await page.getByPlaceholder("Your current password").fill("DeleteTest123!");
@@ -85,7 +85,7 @@ test.describe("Account Deletion", () => {
 
     // Confirmation dialog should appear with org name
     await expect(page.getByText("This will permanently delete")).toBeVisible();
-    await expect(page.getByText(orgName, { exact: true }).first()).toBeVisible();
+    await expect(page.getByRole("dialog")).toContainText(orgName);
 
     // Type "DELETE <orgName>" to confirm (last textbox is the confirm input)
     await page.getByRole("textbox").last().fill(`DELETE ${orgName}`);
@@ -105,7 +105,7 @@ test.describe("Account Deletion", () => {
 
     // Delete the account via UI
     await page.goto("http://localhost:3000/dashboard/settings/account");
-    await expect(page.getByText("Danger Zone")).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText("Danger zone")).toBeVisible({ timeout: 10000 });
     await page.getByPlaceholder("Your current password").fill("DeleteTest123!");
     await page.getByRole("button", { name: /delete account/i }).click();
     await expect(page.getByText("This will permanently delete")).toBeVisible();

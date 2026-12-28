@@ -1,10 +1,10 @@
 "use client";
 
 import { BillingSection } from "./billing-section";
-import { PaymentsSection } from "../system/payments-section";
-import { CurrencySection } from "../system/currency-section";
+import { SettingsLoading } from "@/components/settings-ui";
+import { PageHeading } from "../page-heading";
 import { useAppConfig } from "@/lib/app-config";
-import { CreditCard } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { checkoutSourceFrom, trackCheckoutCompleted } from "@/lib/checkout-return";
 
@@ -22,7 +22,7 @@ function readCheckoutReturn(): CheckoutReturn {
 
 export default function BillingPage(): React.ReactElement {
   const config = useAppConfig();
-  const billingEnabled = config?.billingEnabled ?? false;
+  const router = useRouter();
   // Read once at mount: the query is cleared below, and the billing section may
   // only mount after the app config loads.
   const [checkout] = useState<CheckoutReturn>(readCheckoutReturn);
@@ -36,37 +36,20 @@ export default function BillingPage(): React.ReactElement {
     window.history.replaceState({}, "", window.location.pathname);
   }, [checkout]);
 
-  return (
-    <div className="space-y-12 divide-y divide-[var(--border)]">
-      {/* 1. Atrium Subscription & Plan Limits (if enabled on this deployment) */}
-      {billingEnabled ? (
-        <div>
-          <BillingSection checkoutSuccess={checkout.success} />
-        </div>
-      ) : (
-        <div className="pb-2">
-          <p className="text-sm text-[var(--muted-foreground)]">
-            Atrium subscription billing is not enabled on this deployment.
-          </p>
-        </div>
-      )}
+  // Self-hosted installs have no plan; this page used to hold client payments too.
+  const selfHosted: boolean = config?.billingEnabled === false;
+  useEffect(() => {
+    if (selfHosted) router.replace("/dashboard/settings/payments");
+  }, [selfHosted, router]);
 
-      {/* 2. Client Invoice Payments via Stripe Connect */}
-      <div className={billingEnabled ? "pt-10 space-y-4 max-w-lg" : "max-w-lg"}>
-        <div className="flex items-center gap-2">
-          <CreditCard size={18} className="text-[var(--primary)]" />
-          <h2 className="text-base font-semibold text-[var(--foreground)]">Client Invoice Payments</h2>
-        </div>
-        <p className="text-sm text-[var(--muted-foreground)]">
-          Connect your Stripe account to let clients pay their invoices directly through their portal.
-        </p>
-        <div className="pt-2">
-          <CurrencySection />
-        </div>
-        <div className="pt-2">
-          <PaymentsSection />
-        </div>
-      </div>
+  return (
+    <div>
+      <PageHeading title="Plan" intro="Your Atrium subscription and what it includes." />
+      {config?.billingEnabled ? (
+        <BillingSection checkoutSuccess={checkout.success} />
+      ) : (
+        <SettingsLoading className="h-96" />
+      )}
     </div>
   );
 }

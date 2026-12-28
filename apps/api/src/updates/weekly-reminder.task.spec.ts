@@ -71,7 +71,7 @@ describe("WeeklyReminderTask", () => {
     expect(html).toContain("Last update 14 days ago");
     expect(html).toContain("No updates yet");
     expect(html).toContain("https://app.atrium.test/dashboard/projects/p1?tab=updates&compose=weekly");
-    expect(html).toContain("https://app.atrium.test/dashboard/settings/account#notifications");
+    expect(html).toContain("https://app.atrium.test/dashboard/settings/notifications");
   });
 
   it("skips people with nothing due", async () => {

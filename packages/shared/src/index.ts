@@ -354,6 +354,7 @@ export const DASHBOARD_WIDGETS = [
   { key: "gettingStarted", label: "Getting started" },
   { key: "stats", label: "Summary numbers" },
   { key: "attention", label: "Needs your attention" },
+  { key: "unpaidInvoices", label: "Unpaid invoices" },
   { key: "weeklyUpdates", label: "Weekly updates" },
   { key: "recentProjects", label: "Recent projects" },
   { key: "activity", label: "Client activity" },

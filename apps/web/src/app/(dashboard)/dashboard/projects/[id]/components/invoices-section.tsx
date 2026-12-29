@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback, useRef } from "react";
+import { useSearchParams } from "next/navigation";
 import { apiFetch } from "@/lib/api";
 import { currencyStep, currencySymbol, formatCurrency, invoiceTotal, parseAmountInput } from "@/lib/format";
 import { useCurrency } from "@/lib/app-config";
@@ -87,7 +88,10 @@ export function InvoicesSection({
   const [totalPages, setTotalPages] = useState(1);
   const [statusFilter, setStatusFilter] = useState("");
   const [loading, setLoading] = useState(true);
-  const [expandedId, setExpandedId] = useState<string | null>(null);
+  // ?invoice=<id> (from Overview or the unpaid invoices report) opens that invoice.
+  const linkedId: string | null = useSearchParams().get("invoice");
+  const linkedRow = useRef<HTMLDivElement | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(linkedId);
   const [showCreate, setShowCreate] = useState(false);
   const [showGenerate, setShowGenerate] = useState<boolean>(false);
   const [viewing, setViewing] = useState<{ url: string; invoiceNumber: string } | null>(null);
@@ -152,7 +156,17 @@ export function InvoicesSection({
         apiFetch<PaginatedResponse<InvoiceListItem>>(`/invoices?${params.toString()}`),
         apiFetch<{ outstandingAmount: number; currency?: string }>(`/invoices/stats?projectId=${encodeURIComponent(projectId)}`),
       ]);
-      setInvoices(res.data);
+      // The linked invoice may be on a later page; show it at the top of the first one.
+      let linked: InvoiceListItem | null = null;
+      if (linkedId && page === 1 && !statusFilter && !res.data.some((i) => i.id === linkedId)) {
+        linked = await apiFetch<InvoiceListItem & { projectId: string | null }>(`/invoices/${encodeURIComponent(linkedId)}`)
+          .then((i) => (i.projectId === projectId ? i : null))
+          .catch((err: unknown) => {
+            console.error("Failed to load the linked invoice", err); // deleted, or a bad link
+            return null;
+          });
+      }
+      setInvoices(linked ? [linked, ...res.data] : res.data);
       setTotalPages(res.meta.totalPages);
       setOutstandingAmount(stats.outstandingAmount);
       setStatsCurrency(stats.currency ?? null);
@@ -161,7 +175,7 @@ export function InvoicesSection({
     } finally {
       setLoading(false);
     }
-  }, [projectId, page, statusFilter]);
+  }, [projectId, page, statusFilter, linkedId]);
 
   useEffect(() => {
     loadInvoices();
@@ -170,6 +184,14 @@ export function InvoicesSection({
   useEffect(() => {
     setPage(1);
   }, [statusFilter]);
+
+  // Invoices sit below the time entries, so bring the linked one into view, once.
+  const scrolledTo = useRef<string | null>(null);
+  useEffect(() => {
+    if (loading || !linkedRow.current || scrolledTo.current === linkedId) return;
+    scrolledTo.current = linkedId;
+    linkedRow.current.scrollIntoView({ block: "center" });
+  }, [loading, linkedId]);
 
   const hasCreateDirtyState = () =>
     newDueDate !== "" ||
@@ -827,7 +849,7 @@ export function InvoicesSection({
             const isEditing = editingId === inv.id;
 
             return (
-              <div key={inv.id} className="border border-[var(--border)] rounded-lg">
+              <div key={inv.id} ref={inv.id === linkedId ? linkedRow : undefined} className="border border-[var(--border)] rounded-lg">
                 {/* Row header */}
                 <button
                   onClick={() => setExpandedId(isExpanded ? null : inv.id)}

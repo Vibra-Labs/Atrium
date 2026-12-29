@@ -39,6 +39,7 @@ import { LabelsModule } from "./labels/labels.module";
 import { PaymentsModule } from "./payments/payments.module";
 import { EmbedsModule } from "./embeds/embeds.module";
 import { TimeEntriesModule } from "./time-entries/time-entries.module";
+import { ReportsModule } from "./reports/reports.module";
 import { CalendarModule } from "./calendar/calendar.module";
 import { ApiKeysModule } from "./api-keys/api-keys.module";
 import { IntegrationsModule } from "./integrations/integrations.module";
@@ -118,6 +119,7 @@ import { redactUrl } from "./common/helpers/redact-url";
     PaymentsModule,
     EmbedsModule,
     TimeEntriesModule,
+    ReportsModule,
     CalendarModule,
     ApiKeysModule,
     IntegrationsModule,

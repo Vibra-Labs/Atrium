@@ -22,7 +22,7 @@ Atrium replaces shared drives, spreadsheets, and scattered emails with a single 
 - **Invoicing** — Draft, send, and track invoices with PDF generation and in-app preview
 - **Online payments** — Clients pay invoices via Stripe Checkout (Direct Keys or Connect)
 - **Time tracking** — Timers and manual entries per project and task, hourly rates, one-click invoices from un-invoiced time
-- **Reports** — Time by project, user, and task, with CSV export
+- **Reports** — Time by project, user, and task, and unpaid invoices by age, with CSV export
 
 ### Contracts & approvals
 - **Documents** — Send quotes, contracts, and NDAs for client acknowledgement or approval

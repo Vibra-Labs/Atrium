@@ -7,12 +7,11 @@ import { useRouter } from "next/navigation";
 import {
   Plus,
   Eye,
-  AlertCircle,
   CheckCircle2,
   ChevronRight,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
-import { formatCurrency, invoiceTotal, otherCurrencyNote } from "@/lib/format";
+import { formatCurrency, otherCurrencyNote } from "@/lib/format";
 import { useCurrency } from "@/lib/app-config";
 import { useSession } from "@/lib/session-context";
 import { formatRelativeTime } from "@/lib/utils";
@@ -21,6 +20,7 @@ import { initials } from "@/lib/initials";
 import { activityActionLabel } from "@/lib/activity";
 import { projectProgress } from "./progress";
 import { WeeklyUpdatesCard } from "./weekly-updates-card";
+import { UnpaidInvoicesCard } from "./unpaid-invoices-card";
 import { ThisWeekCard } from "./this-week-card";
 import { GettingStartedCard } from "./getting-started-card";
 import { useEmailClickTracking } from "@/lib/email-click";
@@ -82,18 +82,6 @@ interface PendingApproval {
   decidedBy: string | null;
 }
 
-interface OverdueInvoice {
-  id: string;
-  invoiceNumber: string;
-  type: string;
-  amount: number | null;
-  currency: string | null;
-  lineItems: { quantity: number; unitPrice: number }[];
-  dueDate: string;
-  projectId: string | null;
-  project: { name: string } | null;
-}
-
 interface ActivityItem {
   id: string;
   type: string;
@@ -144,11 +132,11 @@ export default function DashboardPage() {
   const hasOutstanding: boolean = (invoiceStats?.outstandingAmount ?? 0) > 0;
   const [recentProjects, setRecentProjects] = useState<Project[]>([]);
   const [pendingApprovals, setPendingApprovals] = useState<PendingApproval[]>([]);
-  const [overdueInvoices, setOverdueInvoices] = useState<OverdueInvoice[]>([]);
   const [activity, setActivity] = useState<ActivityItem[]>([]);
   const [error, setError] = useState("");
   const layout = useDashboardLayout();
-  const showLeft: boolean = layout.shows("attention") || layout.shows("weeklyUpdates") || layout.shows("recentProjects");
+  const showLeft: boolean =
+    layout.shows("attention") || layout.shows("unpaidInvoices") || layout.shows("weeklyUpdates") || layout.shows("recentProjects");
   const showRight: boolean = layout.shows("activity") || layout.shows("pipeline") || layout.shows("thisWeek");
 
   // Read the clock after mount: the server render runs in the server's timezone,
@@ -188,18 +176,11 @@ export default function DashboardPage() {
       .then((res) => setPendingApprovals(res || []))
       .catch(() => setPendingApprovals([]));
 
-    // 5. Overdue invoices
-    apiFetch<PaginatedResponse<OverdueInvoice>>("/invoices?status=overdue&limit=3")
-      .then((res) => setOverdueInvoices(res.data || []))
-      .catch(() => setOverdueInvoices([]));
-
-    // 6. Recent activity
+    // 5. Recent activity
     apiFetch<ActivityItem[]>("/activity?limit=5")
       .then((res) => setActivity(res || []))
       .catch(() => setActivity([]));
   }, []);
-
-  const totalAttentionItems = pendingApprovals.length + overdueInvoices.length;
 
   // The workspace's own names and colors, as set in Settings → Projects and contacts.
   const projectStatuses = useProjectStatuses();
@@ -350,14 +331,9 @@ export default function DashboardPage() {
             </Link>
 
             {/* Outstanding: amber only when money is owed, neutral at zero */}
-            <a
-              href="#overdue-invoices"
+            <Link
+              href="/dashboard/reports/invoices"
               data-testid="outstanding-card"
-              onClick={(e) => {
-                e.preventDefault();
-                const target = document.getElementById("overdue-invoices") || document.getElementById("attention");
-                target?.scrollIntoView({ behavior: "smooth" });
-              }}
               className={`p-4 sm:p-5 border rounded-2xl space-y-1 block hover:shadow-md transition-all active:scale-[0.98] group cursor-pointer ${
                 hasOutstanding
                   ? "border-amber-500/20 bg-amber-500/10 dark:bg-amber-950/30 dark:border-amber-800/40 hover:border-amber-500/50"
@@ -402,7 +378,7 @@ export default function DashboardPage() {
                   {otherCurrencyNote(invoiceStats?.otherCurrencyCount)}
                 </p>
               )}
-            </a>
+            </Link>
           </>
         )}
       </div>
@@ -423,16 +399,16 @@ export default function DashboardPage() {
             <div className="flex items-center justify-between p-4 sm:p-5 border-b border-[var(--border)]">
               <h2 className="text-sm sm:text-base font-semibold text-[var(--foreground)]">Needs your attention</h2>
               <span className="text-xs text-[var(--muted-foreground)]">
-                {totalAttentionItems} {totalAttentionItems === 1 ? "item" : "items"}
+                {pendingApprovals.length} {pendingApprovals.length === 1 ? "item" : "items"}
               </span>
             </div>
 
-            {totalAttentionItems === 0 ? (
+            {pendingApprovals.length === 0 ? (
               <div className="p-8 text-center space-y-2">
                 <CheckCircle2 size={32} className="mx-auto text-emerald-500/80" />
                 <p className="text-sm font-medium text-[var(--foreground)]">All caught up!</p>
                 <p className="text-xs text-[var(--muted-foreground)]">
-                  No deliverables or overdue invoices currently requiring client action.
+                  No deliverables are waiting on client review.
                 </p>
               </div>
             ) : (
@@ -465,41 +441,12 @@ export default function DashboardPage() {
                     </Link>
                   </div>
                 ))}
-
-                {/* Overdue invoices */}
-                {overdueInvoices.length > 0 && (
-                  <div id="overdue-invoices" className="scroll-mt-6 divide-y divide-[var(--border)]">
-                    {overdueInvoices.map((inv) => (
-                      <div
-                        key={`invoice-${inv.id}`}
-                        className="flex items-center gap-3.5 p-4 sm:p-5 hover:bg-[var(--muted)]/40 transition-colors"
-                      >
-                        <span className="w-9 h-9 rounded-full bg-rose-500/15 text-rose-700 dark:text-rose-300 flex items-center justify-center shrink-0">
-                          <AlertCircle size={18} />
-                        </span>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-[var(--foreground)] truncate">
-                            {inv.invoiceNumber} is overdue
-                          </p>
-                          <p className="text-xs text-[var(--muted-foreground)] truncate mt-0.5">
-                            {inv.project?.name ?? "No project"} · {formatCurrency(invoiceTotal(inv), inv.currency || currency)}
-                          </p>
-                        </div>
-                        <Link
-                          href={inv.projectId ? `/dashboard/projects/${inv.projectId}?tab=invoices` : "/dashboard/projects"}
-                          className="text-xs font-semibold text-[var(--primary)] hover:underline shrink-0 flex items-center gap-1"
-                        >
-                          <span>View invoice</span>
-                          <ChevronRight size={13} />
-                        </Link>
-                      </div>
-                    ))}
-                  </div>
-                )}
               </div>
             )}
           </section>
           )}
+
+          {layout.shows("unpaidInvoices") && <UnpaidInvoicesCard />}
 
           {layout.shows("weeklyUpdates") && <WeeklyUpdatesCard />}
 

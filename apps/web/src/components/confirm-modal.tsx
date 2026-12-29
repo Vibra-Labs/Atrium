@@ -14,6 +14,8 @@ interface ConfirmOptions {
   title: string;
   message: string;
   confirmLabel?: string;
+  /** The button that backs out; "Cancel" unless the action itself is a cancellation. */
+  cancelLabel?: string;
   confirmText?: string;
   variant?: "danger" | "default";
 }
@@ -103,7 +105,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
                 onClick={() => handleClose(false)}
                 className="px-4 py-1.5 border border-[var(--border)] rounded-lg text-sm hover:bg-[var(--muted)] transition-colors"
               >
-                Cancel
+                {options.cancelLabel ?? "Cancel"}
               </button>
               <button
                 onClick={() => handleClose(true)}

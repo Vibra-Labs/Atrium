@@ -30,6 +30,16 @@
   }
 }
 
+/* Brand colors are often too dark to read as text on the dark background. Lift only
+   the lightness, so already-light colors keep theirs. Buttons are unaffected. */
+@supports (color: oklch(from red l c h)) {
+  :where(.dark) .text-\[var\(--primary\)\],
+  :where(.dark) .hover\:text-\[var\(--primary\)\]:hover,
+  :where(.dark) .group:hover .group-hover\:text-\[var\(--primary\)\] {
+    color: oklch(from var(--primary) max(l, 0.72) c h);
+  }
+}
+
 body {
   background: var(--background);
   color: var(--foreground);

@@ -53,6 +53,24 @@ test.describe("Branding", () => {
     await expect(logo).toBeVisible();
   });
 
+  test("the logo picker offers only formats the server accepts", async ({ page }) => {
+    await page.goto("/dashboard/settings/branding");
+    const accept = await page.locator('input[type="file"]').getAttribute("accept");
+    expect(accept).toBe("image/png,image/jpeg,image/gif,image/webp");
+  });
+
+  test("brand-color links are lightened in dark mode only", async ({ page }) => {
+    await page.goto("/dashboard/settings/team");
+    const link = page.getByRole("main").getByRole("link", { name: "Contacts" });
+    const color = (): Promise<string> => link.evaluate((el) => getComputedStyle(el).color);
+    await page.evaluate(() => localStorage.setItem("theme", "light"));
+    await page.reload();
+    await expect.poll(color).toMatch(/^rgb/);
+    await page.evaluate(() => localStorage.setItem("theme", "dark"));
+    await page.reload();
+    await expect.poll(color).toMatch(/^oklch\(0\.72 /);
+  });
+
   // Accent color was removed in #43: it saved, but nothing in the UI ever read
   // the variable it set. Guard against it creeping back without a job to do.
   // An old dashboard tab may still send accentColor for one release. It must

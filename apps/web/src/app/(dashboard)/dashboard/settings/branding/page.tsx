@@ -194,7 +194,7 @@ export default function BrandingSettingsPage(): React.ReactElement {
             <GeneralSection part="timezone" />
           </SettingsSection>
 
-          <SettingsSection title="Logo" intro="SVG or PNG, square, at least 256 px. Also used as the portal favicon.">
+          <SettingsSection title="Logo" intro="PNG, JPEG, GIF or WebP, square, at least 256 px, up to 5 MB. Also used as the portal favicon.">
             <div className="flex items-center gap-4 flex-wrap">
               <div
                 className="w-16 h-16 rounded-2xl flex items-center justify-center font-bold text-xl overflow-hidden shrink-0 border border-[var(--border)] transition-colors shadow-sm"
@@ -218,7 +218,7 @@ export default function BrandingSettingsPage(): React.ReactElement {
                     type="file"
                     ref={fileRef}
                     onChange={handleLogoUpload}
-                    accept="image/png,image/jpeg,image/svg+xml,image/webp"
+                    accept="image/png,image/jpeg,image/gif,image/webp"
                     className="sr-only"
                     disabled={uploadingLogo}
                   />

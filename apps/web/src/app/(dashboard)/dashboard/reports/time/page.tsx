@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useCallback } from "react";
 import { apiFetch, fetchAllPages } from "@/lib/api";
+import { useIsOwner } from "@/components/owner-only";
 import { downloadCsv } from "@/lib/download";
 import { formatHours } from "@/lib/format-duration";
 import { formatCurrency } from "@/lib/format";
@@ -41,6 +42,7 @@ interface Project {
 }
 
 export default function TimeReportPage() {
+  const isOwner: boolean = useIsOwner();
   const currency = useCurrency();
   const fmtMoney = (cents: number): string => formatCurrency(cents, currency);
   const [report, setReport] = useState<Report | null>(null);
@@ -92,12 +94,14 @@ export default function TimeReportPage() {
     <div className="space-y-6">
       <div className="flex items-start justify-between">
         <h1 className="text-2xl font-bold">Time report</h1>
-        <button
-          onClick={exportCsv}
-          className="flex items-center gap-1.5 px-3 py-2 border border-[var(--border)] rounded-lg text-sm"
-        >
-          <Download size={16} /> Export CSV
-        </button>
+        {isOwner && (
+          <button
+            onClick={exportCsv}
+            className="flex items-center gap-1.5 px-3 py-2 border border-[var(--border)] rounded-lg text-sm"
+          >
+            <Download size={16} /> Export CSV
+          </button>
+        )}
       </div>
 
       <div className="flex flex-wrap gap-3">

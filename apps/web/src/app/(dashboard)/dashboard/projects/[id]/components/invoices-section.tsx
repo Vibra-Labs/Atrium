@@ -11,6 +11,7 @@ import { Pagination } from "@/components/pagination";
 import { Plus, Trash2, Receipt, Download, Upload, Clock, FileText, ChevronDown, Eye } from "lucide-react";
 import { formatBytes } from "@/lib/utils";
 import { track } from "@/lib/track";
+import { useIsOwner } from "@/components/owner-only";
 import { downloadFile, downloadCsv } from "@/lib/download";
 import { GenerateFromTimeModal } from "./generate-from-time-modal";
 import { PdfViewerModal } from "@/components/pdf-viewer-modal";
@@ -77,6 +78,7 @@ export function InvoicesSection({
   projectId: string;
   isArchived: boolean;
 }) {
+  const isOwner: boolean = useIsOwner();
   const confirm = useConfirm();
   const { success, error: showError } = useToast();
   const currency = useCurrency();
@@ -497,7 +499,7 @@ export function InvoicesSection({
           Invoices
         </h2>
         <div className="flex flex-wrap items-center gap-2">
-          {invoices.length > 0 && (
+          {isOwner && invoices.length > 0 && (
             <button
               onClick={() => downloadCsv("/invoices/export")}
               className="flex items-center gap-1 text-xs text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition-colors"

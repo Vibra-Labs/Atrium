@@ -105,7 +105,7 @@ export class ProjectsController {
   }
 
   @Get("export")
-  @Roles("owner", "admin")
+  @Roles("owner")
   async exportCsv(@CurrentOrg("id") orgId: string, @Res() res: Response) {
     const [data, pipelines] = await Promise.all([this.projectsService.exportAll(orgId), this.stages.findAll(orgId)]);
     const columns: CsvColumn<(typeof data)[0]>[] = [

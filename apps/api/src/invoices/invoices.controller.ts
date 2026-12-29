@@ -144,7 +144,7 @@ export class InvoicesController {
   }
 
   @Get("export")
-  @Roles("owner", "admin")
+  @Roles("owner")
   async exportCsv(@CurrentOrg("id") orgId: string, @Res() res: Response) {
     const data = await this.invoicesService.exportAll(orgId);
     const columns: CsvColumn<(typeof data)[0]>[] = [

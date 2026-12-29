@@ -9,6 +9,10 @@ All notable changes to Atrium will be documented in this file.
 - **Unpaid invoices on Overview** — A card lists sent invoices that aren't paid yet, most overdue first. Clicking an invoice opens it in its project.
 - **Invoices in Reports** — One list of every unpaid invoice, with totals by age and a CSV export, and one of every paid invoice.
 
+### Changed
+
+- **Only owners can export data** — CSV exports of contacts, projects, invoices, tasks, time entries and unpaid invoices used to be open to admins too. Admins no longer see the Export buttons, and the API refuses their export requests, including ones made with an admin's API key.
+
 ## [1.21.0] — 2026-12-23
 
 ### Added

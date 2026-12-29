@@ -48,6 +48,7 @@ export class TimeEntriesController {
   // wedge the API.
   @Throttle({ default: { limit: 10, ttl: 60000 } })
   @Get("report/export")
+  @Roles("owner")
   async exportCsv(
     @CurrentOrg("id") orgId: string,
     @CurrentMember("role") role: string,

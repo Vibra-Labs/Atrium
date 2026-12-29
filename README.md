@@ -51,7 +51,7 @@ Most agencies juggle shared drives, spreadsheets, and scattered emails to keep c
 - **Global search** -- Full-text search across projects, files, tasks, clients, and updates
 - **Tags & labels** -- Cross-entity labels for projects, tasks, files, and people
 - **Internal notes** -- Admin-only notes on each project
-- **Data export** -- CSV export for projects, invoices, people, tasks, and time entries
+- **Data export** -- CSV export for projects, invoices, contacts, tasks, and time entries (owners only)
 
 ### Platform
 - **MCP server** -- Connect Claude, ChatGPT-style agents, or local models to manage your workspace via OAuth sign-in or API keys ([docs](docs/mcp.md))

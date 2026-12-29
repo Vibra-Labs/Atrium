@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Download, ExternalLink, Plus, Sparkles, Upload } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { useAppConfig, useCurrency } from "@/lib/app-config";
+import { useIsOwner } from "@/components/owner-only";
 import { downloadCsv } from "@/lib/download";
 import { formatCurrency } from "@/lib/format";
 import { useToast } from "@/components/toast";
@@ -127,6 +128,7 @@ function FollowUp({ at, everyDays }: { at: string | null; everyDays: number | nu
 }
 
 export default function ContactsPage() {
+  const isOwner: boolean = useIsOwner();
   const { error: showError } = useToast();
   const config = useAppConfig();
   const currency: string = useCurrency();
@@ -285,13 +287,15 @@ export default function ContactsPage() {
           {clientLimit && clientLimit.used < clientLimit.max && <ClientLimitNotice limit={clientLimit} />}
         </div>
         <div className="flex items-center gap-2">
-          <button
-            onClick={exportCsv}
-            title="Export CSV"
-            className="flex items-center gap-1.5 px-3 py-2 border border-[var(--border)] rounded-lg text-sm text-[var(--muted-foreground)] hover:bg-[var(--muted)] transition-colors"
-          >
-            <Download size={14} /> Export
-          </button>
+          {isOwner && (
+            <button
+              onClick={exportCsv}
+              title="Export CSV"
+              className="flex items-center gap-1.5 px-3 py-2 border border-[var(--border)] rounded-lg text-sm text-[var(--muted-foreground)] hover:bg-[var(--muted)] transition-colors"
+            >
+              <Download size={14} /> Export
+            </button>
+          )}
           <button
             onClick={() => setShowImport(true)}
             className="flex items-center gap-1.5 px-3 py-2 border border-[var(--border)] rounded-lg text-sm text-[var(--muted-foreground)] hover:bg-[var(--muted)] transition-colors"

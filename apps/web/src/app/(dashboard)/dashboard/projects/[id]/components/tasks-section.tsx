@@ -27,6 +27,7 @@ import {
   TaskDetailModal,
   type TaskDetailLabel,
 } from "@/components/task-detail-modal";
+import { useIsOwner } from "@/components/owner-only";
 import { downloadCsv } from "@/lib/download";
 import { getTaskStatusBadge, getTaskStatusLabel } from "@/lib/task-status";
 import { useCachedApi } from "@/lib/cached";
@@ -78,6 +79,7 @@ export function TasksSection({
   onGoToFiles?: () => void;
 }) {
   const router = useRouter();
+  const isOwner: boolean = useIsOwner();
   const searchParams = useSearchParams();
   const confirm = useConfirm();
   const { success, error: showError } = useToast();
@@ -302,7 +304,7 @@ export function TasksSection({
               <option value="cancelled">Cancelled</option>
             </select>
           )}
-          {tasks.length > 0 && (
+          {isOwner && tasks.length > 0 && (
             <button
               onClick={() => downloadCsv(`/tasks/project/${projectId}/export`)}
               className={`w-7 justify-center ${headerControl} ${quiet}`}

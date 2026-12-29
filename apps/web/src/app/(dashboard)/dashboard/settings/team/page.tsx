@@ -178,6 +178,30 @@ export default function TeamPage(): React.ReactElement {
     }
   };
 
+  const handleCancelInvitation = async (inv: Invitation): Promise<void> => {
+    const ok = await confirm({
+      title: "Cancel invitation",
+      message: `Cancel the invitation for ${inv.email}? The link they were sent will stop working.`,
+      confirmLabel: "Cancel invitation",
+      cancelLabel: "Keep it",
+      variant: "danger",
+    });
+    if (!ok) return;
+    try {
+      await apiFetch("/auth/organization/cancel-invitation", {
+        method: "POST",
+        body: JSON.stringify({ invitationId: inv.id }),
+      });
+      if (inviteLink === inv.inviteLink) setInviteLink("");
+      success(`Invitation for ${inv.email} canceled`);
+      await loadInvitations();
+      loadLimit();
+    } catch (err) {
+      console.error(err);
+      showError(err instanceof Error ? err.message : "Failed to cancel invitation");
+    }
+  };
+
   const handleRemoveMember = async (memberId: string, memberName: string): Promise<void> => {
     const ok = await confirm({
       title: "Remove team member",
@@ -392,6 +416,7 @@ export default function TeamPage(): React.ReactElement {
                   resending={resendingId === inv.id}
                   onCopy={() => copyLink(inv.inviteLink)}
                   onResend={isOwner || inv.role !== "owner" ? () => handleResendInvitation(inv) : undefined}
+                  onCancel={isOwner || inv.role !== "owner" ? () => handleCancelInvitation(inv) : undefined}
                 />
               ))}
             </div>

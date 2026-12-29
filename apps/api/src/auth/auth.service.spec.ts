@@ -47,6 +47,7 @@ const mockPrisma = {
     findFirst: mock((_args: unknown): Promise<unknown> => Promise.resolve(null)),
   },
   invitation: {
+    updateMany: mock(() => Promise.resolve({ count: 1 })),
     findFirst: mock((_args: unknown): Promise<unknown> => Promise.resolve(null)),
     findUnique: mock((): Promise<unknown> => Promise.resolve(null)),
     findMany: mock((_args: unknown): Promise<unknown[]> => Promise.resolve([])),
@@ -645,6 +646,20 @@ describe("AuthService", () => {
       planOffers.recordClientInvited.mockImplementationOnce(() => Promise.reject(new Error("db down")));
       await inviteHook()({ invitation: { organizationId: "org-1", email: "c@x.com", role: null } });
       expect(contactSync.recordInvited).toHaveBeenCalled();
+    });
+  });
+
+  it("canceling an invitation also cancels older ones still pending for that email", async () => {
+    type CancelHook = (data: { invitation: { organizationId: string; email: string } }) => Promise<void>;
+    const plugins = (service.auth as unknown as { options: { plugins: { id: string; options?: { organizationHooks?: Record<string, CancelHook> } }[] } }).options.plugins;
+    const hook = plugins.find((p) => p.id === "organization")?.options?.organizationHooks?.afterCancelInvitation;
+    if (!hook) throw new Error("missing afterCancelInvitation");
+
+    await hook({ invitation: { organizationId: "org-1", email: "sam@acme.com" } });
+
+    expect(mockPrisma.invitation.updateMany).toHaveBeenCalledWith({
+      where: { organizationId: "org-1", email: "sam@acme.com", status: "pending" },
+      data: { status: "canceled" },
     });
   });
 

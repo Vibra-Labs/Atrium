@@ -743,6 +743,14 @@ export class AuthService {
                 this.logger.error("Failed to record the invite for plan offers", err);
               }
             },
+            // An expired invite stays "pending" when the same email is invited again, hidden behind the
+            // newer one. Cancel it too, or it would reappear on the Team page.
+            afterCancelInvitation: async ({ invitation }) => {
+              await this.prisma.invitation.updateMany({
+                where: { organizationId: invitation.organizationId, email: invitation.email, status: "pending" },
+                data: { status: "canceled" },
+              });
+            },
             afterAcceptInvitation: async ({ invitation, user }) => {
               if ((invitation.role ?? "member") !== "member") return;
               try {

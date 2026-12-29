@@ -140,7 +140,7 @@ export function StepOrgProfile({ orgName, onNext }: StepOrgProfileProps) {
       <div className="space-y-3">
         <label className="text-sm font-medium">Company Logo</label>
         <p className="text-xs text-[var(--muted-foreground)]">
-          PNG, JPEG, SVG, or WebP. Max 2MB.
+          PNG, JPEG, GIF, or WebP. Max 5MB.
         </p>
 
         {logoSrc ? (
@@ -160,7 +160,7 @@ export function StepOrgProfile({ orgName, onNext }: StepOrgProfileProps) {
                   ref={fileRef}
                   type="file"
                   className="hidden"
-                  accept="image/png,image/jpeg,image/gif,image/svg+xml,image/webp"
+                  accept="image/png,image/jpeg,image/gif,image/webp"
                   onChange={handleLogoUpload}
                   disabled={uploading}
                 />
@@ -189,7 +189,7 @@ export function StepOrgProfile({ orgName, onNext }: StepOrgProfileProps) {
               ref={fileRef}
               type="file"
               className="hidden"
-              accept="image/png,image/jpeg,image/gif,image/svg+xml,image/webp"
+              accept="image/png,image/jpeg,image/gif,image/webp"
               onChange={handleLogoUpload}
               disabled={uploading}
             />

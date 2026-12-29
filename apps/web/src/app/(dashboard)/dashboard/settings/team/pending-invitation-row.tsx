@@ -1,6 +1,6 @@
 "use client";
 
-import { Copy, Check, Send } from "lucide-react";
+import { Copy, Check, Send, X } from "lucide-react";
 
 export interface Invitation {
   id: string;
@@ -20,9 +20,11 @@ interface PendingInvitationRowProps {
   onCopy: () => void;
   /** Left out when the viewer may not resend it: only an owner can resend an owner's invite. */
   onResend?: () => void;
+  /** Left out under the same rule as `onResend`. */
+  onCancel?: () => void;
 }
 
-/** One pending staff invite on the Team page: its expiry, and Resend / Copy link actions. */
+/** One pending staff invite on the Team page: its expiry, and Resend / Copy link / Cancel actions. */
 export function PendingInvitationRow({
   invitation,
   roleBadge,
@@ -30,6 +32,7 @@ export function PendingInvitationRow({
   resending,
   onCopy,
   onResend,
+  onCancel,
 }: PendingInvitationRowProps) {
   return (
     <div
@@ -68,6 +71,15 @@ export function PendingInvitationRow({
           >
             {copied ? <Check size={14} /> : <Copy size={14} />}
             {copied ? "Copied!" : "Copy link"}
+          </button>
+        )}
+        {onCancel && (
+          <button
+            onClick={onCancel}
+            className="flex items-center gap-1 text-sm text-red-600 dark:text-red-400 hover:underline"
+          >
+            <X size={14} />
+            Cancel
           </button>
         )}
       </div>

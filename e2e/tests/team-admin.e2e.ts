@@ -71,6 +71,7 @@ test.describe("Team for admins", () => {
     await expect(row).toBeVisible();
     await expect(row.getByRole("button", { name: "Copy link" })).toBeVisible();
     await expect(row.getByRole("button", { name: "Resend" })).toHaveCount(0);
+    await expect(row.getByRole("button", { name: "Cancel" })).toHaveCount(0);
     expect(await invite(admin, invitedOwner, "owner", true)).toBe(403);
     expect(await invite(admin, `another-owner-${stamp}@test.local`, "owner")).toBe(403);
   });
@@ -101,5 +102,29 @@ test.describe("Team for admins", () => {
     }
     await expect(owner.getByLabel(/^Role of /)).toHaveCount(1);
     await expect(owner.getByRole("button", { name: /^Remove / })).toHaveCount(1);
+  });
+
+  test("canceling an invitation removes it and stops its link working", async ({ browser }) => {
+    const invitations: { email: string; inviteLink: string }[] = await (
+      await owner.request.get(`${API}/clients/invitations`)
+    ).json();
+    const link: string = invitations.find((inv) => inv.email === invitedAdmin)!.inviteLink;
+
+    await owner.goto(TEAM);
+    await pending(owner, invitedAdmin).getByRole("button", { name: "Cancel" }).click();
+    await owner.getByRole("button", { name: "Keep it" }).click();
+    await expect(pending(owner, invitedAdmin)).toBeVisible();
+
+    await pending(owner, invitedAdmin).getByRole("button", { name: "Cancel" }).click();
+    await owner.getByRole("button", { name: "Cancel invitation" }).click();
+    await expect(owner.getByText(`Invitation for ${invitedAdmin} canceled`)).toBeVisible();
+    await expect(pending(owner, invitedAdmin)).toHaveCount(0);
+    await expect(pending(owner, invitedOwner)).toBeVisible();
+
+    const visitor: BrowserContext = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+    const page: Page = await visitor.newPage();
+    await page.goto(link);
+    await expect(page.getByText(/expired|no longer|already used/i).first()).toBeVisible();
+    await visitor.close();
   });
 });

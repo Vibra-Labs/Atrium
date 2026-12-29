@@ -80,7 +80,7 @@ test.describe("Getting started checklist", () => {
       page.request.post(`${API}/updates?projectId=${projectId}`, { data: { content: "Kickoff done" }, headers }),
       page.request.put(`${API}/branding`, { data: { primaryColor: "#ff5500" }, headers }),
       page.request.put(`${API}/dashboard-layout`, {
-        data: { hidden: ["stats", "attention", "weeklyUpdates", "recentProjects", "activity", "pipeline", "thisWeek"] },
+        data: { hidden: ["stats", "attention", "unpaidInvoices", "weeklyUpdates", "recentProjects", "activity", "pipeline", "thisWeek"] },
         headers,
       }),
     ];

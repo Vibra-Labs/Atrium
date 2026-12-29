@@ -112,6 +112,7 @@ test.describe.serial("Dashboard overview", () => {
     const invoice = await (await owner.request.post(`${API_URL}/api/invoices`, {
       data: {
         projectId: activeProject.id,
+        dueDate: "2020-01-01",
         lineItems: [{ description: "Design sprint", quantity: 3, unitPrice: 5000 }],
       },
       headers,
@@ -122,8 +123,9 @@ test.describe.serial("Dashboard overview", () => {
     }
 
     await owner.goto(`${WEB_URL}/dashboard`);
-    const row = owner.locator("#overdue-invoices > div", { hasText: `${invoice.invoiceNumber} is overdue` });
-    await expect(row).toContainText("$150.00", { timeout: 15000 });
+    const row = owner.getByTestId("unpaid-invoices-card").getByRole("listitem").filter({ hasText: invoice.invoiceNumber });
+    await expect(row).toContainText("days overdue", { timeout: 15000 });
+    await expect(row).toContainText("$150.00");
     await expect(owner.getByTestId("outstanding-card")).toContainText("1 overdue");
   });
 

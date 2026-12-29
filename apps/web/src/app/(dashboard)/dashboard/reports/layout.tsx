@@ -11,6 +11,7 @@ interface ReportTab {
 // Add new reports here. The tab strip shows automatically once there are 2+.
 const REPORTS: ReportTab[] = [
   { href: "/dashboard/reports/time", label: "Time" },
+  { href: "/dashboard/reports/invoices", label: "Invoices" },
 ];
 
 export default function ReportsLayout({ children }: { children: React.ReactNode }): React.ReactElement {

@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import type { Browser, BrowserContext, Page } from "@playwright/test";
-import { confirmInviteEmail, openClientContact } from "./helpers";
+import { confirmInviteEmail, inviteEmailLink, openClientContact } from "./helpers";
 
 const API = "http://localhost:3001/api";
 const WEB = "http://localhost:3000";
@@ -81,6 +81,32 @@ test.describe("Client invite follow-through", () => {
     const invitations = (await (await page.request.get(`${API}/clients/invitations`)).json()) as { email: string }[];
     expect(invitations.filter((i) => i.email === email)).toHaveLength(1);
     await context.close();
+  });
+
+  test("a client joins straight from the invite email, with no second email", async ({ browser }) => {
+    const { context: ownerCtx, page: ownerPage } = await createOwner(browser);
+    const invitationId: string = await invite(ownerPage, uniqueEmail("follow-direct"));
+
+    // The link staff can copy must not carry the token.
+    const pending: string = await (await ownerPage.request.get(`${API}/clients/invitations`)).text();
+    expect(pending).toContain(invitationId);
+    expect(pending).not.toContain("token=");
+    await ownerCtx.close();
+
+    const clientCtx: BrowserContext = await browser.newContext({ storageState: undefined });
+    const clientPage: Page = await clientCtx.newPage();
+    await clientPage.goto(inviteEmailLink(invitationId));
+    await expect(clientPage.getByRole("button", { name: "Accept invitation" })).toBeVisible();
+    await clientPage.getByRole("button", { name: "Accept invitation" }).click();
+    await expect(clientPage).toHaveURL(/\/portal/, { timeout: 20000 });
+    await clientCtx.close();
+
+    // Spent once joined: the same email can't sign anyone in again.
+    const laterCtx: BrowserContext = await browser.newContext({ storageState: undefined });
+    const laterPage: Page = await laterCtx.newPage();
+    await laterPage.goto(inviteEmailLink(invitationId));
+    await expect(laterPage.getByRole("heading", { name: /invitation unavailable/i })).toBeVisible({ timeout: 15000 });
+    await laterCtx.close();
   });
 
   test("the contact page shows whether a client has visited the portal", async ({ browser }) => {

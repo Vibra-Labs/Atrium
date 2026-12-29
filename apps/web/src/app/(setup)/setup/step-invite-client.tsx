@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { UserPlus, Copy, Check } from "lucide-react";
 import { track } from "@/lib/track";
@@ -11,16 +11,25 @@ import { confirmInviteOptions } from "@/lib/confirm-invite";
 interface StepInviteClientProps {
   onNext: () => void;
   onBack: () => void;
+  onSetUpEmail: () => void;
 }
 
-export function StepInviteClient({ onNext, onBack }: StepInviteClientProps) {
+export function StepInviteClient({ onNext, onBack, onSetUpEmail }: StepInviteClientProps) {
   const [email, setEmail] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [inviteLink, setInviteLink] = useState("");
   const [copied, setCopied] = useState(false);
   const [invited, setInvited] = useState(false);
+  // False only when we know no email is set up, so nothing was sent.
+  const [canEmail, setCanEmail] = useState(true);
   const confirm = useConfirm();
+
+  useEffect(() => {
+    apiFetch<{ emailProvider: string | null; serverEmailConfigured: boolean }>("/settings")
+      .then((settings) => setCanEmail(!!settings.emailProvider || settings.serverEmailConfigured))
+      .catch((err: unknown) => console.error("Failed to check whether email is set up", err));
+  }, []);
 
   const handleInvite = async () => {
     if (!email.trim()) {
@@ -125,34 +134,50 @@ export function StepInviteClient({ onNext, onBack }: StepInviteClientProps) {
           </button>
         </div>
       ) : (
-        <div className="p-6 border border-green-200 bg-green-50/50 rounded-lg space-y-4">
-          <div className="flex items-center gap-2 text-green-700">
-            <Check size={18} />
+        <div
+          className={`p-6 border rounded-lg space-y-4 ${
+            canEmail ? "border-green-200 bg-green-50/50" : "border-amber-500/30 bg-amber-500/10"
+          }`}
+        >
+          <div
+            className={`flex items-center gap-2 ${canEmail ? "text-green-700" : "text-amber-800 dark:text-amber-300"}`}
+          >
+            {canEmail ? <Check size={18} /> : <Copy size={18} />}
             <span className="text-sm font-medium">
-              Invitation sent to {email}
+              {canEmail ? `Invitation sent to ${email}` : `Copy this link and send it to ${email}`}
             </span>
           </div>
 
           {inviteLink && (
             <div className="space-y-2">
               <p className="text-sm text-[var(--muted-foreground)]">
-                Share this invite link with your client:
+                {canEmail
+                  ? "Share this invite link with your client:"
+                  : "Atrium can't send email yet, so your client hasn't been contacted."}
               </p>
               <div className="flex items-center gap-2">
                 <input
                   readOnly
                   value={inviteLink}
-                  className="flex-1 px-2 py-1 text-sm bg-white border border-green-300 rounded font-mono"
+                  className="flex-1 px-2 py-1 text-sm bg-[var(--background)] border border-[var(--border)] rounded font-mono"
                 />
                 <button
                   onClick={copyLink}
-                  className="flex items-center gap-1 px-3 py-1 text-sm bg-green-600 text-white rounded hover:bg-green-700"
+                  className="flex items-center gap-1 px-3 py-1 text-sm bg-[var(--primary)] text-white rounded hover:opacity-90"
                 >
                   {copied ? <Check size={14} /> : <Copy size={14} />}
                   {copied ? "Copied!" : "Copy"}
                 </button>
               </div>
             </div>
+          )}
+          {!canEmail && (
+            <p className="text-sm">
+              <button type="button" onClick={onSetUpEmail} className="text-[var(--primary)] underline">
+                Set up email
+              </button>{" "}
+              so the next invite sends itself.
+            </p>
           )}
         </div>
       )}

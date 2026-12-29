@@ -6,7 +6,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { MailService } from "../mail/mail.service";
 import { EmailRenderer } from "../mail/email-renderer";
 import { DAY_MS } from "../common/helpers/local-time";
-import { formatInvitationExpiry, INVITATION_EXPIRES_IN_SECONDS, REMINDER_AFTER_DAYS } from "./invitations";
+import { formatInvitationExpiry, INVITATION_EXPIRES_IN_SECONDS, REMINDER_AFTER_DAYS, sendInviteEmail } from "./invitations";
 
 /** Re-sends an invitation once, a few days after it was sent, if it is still unanswered. */
 @Injectable()
@@ -15,8 +15,8 @@ export class InvitationReminderTask {
 
   constructor(
     private prisma: PrismaService,
-    private mail: MailService,
-    private config: ConfigService,
+    readonly mail: MailService,
+    readonly config: ConfigService,
     private renderer: EmailRenderer,
   ) {}
 
@@ -44,6 +44,7 @@ export class InvitationReminderTask {
       select: {
         id: true,
         email: true,
+        role: true,
         organizationId: true,
         inviterId: true,
         expiresAt: true,
@@ -51,7 +52,6 @@ export class InvitationReminderTask {
       },
     });
 
-    const webUrl: string = this.config.get("WEB_URL", "http://localhost:3000");
     for (const inv of due) {
       // One invite failing must not stop the rest from being reminded this hour.
       try {
@@ -71,16 +71,17 @@ export class InvitationReminderTask {
         if (alreadyMember) continue;
 
         const inviter = await this.prisma.user.findUnique({ where: { id: inv.inviterId }, select: { name: true } });
-        const html: string = await this.renderer.render(
-          InvitationEmail({
-            inviteUrl: `${webUrl}/accept-invite?id=${inv.id}`,
-            organizationName: inv.organization.name,
-            inviterName: inviter?.name,
-            expiresOn: formatInvitationExpiry(inv.expiresAt),
-            reminder: true,
-          }),
+        await sendInviteEmail(this, inv, `Reminder: you're invited to ${inv.organization.name}`, (inviteUrl: string) =>
+          this.renderer.render(
+            InvitationEmail({
+              inviteUrl,
+              organizationName: inv.organization.name,
+              inviterName: inviter?.name,
+              expiresOn: formatInvitationExpiry(inv.expiresAt),
+              reminder: true,
+            }),
+          ),
         );
-        await this.mail.send(inv.email, `Reminder: you're invited to ${inv.organization.name}`, html, inv.organizationId);
       } catch (err) {
         this.logger.error(`Invitation reminder failed for invitation ${inv.id}`, err);
       }

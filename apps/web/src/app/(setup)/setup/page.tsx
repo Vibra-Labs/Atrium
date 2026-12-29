@@ -19,10 +19,37 @@ const ALL_STEPS = [
   { key: "complete", label: "Complete" },
 ] as const;
 
+/** Servers that already send email skip the email step. */
+function stepsFor(emailPreConfigured: boolean) {
+  return ALL_STEPS.filter((s) => !(emailPreConfigured && s.key === "email"));
+}
+
+/** "<workspace id>:<step key>", so a reload returns to the step this workspace's setup had reached. */
+const STEP_STORAGE_KEY = "atrium:setup-step";
+
+function savedStep(orgId: string): string | null {
+  try {
+    const [savedOrgId, step] = (localStorage.getItem(STEP_STORAGE_KEY) ?? "").split(":");
+    return savedOrgId === orgId ? step : null;
+  } catch {
+    // Storage can be blocked; setup then starts at the first step.
+    return null;
+  }
+}
+
+function saveStep(orgId: string, step: string): void {
+  try {
+    localStorage.setItem(STEP_STORAGE_KEY, `${orgId}:${step}`);
+  } catch {
+    // See savedStep.
+  }
+}
+
 function SetupWizardContent() {
   const searchParams = useSearchParams();
   const [currentStep, setCurrentStep] = useState(0);
   const [orgName, setOrgName] = useState("");
+  const [setupOrgId, setSetupOrgId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [emailPreConfigured, setEmailPreConfigured] = useState(false);
   // The wizard also runs for a second workspace created from settings, and
@@ -73,30 +100,33 @@ function SetupWizardContent() {
   }, []);
 
   useEffect(() => {
+    // The workspace being set up: its name pre-fills the first step, its id finds the saved step.
+    const loadOrg: Promise<{ id: string; name: string } | null> = apiFetch<{ id: string; name: string }>(
+      "/organization/current",
+    ).catch((err: unknown) => {
+      console.error("Failed to load the workspace being set up", err);
+      return null;
+    });
+
     // Check if setup is already complete
-    apiFetch<{ completed: boolean; emailConfigured?: boolean }>("/setup/status")
-      .then((res) => {
+    Promise.all([apiFetch<{ completed: boolean; emailConfigured?: boolean }>("/setup/status"), loadOrg])
+      .then(([res, org]) => {
         if (res.completed) {
           window.location.href = "/dashboard";
           return;
         }
         if (res.emailConfigured) setEmailPreConfigured(true);
+        if (org) {
+          setOrgName(org.name);
+          setSetupOrgId(org.id);
+          const saved: string | null = savedStep(org.id);
+          setCurrentStep(Math.max(0, stepsFor(!!res.emailConfigured).findIndex((s) => s.key === saved)));
+        }
         setLoading(false);
       })
       .catch(() => {
         setLoading(false);
       });
-
-    // Load org name for pre-filling
-    fetch(
-      `${process.env.NEXT_PUBLIC_API_URL || ""}/api/organization/current`,
-      { credentials: "include" },
-    )
-      .then((res) => res.json())
-      .then((org) => {
-        if (org?.name) setOrgName(org.name);
-      })
-      .catch(() => {});
   }, []);
 
   if (loading) {
@@ -107,13 +137,15 @@ function SetupWizardContent() {
     );
   }
 
-  const STEPS = emailPreConfigured
-    ? ALL_STEPS.filter((s) => s.key !== "email")
-    : ALL_STEPS;
+  const STEPS = stepsFor(emailPreConfigured);
 
-  const goNext = () =>
-    setCurrentStep((s) => Math.min(s + 1, STEPS.length - 1));
-  const goBack = () => setCurrentStep((s) => Math.max(s - 1, 0));
+  const goTo = (index: number) => {
+    const next = Math.min(Math.max(index, 0), STEPS.length - 1);
+    setCurrentStep(next);
+    if (setupOrgId) saveStep(setupOrgId, STEPS[next].key);
+  };
+  const goNext = () => goTo(currentStep + 1);
+  const goBack = () => goTo(currentStep - 1);
 
   return (
     <div className="max-w-2xl mx-auto py-8">
@@ -247,7 +279,11 @@ function SetupWizardContent() {
           <StepFirstProject onNext={goNext} onBack={goBack} />
         )}
         {STEPS[currentStep]?.key === "invite" && (
-          <StepInviteClient onNext={goNext} onBack={goBack} />
+          <StepInviteClient
+            onNext={goNext}
+            onBack={goBack}
+            onSetUpEmail={() => goTo(STEPS.findIndex((s) => s.key === "email"))}
+          />
         )}
         {STEPS[currentStep]?.key === "complete" && (
           <StepComplete onBack={goBack} isFirstOrg={isFirstOrg} />

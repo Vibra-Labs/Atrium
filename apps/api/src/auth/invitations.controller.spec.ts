@@ -34,6 +34,9 @@ describe("InvitationsController", () => {
     const { auth, controller } = build();
 
     expect(await controller.signIn("inv-1")).toEqual({ emailed: true });
-    expect(auth.startInviteSignIn).toHaveBeenCalledWith("inv-1");
+    expect(auth.startInviteSignIn).toHaveBeenLastCalledWith("inv-1", undefined);
+
+    await controller.signIn("inv-1", "tok");
+    expect(auth.startInviteSignIn).toHaveBeenLastCalledWith("inv-1", "tok");
   });
 });

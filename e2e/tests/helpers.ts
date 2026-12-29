@@ -462,6 +462,14 @@ export function emailVerificationLink(email: string, userId: string, callbackURL
   return `${API}/auth/verify-email?token=${unsigned}.${signature}&callbackURL=${encodeURIComponent(callbackURL)}`;
 }
 
+/** The link a client's invitation email carries (see inviteEmailToken in the API), standing in for opening it. */
+export function inviteEmailLink(invitationId: string): string {
+  const secret: string | undefined = process.env.BETTER_AUTH_SECRET;
+  if (!secret) throw new Error("BETTER_AUTH_SECRET is not set for the test run");
+  const token: string = createHmac("sha256", secret).update(`invite-email:${invitationId}`).digest("base64url");
+  return `${WEB_URL}/accept-invite?id=${invitationId}&token=${token}`;
+}
+
 type DbClient = import("@prisma/client").PrismaClient;
 
 /** Runs a query against the local database, for state a test can't reach through the API. */

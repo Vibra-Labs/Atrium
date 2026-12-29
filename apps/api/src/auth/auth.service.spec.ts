@@ -15,6 +15,7 @@ import type { ConfigService } from "@nestjs/config";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { MailService } from "../mail/mail.service";
 import type { BillingService } from "../billing/billing.service";
+import { inviteEmailToken } from "../clients/invitations";
 import { SessionCache } from "./session-cache";
 
 // Mutable so individual tests can flip the deploy between open and locked down.
@@ -774,6 +775,54 @@ describe("AuthService", () => {
         expect(result).toEqual({ emailed: true });
         expect(mockMail.sendAuthEmail).toHaveBeenCalledTimes(1);
         expect((signIn.mock.calls[0][0] as SignInCall).body.name).toBeUndefined();
+      });
+
+      describe("with the token from the invite email", () => {
+        const token = (): string => inviteEmailToken(mockConfig.getOrThrow("BETTER_AUTH_SECRET"), "inv-1");
+
+        beforeEach(() => {
+          mockPrisma.invitation.findUnique.mockImplementation(() => Promise.resolve(portalInvite));
+        });
+
+        it("signs a new client in without a second email", async () => {
+          stubSignInMagicLink();
+
+          const result = (await service.startInviteSignIn("inv-1", token())) as { verifyQuery: string };
+
+          expect(new URLSearchParams(result.verifyQuery).get("token")).toBe("tok-1");
+          expect(mockMail.sendAuthEmail).not.toHaveBeenCalled();
+        });
+
+        it("does the same for an account whose email was never confirmed", async () => {
+          mockPrisma.user.findFirst.mockImplementation(() => Promise.resolve({ emailVerified: false }));
+          stubSignInMagicLink();
+
+          expect(await service.startInviteSignIn("inv-1", token())).toHaveProperty("verifyQuery");
+        });
+
+        it("still emails a link to an account with a confirmed email", async () => {
+          mockPrisma.user.findFirst.mockImplementation(() => Promise.resolve({ emailVerified: true }));
+          stubSignInMagicLink();
+
+          expect(await service.startInviteSignIn("inv-1", token())).toEqual({ emailed: true });
+          expect(mockMail.sendAuthEmail).toHaveBeenCalledTimes(1);
+        });
+
+        it("still emails a link when the token is wrong", async () => {
+          stubSignInMagicLink();
+
+          expect(await service.startInviteSignIn("inv-1", `${token()}x`)).toEqual({ emailed: true });
+        });
+
+        it("refuses once the invitation is cancelled", async () => {
+          mockPrisma.invitation.findUnique.mockImplementation(() =>
+            Promise.resolve({ ...portalInvite, status: "canceled" }),
+          );
+          const signIn = stubSignInMagicLink();
+
+          await expect(service.startInviteSignIn("inv-1", token())).rejects.toThrow(NotFoundException);
+          expect(signIn).not.toHaveBeenCalled();
+        });
       });
 
       it("refuses a staff invitation, which keeps the password form", async () => {

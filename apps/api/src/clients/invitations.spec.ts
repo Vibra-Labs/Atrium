@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import type { Invitation } from "@atrium/database";
-import { isPortalInviteRole, logsInviteLinks, presentInvitations } from "./invitations";
+import { inviteEmailToken, isInviteEmailToken, isPortalInviteRole, logsInviteLinks, presentInvitations } from "./invitations";
 
 const NOW = new Date("2026-10-14T12:00:00Z");
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -51,6 +51,18 @@ describe("presentInvitations", () => {
     const expired = row({ id: "a", expiresAt: new Date(NOW.getTime() - DAY_MS) });
     const other = row({ id: "b", email: "someone@else.test" });
     expect(presentInvitations([other, expired], WEB_URL, NOW).map((i) => i.id)).toEqual(["b", "a"]);
+  });
+});
+
+describe("isInviteEmailToken", () => {
+  it("accepts only the token made for that invitation with this server's secret", () => {
+    const token: string = inviteEmailToken("secret-a", "inv1");
+    expect(isInviteEmailToken(token, "secret-a", "inv1")).toBe(true);
+    expect(isInviteEmailToken(token, "secret-a", "inv2")).toBe(false);
+    expect(isInviteEmailToken(token, "secret-b", "inv1")).toBe(false);
+    expect(isInviteEmailToken(undefined, "secret-a", "inv1")).toBe(false);
+    expect(isInviteEmailToken("", "secret-a", "inv1")).toBe(false);
+    expect(isInviteEmailToken({ length: 43 }, "secret-a", "inv1")).toBe(false);
   });
 });
 

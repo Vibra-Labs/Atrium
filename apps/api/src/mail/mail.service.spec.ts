@@ -625,6 +625,23 @@ describe("MailService", () => {
       expect(mockLogger.warn).toHaveBeenCalled();
     });
 
+    test.each([
+      ["the server's provider, workspace without its own settings", { RESEND_API_KEY: "re_env" }, { provider: "resend", apiKey: "re_env", isOrgConfigured: false }, "org-2", true],
+      ["the server's provider, workspace with its own server", { RESEND_API_KEY: "re_env" }, orgSmtp, "org-2", false],
+      ["the operator's workspace is the channel", {}, orgSmtp, "org-1", true],
+      ["another workspace when the operator's is the channel", {}, orgSmtp, "org-2", false],
+      ["no channel", {}, { provider: null, isOrgConfigured: false }, "org-1", false],
+    ])("sendsThroughAuthChannel: %s", async (_label: string, env: Record<string, string>, config: EmailConfig, org: string, expected: boolean) => {
+      const { service } = authService(env, ["org-1", "org-2"], config);
+      expect(await service.sendsThroughAuthChannel(org)).toBe(expected);
+    });
+
+    test("sendsThroughAuthChannel is false when the settings can't be read", async () => {
+      const { service, settings } = authService({ RESEND_API_KEY: "re_env" }, ["org-1"]);
+      settings.getEffectiveEmailConfig.mockImplementation(() => Promise.reject(new Error("db down")));
+      expect(await service.sendsThroughAuthChannel("org-1")).toBe(false);
+    });
+
     test("the channel check throws when the database can't be read, and nothing is sent", async () => {
       const { service, prisma } = authService({}, []);
       prisma.organization.findFirst.mockImplementation(() => Promise.reject(new Error("db down")));

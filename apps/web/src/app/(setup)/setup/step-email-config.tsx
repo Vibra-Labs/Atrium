@@ -108,7 +108,7 @@ export function StepEmailConfig({ onNext, onBack }: StepEmailConfigProps) {
         <h2 className="text-xl font-semibold">Email Configuration</h2>
         <p className="text-sm text-[var(--muted-foreground)] mt-1">
           Configure email delivery for sending invitations and notifications.
-          You can skip this step and set it up later via environment variables.
+          You can skip this step and set it up later in Settings.
         </p>
       </div>
 

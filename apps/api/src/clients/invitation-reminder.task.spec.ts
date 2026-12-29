@@ -1,14 +1,16 @@
 import { describe, expect, it, mock } from "bun:test";
 import { fakeEmailRenderer } from "../common/testing/fake-email-renderer";
 import { InvitationReminderTask } from "./invitation-reminder.task";
-import { INVITATION_EXPIRES_IN_SECONDS, REMINDER_AFTER_DAYS } from "./invitations";
+import { INVITATION_EXPIRES_IN_SECONDS, inviteEmailToken, REMINDER_AFTER_DAYS } from "./invitations";
 
 const NOW = new Date("2026-10-14T12:00:00Z");
+const SECRET = "test-secret-that-is-long-enough-123";
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 interface DueRow {
   id: string;
   email: string;
+  role: string | null;
   organizationId: string;
   inviterId: string;
   expiresAt: Date;
@@ -19,6 +21,7 @@ function due(overrides: Partial<DueRow> = {}): DueRow {
   return {
     id: "inv1",
     email: "client@acme.test",
+    role: "member",
     organizationId: "org1",
     inviterId: "owner1",
     expiresAt: new Date(NOW.getTime() + 10 * DAY_MS),
@@ -28,7 +31,7 @@ function due(overrides: Partial<DueRow> = {}): DueRow {
 }
 
 function build(
-  opts: { rows?: DueRow[]; claimCount?: number; sendFails?: boolean; inviterName?: string | null; isMember?: boolean } = {},
+  opts: { authChannel?: boolean; rows?: DueRow[]; claimCount?: number; sendFails?: boolean; inviterName?: string | null; isMember?: boolean } = {},
 ) {
   const prisma = {
     invitation: {
@@ -45,12 +48,14 @@ function build(
     },
   };
   const mail = {
+    sendsThroughAuthChannel: mock(() => Promise.resolve(opts.authChannel ?? false)),
+    sendAuthEmail: mock((_args: unknown) => Promise.resolve({ sent: true, viaOrgConfig: false })),
     send: mock((_args: unknown) =>
       opts.sendFails ? Promise.reject(new Error("smtp down")) : Promise.resolve({ sent: true, viaOrgConfig: false }),
     ),
   };
-  const values: Record<string, string> = { WEB_URL: "https://app.atrium.test" };
-  const config = { get: (k: string, fallback?: string) => values[k] ?? fallback };
+  const values: Record<string, string> = { WEB_URL: "https://app.atrium.test", BETTER_AUTH_SECRET: SECRET };
+  const config = { get: (k: string, fallback?: string) => values[k] ?? fallback, getOrThrow: (k: string) => values[k] };
   const task = new InvitationReminderTask(prisma as never, mail as never, config as never, fakeEmailRenderer());
   return { task, prisma, mail };
 }
@@ -88,6 +93,24 @@ describe("InvitationReminderTask", () => {
     expect(orgId).toBe("org1");
     expect(html).toContain("https://app.atrium.test/accept-invite?id=inv1");
     expect(html).toContain("Edgar");
+    // The workspace's mail server could be read by its admin, so no sign-in token.
+    expect(html).not.toContain("token=");
+  });
+
+  it("lets a client's reminder sign them in when it goes through the trusted channel", async () => {
+    const { task, mail } = build({ rows: [due()], authChannel: true });
+    await task.sendReminders(NOW);
+    expect(mail.send).not.toHaveBeenCalled();
+    const [to, , html] = mail.sendAuthEmail.mock.calls[0] as unknown as [string, string, string];
+    expect(to).toBe("client@acme.test");
+    expect(html).toContain(`/accept-invite?id=inv1&token=${inviteEmailToken(SECRET, "inv1")}`);
+  });
+
+  it("never puts a sign-in token in a staff reminder", async () => {
+    const { task, mail } = build({ rows: [due({ role: "admin" })], authChannel: true });
+    await task.sendReminders(NOW);
+    expect(mail.sendAuthEmail).not.toHaveBeenCalled();
+    expect((mail.send.mock.calls[0] as unknown[])[2]).not.toContain("token=");
   });
 
   it("sends nothing when another instance already claimed the reminder", async () => {

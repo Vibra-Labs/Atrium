@@ -138,6 +138,22 @@ export class MailService {
   }
 
   /**
+   * Whether this workspace's ordinary email already goes through the trusted channel, so an
+   * invitation may carry a sign-in token. False when it can't be checked.
+   */
+  async sendsThroughAuthChannel(organizationId: string): Promise<boolean> {
+    try {
+      const channel: AuthEmailChannel | null = await this.authEmailChannel();
+      if (!channel) return false;
+      if (channel.organizationId) return channel.organizationId === organizationId;
+      return !hasOwnEmailSettings(await this.settingsService.getEffectiveEmailConfig(organizationId));
+    } catch (err) {
+      this.logger.warn({ error: err instanceof Error ? err.message : String(err), organizationId }, "Could not check the auth email channel");
+      return false;
+    }
+  }
+
+  /**
    * Sends an email that signs someone in or changes their credentials, through
    * only the trusted channel (see authEmailChannel). Every other email uses send().
    */

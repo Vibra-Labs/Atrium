@@ -176,6 +176,51 @@ test.describe("Setup Wizard", () => {
     await context.close();
   });
 
+  test("without email set up, the wizard gives a link to send instead of saying it was sent", async ({ browser }) => {
+    const context = await browser.newContext({ storageState: undefined });
+    const page = await context.newPage();
+    // The test server always has a mail key, so stand in for a server without one.
+    await page.route("**/api/setup/status", (route) => route.fulfill({ json: { completed: false, emailConfigured: false } }));
+    await page.route("**/api/settings", (route) =>
+      route.fulfill({ json: { emailProvider: null, serverEmailConfigured: false } }),
+    );
+    await signupAndNavigateToSetup(page, "setup-no-email");
+
+    await page.getByRole("button", { name: /continue/i }).click();
+    await skipEmailStepIfPresent(page);
+    await page.getByRole("button", { name: /skip/i }).first().click();
+    const clientEmail = `setup-no-email-client-${Date.now()}@test.local`;
+    await page.getByLabel(/client email/i).fill(clientEmail);
+    await page.getByRole("button", { name: /send invitation/i }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Send invite" }).click();
+
+    await expect(page.getByText(`Copy this link and send it to ${clientEmail}`)).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText(/can't send email yet/i)).toBeVisible();
+    await expect(page.locator('input[value*="/accept-invite?id="]')).toBeVisible();
+    await expect(page.getByText(/invitation sent/i)).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Set up email" }).click();
+    await expect(page.getByRole("heading", { name: /email configuration/i })).toBeVisible();
+
+    await context.close();
+  });
+
+  test("reloading returns to the step setup had reached", async ({ browser }) => {
+    const context = await browser.newContext({ storageState: undefined });
+    const page = await context.newPage();
+    await signupAndNavigateToSetup(page, "setup-reload");
+
+    await page.getByRole("button", { name: /continue/i }).click();
+    await skipEmailStepIfPresent(page);
+    await page.getByRole("button", { name: /skip/i }).first().click();
+    await expect(page.getByRole("heading", { name: /invite a client/i })).toBeVisible({ timeout: 5000 });
+
+    await page.reload();
+    await expect(page.getByRole("heading", { name: /invite a client/i })).toBeVisible({ timeout: 10000 });
+
+    await context.close();
+  });
+
   test("setup wizard step navigation works", async ({ browser }) => {
     const context = await browser.newContext({ storageState: undefined });
     const page = await context.newPage();

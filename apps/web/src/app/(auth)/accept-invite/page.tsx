@@ -7,7 +7,7 @@ import Link from "next/link";
 import { setActiveOrgAndRedirect } from "@/lib/api";
 import { track } from "@/lib/track";
 import { postAuth } from "@/lib/auth-fetch";
-import { magicLinkErrorMessage } from "@/lib/magic-link";
+import { magicLinkErrorMessage, magicLinkVerifyUrl } from "@/lib/magic-link";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "";
 
@@ -98,6 +98,8 @@ function Centered({ children }: { children: React.ReactNode }) {
 function AcceptInviteContent() {
   const searchParams = useSearchParams();
   const invitationId: string | null = searchParams.get("id");
+  // Only the invite email's link has it; joining with it needs no second email.
+  const token: string | null = searchParams.get("token");
   const linkError: string | null = magicLinkErrorMessage(searchParams.get("error"));
   const [state, setState] = useState<PageState>({ kind: "loading" });
   const [error, setError] = useState("");
@@ -213,21 +215,24 @@ function AcceptInviteContent() {
     <OneClickInvite
       invitationId={invitationId}
       invitation={state.invitation}
+      token={token}
       linkError={linkError}
       onUsePassword={() => setUsePassword(true)}
     />
   );
 }
 
-// Client invites: one press emails a sign-in link. No name, no password.
+// Client invites: one press joins, or emails a sign-in link when the invite was opened from a copied link. No name, no password.
 function OneClickInvite({
   invitationId,
   invitation,
+  token,
   linkError,
   onUsePassword,
 }: {
   invitationId: string;
   invitation: InvitationSummary;
+  token: string | null;
   linkError: string | null;
   onUsePassword: () => void;
 }) {
@@ -241,11 +246,18 @@ function OneClickInvite({
     try {
       const res: Response = await fetch(`${API_URL}/api/invitations/${encodeURIComponent(invitationId)}/sign-in`, {
         method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: token ?? undefined }),
         credentials: "include",
       });
-      const data: { emailed?: boolean; message?: string } = await res.json().catch(() => ({}));
+      const data: { verifyQuery?: string; message?: string } = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.message || "Could not send your sign-in link");
       track("invite_one_click");
+      const verifyUrl: string | null = data.verifyQuery ? magicLinkVerifyUrl(data.verifyQuery, API_URL) : null;
+      if (verifyUrl) {
+        window.location.href = verifyUrl;
+        return;
+      }
       setEmailed(true);
       setLoading(false);
     } catch (err) {
@@ -292,7 +304,7 @@ function OneClickInvite({
         disabled={loading}
         className="w-full py-2 bg-[var(--primary)] text-white rounded-lg font-medium hover:opacity-90 transition-opacity disabled:opacity-50"
       >
-        {loading ? "Sending..." : "Email me a sign-in link"}
+        {token ? (loading ? "Joining..." : "Accept invitation") : loading ? "Sending..." : "Email me a sign-in link"}
       </button>
       <p className="text-xs text-[var(--muted-foreground)]">
         No password needed.{" "}

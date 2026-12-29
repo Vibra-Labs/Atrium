@@ -40,8 +40,10 @@ import { InvitationEmail, MagicLinkEmail, ResetPasswordEmail, VerifyEmail } from
 import {
   formatInvitationExpiry,
   INVITATION_EXPIRES_IN_SECONDS,
+  isInviteEmailToken,
   isPortalInviteRole,
   logsInviteLinks,
+  sendInviteEmail,
 } from "../clients/invitations";
 import { cookieUrlWarning, secureCookies } from "../common/helpers/secure-cookies";
 import { publicApiUrl } from "../common/helpers/public-api-url";
@@ -138,7 +140,8 @@ export interface InvitationSummary {
   portal: boolean;
 }
 
-export type InviteSignInResult = { emailed: true };
+/** A sign-in link was emailed, or `verifyQuery` is the /magic-link/verify query that signs in right away. */
+export type InviteSignInResult = { emailed: true } | { verifyQuery: string };
 
 /** The magic link plugin's endpoint, which `auth`'s plugin-less type leaves out. */
 type SignInMagicLink = (input: {
@@ -692,29 +695,28 @@ export class AuthService {
           // on Monday misses for an invite sent on Friday.
           invitationExpiresIn: INVITATION_EXPIRES_IN_SECONDS,
           sendInvitationEmail: async ({ invitation, inviter, organization }) => {
-            const inviteUrl = `${webUrl}/accept-invite?id=${invitation.id}`;
-            const html = await render(
-              InvitationEmail({
-                inviteUrl,
-                organizationName: organization.name,
-                inviterName: inviter.user.name,
-                expiresOn: formatInvitationExpiry(new Date(invitation.expiresAt)),
-              }),
-            );
             let sent: boolean = false;
             try {
-              const result = await this.mail.send(
-                invitation.email,
+              const result = await sendInviteEmail(
+                { mail: this.mail, config: this.config },
+                invitation,
                 `You've been invited to ${organization.name}`,
-                html,
-                organization.id,
+                (inviteUrl: string) =>
+                  render(
+                    InvitationEmail({
+                      inviteUrl,
+                      organizationName: organization.name,
+                      inviterName: inviter.user.name,
+                      expiresOn: formatInvitationExpiry(new Date(invitation.expiresAt)),
+                    }),
+                  ),
               );
               sent = result.sent;
             } finally {
               // Lets a local tester accept an invite without a working mail provider.
               if (logsInviteLinks(process.env.NODE_ENV)) {
                 this.logger.log(
-                  `Invitation for ${invitation.email} ${sent ? "emailed" : "NOT emailed"}; accept at ${inviteUrl}`,
+                  `Invitation for ${invitation.email} ${sent ? "emailed" : "NOT emailed"}; accept at ${webUrl}/accept-invite?id=${invitation.id}`,
                 );
               }
             }
@@ -1398,25 +1400,31 @@ export class AuthService {
   }
 
   /**
-   * One click on a portal invite emails a short-lived sign-in link to the
-   * invited address. Never handed back to the caller: whoever holds the invite
-   * link (the inviting admin included) must not be able to sign in as the
-   * invitee, create their account, and keep it after the real person joins.
-   * The link returns to /accept-invite, which joins the workspace.
+   * One click on a portal invite signs the invitee in, then returns to
+   * /accept-invite, which joins the workspace. With the token from the invite
+   * email (see inviteEmailToken) that happens right away. Without it, a
+   * short-lived sign-in link is emailed instead and never handed back: whoever
+   * holds only the invite link (the inviting admin included) must not be able
+   * to sign in as the invitee, create their account, and keep it after the real
+   * person joins. An account with a confirmed email always gets the emailed
+   * link: it may open other workspaces, too much for a two-week-old email.
    */
-  async startInviteSignIn(id: string): Promise<InviteSignInResult> {
+  async startInviteSignIn(id: string, token?: unknown): Promise<InviteSignInResult> {
     const invitation = await this.findOpenInvitation(id);
     if (!invitation) throw new NotFoundException("This invitation has expired or was already used");
     if (!isPortalInviteRole(invitation.role)) throw new BadRequestException("Team invitations are accepted with a password");
+    const account: { emailVerified: boolean } | null = await this.findAccount(invitation.email);
+    const inboxProven: boolean =
+      isInviteEmailToken(token, this.config.getOrThrow("BETTER_AUTH_SECRET"), id) && !account?.emailVerified;
     // Otherwise the page would say "check your email" for an email that never leaves.
-    if (!(await this.mail.authEmailChannel())) {
+    if (!inboxProven && !(await this.mail.authEmailChannel())) {
       throw new ServiceUnavailableException("Email isn't set up on this server — use a password instead");
     }
 
     const webUrl: string = this.config.get("WEB_URL", "http://localhost:3000");
     const acceptUrl = `${webUrl}/accept-invite?id=${id}`;
     // The name is only used when verifying the link creates the account.
-    const name: string | undefined = (await this.hasAccount(invitation.email))
+    const name: string | undefined = account
       ? undefined
       : await this.inviteeName(invitation.organizationId, invitation.email);
     const body = { email: invitation.email, name, callbackURL: acceptUrl, errorCallbackURL: acceptUrl };
@@ -1425,6 +1433,7 @@ export class AuthService {
     const capture: MagicLinkCapture = { url: null };
     await this.magicLinkCapture.run(capture, () => signInMagicLink({ body, headers: new Headers() }));
     if (!capture.url) throw new InternalServerErrorException("Sign-in link was not captured");
+    if (inboxProven) return { verifyQuery: new URL(capture.url).search };
     await this.emailMagicLink(invitation.email, capture.url);
     return { emailed: true };
   }
@@ -1621,11 +1630,14 @@ export class AuthService {
   }
 
   private async hasAccount(email: string): Promise<boolean> {
-    const user = await this.prisma.user.findFirst({
+    return (await this.findAccount(email)) !== null;
+  }
+
+  private findAccount(email: string): Promise<{ emailVerified: boolean } | null> {
+    return this.prisma.user.findFirst({
       where: { email: { equals: email, mode: "insensitive" } },
-      select: { id: true },
+      select: { emailVerified: true },
     });
-    return user !== null;
   }
 
   /** The contact's name when the agency gave one; otherwise the part of the email before the @. */

@@ -11,6 +11,7 @@ import { Pagination } from "@/components/pagination";
 import { ProjectCardSkeleton } from "@/components/skeletons";
 import { Plus, Search, FolderOpen, Archive, Tag, Download, Sparkles, ExternalLink, Target } from "lucide-react";
 import { LabelBadge } from "@/components/label-badge";
+import { useIsOwner } from "@/components/owner-only";
 import { downloadCsv } from "@/lib/download";
 import { useAppConfig } from "@/lib/app-config";
 import { loadSubscription, useCachedApi } from "@/lib/cached";
@@ -45,6 +46,7 @@ interface PaginatedResponse<T> {
 
 export default function ProjectsPage() {
   const config = useAppConfig();
+  const isOwner: boolean = useIsOwner();
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
   const [showCreate, setShowCreate] = useState(false);
@@ -159,14 +161,16 @@ export default function ProjectsPage() {
               {planLimits.projectsUsed}/{planLimits.maxProjects} projects
             </span>
           )}
-          <button
-            onClick={() => downloadCsv("/projects/export")}
-            className="flex items-center gap-1.5 px-3 py-2 border border-[var(--border)] rounded-lg text-sm text-[var(--muted-foreground)] hover:bg-[var(--muted)] transition-colors"
-            title="Export CSV"
-          >
-            <Download size={16} />
-            <span className="hidden sm:inline">Export</span>
-          </button>
+          {isOwner && (
+            <button
+              onClick={() => downloadCsv("/projects/export")}
+              className="flex items-center gap-1.5 px-3 py-2 border border-[var(--border)] rounded-lg text-sm text-[var(--muted-foreground)] hover:bg-[var(--muted)] transition-colors"
+              title="Export CSV"
+            >
+              <Download size={16} />
+              <span className="hidden sm:inline">Export</span>
+            </button>
+          )}
           <button
             onClick={() => setShowCreate(!showCreate)}
             className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium hover:opacity-90 transition-colors ${

@@ -103,7 +103,7 @@ export class TasksController {
   }
 
   @Get("project/:projectId/export")
-  @Roles("owner", "admin")
+  @Roles("owner")
   async exportCsv(
     @Param("projectId") projectId: string,
     @CurrentOrg("id") orgId: string,

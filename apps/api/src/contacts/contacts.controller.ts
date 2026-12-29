@@ -59,6 +59,7 @@ export class ContactsController {
   // Static routes (e.g. export, import) must be declared before ":id".
 
   @Get("export")
+  @Roles("owner")
   async exportCsv(
     @CurrentOrg("id") orgId: string,
     @Query() query: ListContactsQueryDto,

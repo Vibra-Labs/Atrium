@@ -24,6 +24,7 @@ export class ReportsController {
 
   @Throttle(EXPORT_LIMIT)
   @Get("invoices/export")
+  @Roles("owner")
   async exportInvoices(@CurrentOrg("id") orgId: string, @Res() res: Response): Promise<void> {
     const { invoices } = await this.reports.invoiceAging(orgId, new Date());
     const columns: CsvColumn<AgingInvoice>[] = [

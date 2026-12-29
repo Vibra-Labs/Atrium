@@ -209,7 +209,8 @@ export class InvoicesService implements OnApplicationBootstrap {
           uploadedFile: true,
           project: { select: { id: true, name: true } },
         },
-        orderBy: { createdAt: "desc" },
+        // Paid invoices read best by when they were paid.
+        orderBy: status === "paid" ? [{ paidAt: "desc" }, { createdAt: "desc" }] : { createdAt: "desc" },
         ...paginationArgs(page, limit),
       }),
       this.prisma.invoice.count({ where }),

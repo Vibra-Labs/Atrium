@@ -6,7 +6,8 @@ All notable changes to Atrium will be documented in this file.
 
 ### Added
 
-- **Unpaid invoices on Overview** — A card lists sent invoices that aren't paid yet, most overdue first. "View all" opens the full list in Reports, with totals by age and a CSV export. Clicking an invoice opens it in its project.
+- **Unpaid invoices on Overview** — A card lists sent invoices that aren't paid yet, most overdue first. Clicking an invoice opens it in its project.
+- **Invoices in Reports** — One list of every unpaid invoice, with totals by age and a CSV export, and one of every paid invoice.
 
 ## [1.21.0] — 2026-12-23
 

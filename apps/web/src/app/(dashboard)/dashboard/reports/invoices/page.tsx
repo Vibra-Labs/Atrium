@@ -1,10 +1,12 @@
 "use client";
 
 import Link from "next/link";
+import { useState } from "react";
 import type { ReactElement } from "react";
 import { formatCurrency } from "@/lib/format";
-import { dueDay, unpaidInvoiceHref, type UnpaidInvoice } from "@/lib/unpaid-invoices";
+import { dueDay, invoiceHref, type UnpaidInvoice } from "@/lib/unpaid-invoices";
 import { ReportTable, ReportView } from "../report-view";
+import { PaidInvoices } from "./paid-invoices";
 
 interface AgingReport {
   currencies: {
@@ -15,7 +17,32 @@ interface AgingReport {
   invoices: UnpaidInvoice[];
 }
 
-export default function UnpaidInvoicesReportPage(): ReactElement {
+export default function InvoicesReportPage(): ReactElement {
+  const [paid, setPaid] = useState<boolean>(false);
+
+  return (
+    <div className="space-y-6">
+      <div role="group" aria-label="Show" className="inline-flex rounded-lg border border-[var(--border)] p-0.5 text-sm">
+        {[false, true].map((value) => (
+          <button
+            key={String(value)}
+            type="button"
+            aria-pressed={paid === value}
+            onClick={() => setPaid(value)}
+            className={`px-3 py-1.5 rounded-md ${
+              paid === value ? "bg-[var(--muted)] font-medium" : "text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
+            }`}
+          >
+            {value ? "Paid" : "Unpaid"}
+          </button>
+        ))}
+      </div>
+      {paid ? <PaidInvoices /> : <UnpaidInvoices />}
+    </div>
+  );
+}
+
+function UnpaidInvoices(): ReactElement {
   return (
     <ReportView<AgingReport>
       title="Unpaid invoices"
@@ -29,7 +56,7 @@ export default function UnpaidInvoicesReportPage(): ReactElement {
               label="Unpaid invoices"
               headers={["Invoice", "Project", "Due", "Days overdue", "Amount"]}
               rows={invoices.map((i) => {
-                const href: string | null = unpaidInvoiceHref(i);
+                const href: string | null = invoiceHref(i);
                 return [
                   href ? (
                     <Link key="invoice" href={href} className="font-medium text-[var(--primary)] hover:underline">{i.invoiceNumber}</Link>

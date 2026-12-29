@@ -107,6 +107,25 @@ test.describe.serial("Unpaid invoices", () => {
     await expect(card).not.toContainText(overdue.invoiceNumber);
   });
 
+  test("Reports lists paid invoices, latest payment first", async () => {
+    const older = await createInvoice({ projectId }, "sent");
+    const res = await page.request.put(`${API}/invoices/${older.id}`, { headers, data: { status: "paid", paidAt: "2021-03-05" } });
+    expect(res.ok(), await res.text()).toBe(true);
+
+    await page.goto(`${WEB}/dashboard/reports/time`);
+    await page.getByRole("link", { name: "Invoices", exact: true }).click();
+    await page.getByRole("button", { name: "Paid", exact: true }).click();
+    const rows = page.getByRole("table", { name: "Paid invoices" }).getByRole("row");
+    await expect(rows).toHaveCount(3, { timeout: 15000 }); // header + 2
+    await expect(rows.nth(1)).toContainText(overdue.invoiceNumber);
+    await expect(rows.nth(2)).toContainText(older.invoiceNumber);
+    await expect(rows.nth(2)).toContainText("Mar 5, 2021");
+    await expect(rows.nth(2)).toContainText("$100.00");
+
+    await rows.nth(1).getByRole("link", { name: overdue.invoiceNumber }).click();
+    await expect(page.getByRole("button", { name: overdue.invoiceNumber })).toBeInViewport({ timeout: 15000 });
+  });
+
   test("the Outstanding number opens the same list", async () => {
     await page.goto(`${WEB}/dashboard`);
     await page.getByTestId("outstanding-card").click();

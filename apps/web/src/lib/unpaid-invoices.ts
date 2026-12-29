@@ -11,7 +11,7 @@ export interface UnpaidInvoice {
 }
 
 /** The invoice, opened in its project. Null without a project, because invoices only have a page there. */
-export function unpaidInvoiceHref(invoice: UnpaidInvoice): string | null {
+export function invoiceHref(invoice: { id: string; projectId: string | null }): string | null {
   return invoice.projectId ? `/dashboard/projects/${invoice.projectId}?tab=invoices&invoice=${invoice.id}` : null;
 }
 

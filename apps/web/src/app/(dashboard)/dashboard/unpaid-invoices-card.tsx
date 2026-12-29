@@ -5,7 +5,7 @@ import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { formatCurrency } from "@/lib/format";
-import { dueDay, unpaidInvoiceHref, type UnpaidInvoice } from "@/lib/unpaid-invoices";
+import { dueDay, invoiceHref, type UnpaidInvoice } from "@/lib/unpaid-invoices";
 
 const SHOWN = 5;
 
@@ -43,7 +43,7 @@ export function UnpaidInvoicesCard(): React.ReactElement | null {
       </div>
       <ul className="divide-y divide-[var(--border)]">
         {invoices.slice(0, SHOWN).map((inv) => {
-          const href: string | null = unpaidInvoiceHref(inv);
+          const href: string | null = invoiceHref(inv);
           const row = (
             <>
               <span className="min-w-0 flex-1">
